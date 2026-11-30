@@ -328,7 +328,7 @@ function choicePicker(options: {
 /** N01 trigger for the same D09 picker on each filtered library page. */
 export function songbookFilter(
   id: string,
-  page: 'library' | 'publication',
+  page: 'library' | 'publication' | 'setlists',
   books: () => {id: string; name: string}[],
   selected: () => string | null,
   choose: (id: string | null) => void,

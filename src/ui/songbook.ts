@@ -27,7 +27,6 @@ import {startDisplaySettings} from './display-settings.ts';
  */
 export function startSongbook() {
   const storage = songStorage(__APP_ENV__.namespace);
-  const setlists = startSetlists(storage);
   const library = startSongLibrary(storage, {
     cachedPublication: () => cloud.cachedPublication(),
     accepted: snapshot => {
@@ -35,7 +34,10 @@ export function startSongbook() {
       // Import rows show their songbook's current name.
       cloudPage.drawImports();
     },
-    filterChanged: () => publication.render(),
+    filterChanged: () => {
+      publication.render();
+      setlists.draw();
+    },
     open: song => void songPage.open(song),
     importing: () => importer.importing(),
     add: action => void importer.choose(action),
@@ -49,6 +51,14 @@ export function startSongbook() {
       library.select(id);
       void navigate('library');
     },
+  });
+  const setlists = startSetlists(storage, {
+    books: library.books,
+    selected: library.selected,
+    select: library.select,
+    bookName: id => bookManager.bookName(id),
+    suggested: () => bookManager.suggested(library.selected()),
+    chooseTarget: bookManager.chooseTarget,
   });
   let pendingUpdateView = takeUpdateView(__APP_ENV__.namespace);
   const restoredSongId = pendingUpdateView?.songId ?? null;
@@ -96,7 +106,7 @@ export function startSongbook() {
     imported: () => navigate('library'),
     resume: () => cloud.resume(),
   });
-  byId('header-actions').append(library.filterButton, songPage.editButton);
+  byId('header-actions').append(library.filterButton, setlists.filterButton, songPage.editButton);
   byId('back').replaceChildren(icon('tilbake'));
   const cloudPage = syncPage(cloud, bookManager);
   const publication = publicationPage(cloud, {

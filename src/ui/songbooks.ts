@@ -1,4 +1,4 @@
-import {songbookName, type Songbook} from '../domain/songbook.ts';
+import {songbookName, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import type {LibrarySnapshot, songStorage} from '../storage/songs.ts';
 import {controlHeading, dialogFooter, dialogFrame, textInput} from './controls.ts';
 import {openDialog, confirmTransferCopy} from './dialog.ts';
@@ -20,7 +20,7 @@ export function startSongbooks(
   const list = document.getElementById('songbook-list')!,
     status = document.getElementById('songbooks-status')!;
   const retry = document.getElementById('retry-songbooks') as HTMLButtonElement;
-  let snapshot: LibrarySnapshot = {songs: [], songbooks: [], personal: []},
+  let snapshot: LibrarySnapshot = {songs: [], songbooks: [], personal: [], setlists: []},
     generation = 0;
   let writing: Promise<void> | undefined,
     nameEditor: ReturnType<typeof nameDialog> | undefined,
@@ -32,6 +32,7 @@ export function startSongbooks(
   const books = (exclude?: string) =>
     snapshot.songbooks.filter(book => book.id !== exclude).sort((a, b) => a.name.localeCompare(b.name, 'nb'));
   const count = (id: string) => snapshot.songs.filter(song => song.songbookId === id).length;
+  const setlistCount = (id: string) => snapshot.setlists.filter(setlist => setlist.songbookId === id).length;
   function draw() {
     list.replaceChildren();
     for (const book of books()) {
@@ -234,6 +235,7 @@ export function startSongbooks(
     content.className = 'choice-picker-body';
     error.setAttribute('role', 'alert');
     let affected = count(book.id),
+      lists = setlistCount(book.id),
       last = snapshot.songbooks.length <= 1;
     const target = targetControl(null, update, book.id);
     const targetArea = target.element;
@@ -254,13 +256,18 @@ export function startSongbooks(
     ]);
     const deleteButton = actions.querySelector<HTMLButtonElement>('[data-action=delete]')!;
     function update() {
+      // #119 F37: en sangbok med setlister er ikke tom; setlistene følger sangene til målboken.
+      const contents = [
+        ...(affected ? [`${affected} ${affected === 1 ? 'sang' : 'sanger'}`] : []),
+        ...(lists ? [`${lists} ${lists === 1 ? 'setliste' : 'setlister'}`] : []),
+      ];
       text.textContent = last
         ? 'Den siste sangboken kan ikke slettes. Opprett en annen sangbok først.'
-        : affected
-          ? `Slett «${book.name}» og overfør ${affected} ${affected === 1 ? 'sang' : 'sanger'} til en annen sangbok.${options.account() ? ' Egne sanger blir private i målboken.' : ''} Sanginnhold, tilpasninger og setlister beholdes.`
+        : contents.length
+          ? `Slett «${book.name}» og overfør ${contents.join(' og ')} til en annen sangbok.${affected && options.account() ? ' Egne sanger blir private i målboken.' : ''} ${affected ? 'Sanginnhold, tilpasninger og setlister beholdes.' : 'Setlistene beholdes.'}`
           : `Vil du slette den tomme sangboken «${book.name}»?`;
-      targetArea.hidden = !affected || last;
-      deleteButton.disabled = last || Boolean(affected && !target.valid());
+      targetArea.hidden = !contents.length || last;
+      deleteButton.disabled = last || Boolean(contents.length && !target.valid());
     }
     target.update();
     content.append(text, targetArea, error);
@@ -290,6 +297,9 @@ export function startSongbooks(
               song.songbookId === book.id ? {...song, songbookId: target.selected()!} : song,
             ),
             songbooks: snapshot.songbooks.filter(item => item.id !== book.id),
+            setlists: snapshot.setlists.map(setlist =>
+              setlist.songbookId === book.id ? {...setlist, songbookId: target.selected()!} : setlist,
+            ),
           };
           draw();
           options.changed(snapshot);
@@ -302,6 +312,7 @@ export function startSongbooks(
         } catch (cause) {
           await refresh();
           affected = count(book.id);
+          lists = setlistCount(book.id);
           last = snapshot.songbooks.length <= 1;
           error.textContent = cause instanceof Error ? cause.message : 'Kunne ikke slette sangboken. Prøv igjen.';
           actions.querySelectorAll('button').forEach(button => {
@@ -324,6 +335,8 @@ export function startSongbooks(
     chooseTarget,
     targetControl,
     bookName: (id: string) => snapshot.songbooks.find(book => book.id === id)?.name,
+    /** Én lokal bok, ellers den valgte boken i filteret; ved Alle må boken velges. */
+    suggested: (filter: string | null) => suggestedSongbook(snapshot.songbooks, null, filter),
     copyShare,
     dirty: () => Boolean(writing || nameEditor?.dirty()),
     beforeUpdate: async () => {

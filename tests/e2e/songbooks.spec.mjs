@@ -84,13 +84,16 @@ async function seed(page, withSongs = true) {
             tx.objectStore('songbooks').put(book);
           for (const item of songs) tx.objectStore('songs').put(item);
           for (const item of people) tx.objectStore('personal').put(item);
-          tx.objectStore('setlists').put({
-            id: 'refs',
-            name: 'Behold referanser',
-            createdAt: 1,
-            songIds: songs.map(s => s.id),
-            future: {keep: true},
-          });
+          // A setlist keeps a book from being empty (#119 F37), so books stay empty without songs.
+          if (songs.length)
+            tx.objectStore('setlists').put({
+              id: 'refs',
+              name: 'Behold referanser',
+              createdAt: 1,
+              songIds: songs.map(s => s.id),
+              songbookId: 'band',
+              future: {keep: true},
+            });
           tx.oncomplete = () => {
             db.close();
             resolve();

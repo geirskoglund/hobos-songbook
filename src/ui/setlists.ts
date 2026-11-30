@@ -3,11 +3,28 @@ import {setlistName, type Setlist} from '../domain/setlist.ts';
 import {nameDialog} from './name-dialog.ts';
 import {dialogFooter, dialogFrame} from './controls.ts';
 import {openDialog} from './dialog.ts';
-import {contextMenu, floatingAction, listRow, songCount} from './list-controls.ts';
+import {contextMenu, floatingAction, listRow, songbookFilter, songCount} from './list-controls.ts';
 import {currentPage, showPage} from './layout.ts';
 import {captureView, focusUpdateView, restoreUpdateView, type SetlistView, type UpdateView} from './update-view.ts';
 
-export function startSetlists(storage: ReturnType<typeof songStorage>) {
+/**
+ * Setlisteoversikten. Sangbokfilteret (D09) deler lagret valg med Sanger og Publisering, og en ny
+ * setliste opprettes i en sangbok valgt med D10 (#119 F34–F36).
+ */
+export function startSetlists(
+  storage: ReturnType<typeof songStorage>,
+  options: {
+    /** Bøkene filteret viser, og valget det deler med Sanger og Publisering. */
+    books: () => {id: string; name: string}[];
+    selected: () => string | null;
+    select: (id: string | null) => void;
+    /** Navnet på en lokal sangbok. */
+    bookName: (id: string) => string | undefined;
+    /** Boken D10 foreslår: én lokal bok, ellers valgt bok i filteret. */
+    suggested: () => string | null;
+    chooseTarget: (title: string, opener: HTMLElement, initial: string | null, accepted: (id: string) => void) => void;
+  },
+) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const list = query('setlist-list'),
     status = query('setlists-status'),
@@ -18,7 +35,10 @@ export function startSetlists(storage: ReturnType<typeof songStorage>) {
   let generation = 0,
     writing: Promise<void> | undefined,
     nameEditor: ReturnType<typeof nameDialog> | undefined;
-  const add = floatingAction('Ny setliste', () => edit(add));
+  const filter = songbookFilter('setlist-songbook-filter', 'setlists', options.books, options.selected, options.select);
+  const add = floatingAction('Ny setliste', () =>
+    options.chooseTarget('Opprett i sangbok', add, options.suggested(), id => edit(add, undefined, id)),
+  );
   add.id = 'add-setlist';
   add.disabled = true;
   query('setlists').append(add);
@@ -36,11 +56,15 @@ export function startSetlists(storage: ReturnType<typeof songStorage>) {
   }
   function draw() {
     list.replaceChildren();
+    filter.render();
+    const book = options.selected();
     items.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-    for (const item of items) {
+    const visible = items.filter(item => book === null || item.songbookId === book);
+    for (const item of visible) {
       const {row, main, more} = listRow({
         title: item.name,
-        details: [songCount(item.songIds.length)],
+        // #119 F36: ved Alle viser raden hvilken sangbok setlisten hører til.
+        details: [...(book === null ? [options.bookName(item.songbookId) ?? ''] : []), songCount(item.songIds.length)],
         choose: () => openSetlist(item.id),
         menu: opener =>
           contextMenu(
@@ -57,8 +81,13 @@ export function startSetlists(storage: ReturnType<typeof songStorage>) {
       more.id = `setlist-menu-${item.id}`;
       list.append(row);
     }
-    status.textContent = items.length ? '' : 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.';
-    status.classList.toggle('empty-library', !items.length);
+    const bookName = options.books().find(known => known.id === book)?.name ?? 'Alle';
+    status.textContent = visible.length
+      ? ''
+      : items.length
+        ? `Ingen setlister i ${bookName}. Velg en annen sangbok, eller bruk plussknappen for å opprette en setliste.`
+        : 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.';
+    status.classList.toggle('empty-library', !visible.length);
   }
   async function refresh() {
     const reading = ++generation;
@@ -83,7 +112,7 @@ export function startSetlists(storage: ReturnType<typeof songStorage>) {
     void refresh();
   });
 
-  function edit(opener: HTMLElement, item?: Setlist) {
+  function edit(opener: HTMLElement, item?: Setlist, songbookId?: string) {
     const id = item?.id ?? crypto.randomUUID();
     nameEditor = nameDialog({
       title: item ? 'Rediger setliste' : 'Ny setliste',
@@ -92,9 +121,11 @@ export function startSetlists(storage: ReturnType<typeof songStorage>) {
       opener,
       validate: setlistName,
       save: async name => {
-        const saved = await (item ? storage.renameSetlist(id, name) : storage.createSetlist(id, name));
+        const saved = await (item ? storage.renameSetlist(id, name) : storage.createSetlist(id, name, songbookId!));
         items = [...items.filter(current => current.id !== id), saved!];
-        draw();
+        // Som for sanger viser filteret boken den nye setlisten ble opprettet i.
+        if (!item && options.selected() !== songbookId) options.select(songbookId!);
+        else draw();
       },
       saved: () => {
         if (item) query(`setlist-menu-${id}`).focus({preventScroll: true});
@@ -157,6 +188,8 @@ export function startSetlists(storage: ReturnType<typeof songStorage>) {
     }
   }
   return {
+    filterButton: filter.button,
+    draw,
     refresh,
     dirty: () => Boolean(nameEditor?.dirty() || writing),
     context: (): SetlistView => ({setlistId: selected, setlistsReturn: returnView}),

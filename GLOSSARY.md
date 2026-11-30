@@ -18,11 +18,11 @@ En selvstendig sang i brukerens bibliotek, med egen identitet uavhengig av titte
 _Unngå_: låt, fil
 
 **Sangbok**:
-En navngitt gruppering av sanger; hver sang tilhører nøyaktig én sangbok.
+En navngitt gruppering av sanger og setlister; hver sang og hver setliste tilhører nøyaktig én sangbok.
 _Unngå_: kontekst, kilde, mappe
 
 **Setliste**:
-En ordnet rekke referanser til sanger, for eksempel til en konsert eller øving.
+En ordnet rekke referanser til sanger, for eksempel til en konsert eller øving. Hører til én sangbok, men kan inneholde sanger fra alle sangbøker.
 _Unngå_: spilleliste
 
 ## Sanginnhold
