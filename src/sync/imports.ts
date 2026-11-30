@@ -99,18 +99,33 @@ export function addImport(files: RemoteFiles, entry: SharedImport, check: (curre
 /**
  * #101 F17: removes one import from the list, so no device fetches it again. With `content`
  * the import is kept as a removal until a Synkroniser has removed its folder and songs.
- * An import another device has already removed leaves the list as it is.
+ * `item` is the import as this device shows it: another device may already have removed it
+ * without its content. Its folder is then removed too, unless a newer import has its name.
  */
-export function removeImport(files: RemoteFiles, id: string, content: boolean) {
+export function removeImport(files: RemoteFiles, item: SharedImport, content: boolean) {
   return update(files, current => {
-    const item = current.imports.find(entry => entry.id === id);
-    if (!item) return null;
+    const listed = current.imports.find(entry => entry.id === item.id),
+      known = listed ?? item;
+    const taken = current.imports.some(
+      other =>
+        other.id !== item.id &&
+        other.songbookId === known.songbookId &&
+        other.name.toLocaleLowerCase('nb') === known.name.toLocaleLowerCase('nb'),
+    );
+    const remove = content && !current.removals.some(entry => entry.id === item.id) && !(taken && !listed);
+    if (!listed && !remove) return null;
     return {
-      imports: current.imports.filter(entry => entry.id !== id),
-      removals: content ? [...current.removals, {id, name: item.name, songbookId: item.songbookId}] : current.removals,
+      imports: current.imports.filter(entry => entry.id !== item.id),
+      removals: remove
+        ? [...current.removals, {id: item.id, name: known.name, songbookId: known.songbookId}]
+        : current.removals,
     };
   });
 }
+
+/** Whether a list no longer has the import, and has its removal when content was asked for. */
+export const removed = (list: ImportList, id: string, content: boolean) =>
+  !list.imports.some(entry => entry.id === id) && (!content || list.removals.some(entry => entry.id === id));
 
 /** Clears removals whose folder and songs are gone; the sync passes its guarded read and write. */
 export function clearRemovals(files: Pick<RemoteFiles, 'read' | 'write'>, ids: Set<string>) {

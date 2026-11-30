@@ -166,7 +166,7 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
         button.disabled = true;
       });
       try {
-        await controller.deleteImport(item.id, content);
+        await controller.deleteImport(item, content);
         const order = [...imports.querySelectorAll<HTMLElement>('.list-row')].map(row => row.dataset.importId),
           index = order.indexOf(item.id);
         importItems = importItems.filter(current => current.id !== item.id);

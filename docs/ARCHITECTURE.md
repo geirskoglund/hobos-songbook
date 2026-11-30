@@ -160,7 +160,8 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 20. Kildens fil-ID følger filen ved navneendring og flytting. En ny fil med samme sti som en fjernet fil får samme sang-ID. En fil som forsvinner fra kilden, beholdes.
 21. `import-state.json` skrives før manifestet, så et avbrudd aldri gir to sanger for samme kildefil.
 22. Svar fra delingslenken stopper bare den ene importen. Nett-, tilgangs- og ratefeil stopper synken som ellers.
-23. Sletting av en import fjerner den fra `imports.json`, og ingen enhet henter den mer. Slettes den med innhold, står den i `removals` til en manuell Synkroniser har fjernet innholdet. Synken gjør da sangene med importens `sourceId` til bekreftet slettede før flettingen, sletter `Import/<import>/` med innhold som en egen sletteoppføring i navneromskøen, og fjerner oppføringen fra `removals` først etter at manifestet er skrevet. Et avbrudd fullføres av neste manuelle Synkroniser på hvilken som helst enhet.
+23. Sletting av en import fjerner den fra `imports.json`, og ingen enhet henter den mer. Slettes den med innhold, står den i `removals` til en manuell Synkroniser har fjernet innholdet. Synken gjør da sangene med importens `sourceId` til bekreftet slettede før flettingen, sletter `Import/<import>/` med innhold som en egen sletteoppføring i navneromskøen, og fjerner oppføringen fra `removals` først etter at manifestet er skrevet. Et avbrudd fullføres av neste manuelle Synkroniser på hvilken som helst enhet. Er mappen omdøpt eller flyttet, blir den liggende.
+24. En ny import med samme navn og sangbok som en slettet import tar over sangene som ligger igjen i mappen. Samme sti er samme sang, som i regel 20, og sangene beholder ID og personlig lag.
 
 ### Når synk kjører
 

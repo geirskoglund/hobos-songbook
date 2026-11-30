@@ -151,7 +151,11 @@ export async function prepareSong(
   if (contentChoice === 'conflict' || personChoice === 'conflict') return false;
   const waitingRemote = contentChoice === 'remote' || personChoice === 'remote';
   if (waitingRemote) s.state.awaitingDownload = true;
-  const chosenSong = contentChoice === 'download' || !local ? remoteSong! : {...local, songbookId: link.songbookId};
+  // An imported song's origin comes from the library: an import can take over a kept song (#107).
+  const chosenSong =
+    contentChoice === 'download' || !local
+      ? remoteSong!
+      : {...local, songbookId: link.songbookId, ...(link.origin.kind === 'external' ? {origin: link.origin} : {})};
   const chosenPersonal =
     personChoice === 'download' || !local
       ? project(personalData(person!.file.data), {...remoteSong!, original: person!.original}, chosenSong)

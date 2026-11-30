@@ -463,11 +463,20 @@ test('#107: an import folder is deleted with its content only while its import i
     category: 'import',
     sourcePath,
   });
-  await assert.rejects(queue.remove([entry()]), /Ugyldig fullmakt/);
+  // Without a pending removal the job is dropped, so it can never block the sync.
+  await assert.rejects(queue.remove([entry()]), RetrySync);
+  assert.equal(state.namespaceJob, undefined);
   state.sharedImports.removing = {bandet: true};
-  delete state.namespaceJob;
+  // Only a folder directly in Import is an import folder.
   await assert.rejects(queue.remove([entry('/Songbooks/Book/Import')]), /Ugyldig fullmakt/);
   delete state.namespaceJob;
+  // A folder renamed or moved since the job was planned is left as it is.
+  await assert.rejects(queue.remove([entry('/Songbooks/Book/Import/Gammelt')]), RetrySync);
+  assert.equal(state.namespaceJob, undefined);
+  // So is a folder in a deleted songbook; it is archived with the book.
+  book.deleted = true;
+  await assert.rejects(queue.remove([entry()]), RetrySync);
+  delete book.deleted;
   assert.deepEqual(sent, []);
   // The folder is not empty; an import folder goes with its content.
   await queue.remove([entry()]);

@@ -160,7 +160,6 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           const id = /^import:([a-zA-Z0-9_-]{1,128})$/.exec(entry.key)?.[1];
           if (
             !id ||
-            !state.sharedImports?.removing?.[id] ||
             !entry.folder ||
             entry.rev ||
             entry.path !== entry.fileId ||
@@ -168,12 +167,20 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             !/^\/Songbooks\/[^/]+\/Import\/[^/]+$/i.test(entry.sourcePath)
           )
             throw invalid();
-          const actual = await inspect(entry.fileId);
-          if (actual) {
-            if (!actual.folder || pathKey(actual.path) !== pathKey(entry.sourcePath)) throw invalid();
-            const root = await inspect(actual.path.split('/').slice(0, 3).join('/'));
-            if (!Object.values(books).some(book => !book.deleted && book.folderId && book.folderId === root?.id))
-              throw invalid();
+          const actual = await inspect(entry.fileId),
+            root = actual && (await inspect(actual.path.split('/').slice(0, 3).join('/')));
+          // A folder renamed or moved since, or a removal no longer pending, is left as it is.
+          // The job is dropped rather than blocking the sync; the next run plans again.
+          if (
+            !state.sharedImports?.removing?.[id] ||
+            (actual &&
+              (!actual.folder ||
+                pathKey(actual.path) !== pathKey(entry.sourcePath) ||
+                !Object.values(books).some(book => !book.deleted && book.folderId && book.folderId === root?.id)))
+          ) {
+            delete state.namespaceJob;
+            await hooks.save();
+            throw new RetrySync();
           }
         } else throw invalid();
       } else if (job.kind === 'move') {

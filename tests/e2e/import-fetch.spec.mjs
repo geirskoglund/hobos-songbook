@@ -161,6 +161,8 @@ test('#107: the row menu deletes an import, with or without its content, after c
   // E03: Avbryt has the initial focus and changes nothing.
   const dialog = page.getByRole('dialog', {name: 'Slett import og innhold'});
   await expect(dialog.getByRole('button', {name: 'Avbryt'})).toBeFocused();
+  // Slett is the primary action.
+  await expect(dialog.getByRole('button', {name: 'Slett'})).toHaveClass('primary');
   const before = list();
   await dialog.getByRole('button', {name: 'Avbryt'}).click();
   await expect(dialog).toHaveCount(0);

@@ -18,7 +18,7 @@ import {
 } from '../core/failure.ts';
 import {syncDiagnostics, type SyncLog} from './diagnostics.ts';
 import {syncTiming} from './timing.ts';
-import {addImport, readImports, removeImport} from './imports.ts';
+import {addImport, readImports, removeImport, removed} from './imports.ts';
 import {pathKey} from './remote.ts';
 import {importsPath} from '../core/paths.ts';
 import type {ImportStatus, ImportTest, SharedImport} from '../domain/shared-import.ts';
@@ -553,10 +553,19 @@ export function syncController(
    * `content`, a Synkroniser starts at once and removes the import folder and its songs; an
    * interrupted removal is completed by the next Synkroniser on any device.
    */
-  async function deleteImport(id: string, content: boolean) {
+  async function deleteImport(item: SharedImport, content: boolean) {
     const user = account();
     if (!user || navigator.onLine === false) throw new DeferredSync('connection', 'Dropbox er utilgjengelig.');
-    const saved = await withDropbox(() => removeImport(adapter.files, id, content));
+    const entry = {...item, songbookId: wireBook(item.songbookId)};
+    let saved;
+    try {
+      saved = await withDropbox(() => removeImport(adapter.files, entry, content));
+    } catch (error) {
+      // A lost answer can hide a write that went through: the list in Dropbox decides.
+      const current = await withDropbox(() => readImports(adapter.files)).catch(() => null);
+      if (!current || !removed(current, item.id, content)) throw error;
+      saved = current;
+    }
     await syncStore.saveImports(user.id, saved);
     channel.postMessage('changed');
     if (content) void manual();
