@@ -227,7 +227,8 @@ test('detail, settings return, keyboard and list position survive a real worker 
   const before = await page.evaluate(() => scrollY);
   await page.locator('#setlist-list .row-choice').last().click();
   await expect(page.locator('#page-title')).toHaveText('Setliste');
-  await expect(page.locator('#setlist').locator(':not(h1)')).toHaveCount(0);
+  await expect(page.locator('#setlist-items li')).toHaveCount(0);
+  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Rediger');
   await expect(page.locator('#back')).toHaveAccessibleName('Tilbake til Setlister');
   await openSettings(page);
   await closeSettings(page);
@@ -375,7 +376,11 @@ test('rename retains song references and unknown fields on the current stored re
             tx = db.transaction('setlists', 'readwrite'),
             store = tx.objectStore('setlists'),
             get = store.getAll();
-          get.onsuccess = () => store.put({...get.result[0], songIds: ['first', 'second'], futureField: {keep: true}});
+          // An older record has only song IDs.
+          get.onsuccess = () => {
+            const {items: _items, ...older} = get.result[0];
+            store.put({...older, songIds: ['first', 'second'], futureField: {keep: true}});
+          };
           tx.oncomplete = () => {
             db.close();
             resolve();
@@ -707,4 +712,142 @@ test('Ny sangbok in the book choice creates the setlist in the new book', async 
   await page.locator('#back').click();
   await expect(page.locator('#setlist-songbook-filter')).toHaveText('Nybok');
   await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Liste0 sanger']);
+});
+
+/** Songs in two books, written directly like the other seeded tests. */
+const seededSong = (id, title, songbookId, key) => ({
+  id,
+  songbookId,
+  title,
+  key,
+  original: `{title: ${title}}\n${key ? `{key: ${key}}\n` : ''}[${key ?? 'C'}]Ord\n`,
+  origin: {kind: 'local', filename: `${id}.cho`, importedAt: '2026-01-01'},
+});
+async function seedSongs(page, songs, books) {
+  await page.goto(url);
+  await expect(page.locator('#add-song')).toBeEnabled();
+  await page.evaluate(
+    ({songs, books}) =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const db = request.result,
+            tx = db.transaction(['songs', 'songbooks'], 'readwrite');
+          for (const book of books) tx.objectStore('songbooks').put(book);
+          for (const item of songs) tx.objectStore('songs').put(item);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+    {songs, books},
+  );
+  await page.reload();
+  await expect(page.locator('#add-song')).toBeEnabled();
+}
+
+test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the order they were chosen', async ({
+  page,
+  request,
+}) => {
+  await seedSongs(
+    page,
+    [
+      seededSong('ola', 'Ola', 'standard', 'G'),
+      seededSong('bronco', 'Bronco Billy', 'band', 'D'),
+      seededSong('dust', 'Dust in the Corner', 'band', null),
+      seededSong('hold', 'Hold On', 'standard', 'Am'),
+    ],
+    [{id: 'band', name: 'Band'}],
+  );
+  await goSetlists(page);
+  await chooseBook(page, 'Standard');
+  await page.getByLabel('Navn', {exact: true}).fill('Konsert');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  // F02: a new, empty setlist opens in Rediger.
+  const mode = page.locator('#setlist-mode'),
+    add = page.locator('#add-setlist-item'),
+    rows = page.locator('#setlist-items .row-title');
+  await expect(mode).toHaveAccessibleName('Visning');
+  await expect(add).toBeVisible();
+  await expect(page.locator('#setlist-status')).toHaveText(
+    'Setlisten er tom. Bruk plussknappen for å legge til sanger.',
+  );
+  // F07: H01 opens H04 with the three element types; Pause and Påminnelse come in part 2.
+  await add.click();
+  await expect(page.getByRole('menuitem')).toHaveText([/Sanger$/, /Pause$/, /Påminnelse$/]);
+  await expect(page.getByRole('menuitem', {name: 'Pause'})).toBeDisabled();
+  await expect(page.getByRole('menuitem', {name: 'Påminnelse'})).toBeDisabled();
+  await page.getByRole('menuitem', {name: 'Sanger', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Legg til sanger', exact: true});
+  const choices = dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option');
+  // F13: the field starts on the stored choice, which the new setlist set to its own book.
+  await expect(dialog.getByRole('button', {name: 'Sangbok: Standard'})).toBeVisible();
+  await expect(choices).toHaveText(['Hold On', 'Ola']);
+  const confirm = dialog.getByRole('button', {name: 'Legg til', exact: true});
+  await expect(confirm).toBeDisabled();
+  // F15/F16: choices are kept across book changes, and the order chosen is remembered.
+  await choices.filter({hasText: 'Hold On'}).click();
+  await dialog.getByRole('button', {name: 'Sangbok: Standard'}).click();
+  await dialog.getByRole('option', {name: 'Alle', exact: true}).click();
+  // F14: at Alle the book stands under the title.
+  await expect(choices).toHaveText(['Bronco BillyBand', 'Dust in the CornerBand', 'Hold OnStandard', 'OlaStandard']);
+  await expect(choices.filter({hasText: 'Hold On'})).toHaveAttribute('aria-selected', 'true');
+  await dialog.getByRole('button', {name: 'Sangbok: Alle'}).click();
+  await dialog.getByRole('option', {name: 'Band', exact: true}).click();
+  await expect(choices).toHaveText(['Bronco Billy', 'Dust in the Corner']);
+  await choices.filter({hasText: 'Dust'}).click();
+  await choices.filter({hasText: 'Bronco'}).click();
+  await choices.filter({hasText: 'Bronco'}).click();
+  await choices.filter({hasText: 'Bronco'}).click();
+  await expect(choices.filter({hasText: 'Dust'})).toHaveAttribute('aria-selected', 'true');
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(add).toBeFocused();
+  await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
+  // The dialog's book choice does not change the stored filter.
+  const saved = (await read(page)).setlists[0];
+  expect(saved.items.map(({type, songId, title, key}) => ({type, songId, title, key}))).toEqual([
+    {type: 'song', songId: 'hold', title: 'Hold On', key: 'Am'},
+    {type: 'song', songId: 'dust', title: 'Dust in the Corner', key: null},
+    {type: 'song', songId: 'bronco', title: 'Bronco Billy', key: 'D'},
+  ]);
+  expect(saved.songIds).toBeUndefined();
+  // F14: songs already in the setlist are not offered again; Avbryt adds nothing.
+  await add.click();
+  await page.getByRole('menuitem', {name: 'Sanger', exact: true}).click();
+  await expect(dialog.getByRole('button', {name: 'Sangbok: Standard'})).toBeVisible();
+  await expect(choices).toHaveText(['Ola']);
+  await choices.first().click();
+  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await expect(rows).toHaveCount(3);
+  // An app update keeps the setlist open in Rediger with its saved songs.
+  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await request.post('/__test__/update?channel=test');
+  await page.evaluate(async () => {
+    await (await navigator.serviceWorker.getRegistration()).update();
+  });
+  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await expect(page.locator('.build')).toContainText('ccccccc');
+  await expect(mode).toHaveAccessibleName('Visning');
+  await expect(add).toBeVisible();
+  await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
+  // F03/F04: rows are not buttons in Rediger, and Visning has no plus button.
+  await expect(page.locator('#setlist-items button')).toHaveCount(0);
+  await mode.click();
+  await expect(mode).toHaveAccessibleName('Rediger');
+  await expect(add).toBeHidden();
+  await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Konsert3 sanger']);
+  // Saved at once: survives a reload, and an existing setlist opens in Visning.
+  await page.reload();
+  await goSetlists(page);
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Konsert3 sanger']);
+  await page.locator('#setlist-list .row-choice').click();
+  await expect(mode).toHaveAccessibleName('Rediger');
+  await expect(add).toBeHidden();
+  await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
 });

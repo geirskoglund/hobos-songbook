@@ -1,11 +1,14 @@
 import type {songStorage} from '../storage/songs.ts';
-import {setlistName, type Setlist} from '../domain/setlist.ts';
+import type {Song} from '../core/song.ts';
+import {setlistName, setlistSongCount, type Setlist} from '../domain/setlist.ts';
+import type {Songbook} from '../domain/songbook.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
 import {nameDialog} from './name-dialog.ts';
 import {dialogFooter, dialogFrame} from './controls.ts';
 import {openDialog} from './dialog.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter, songCount} from './list-controls.ts';
 import {currentPage, showPage} from './layout.ts';
+import {setlistPage} from './setlist-page.ts';
 import {captureView, focusUpdateView, restoreUpdateView, type SetlistView, type UpdateView} from './update-view.ts';
 
 /**
@@ -19,6 +22,9 @@ export function startSetlists(
     books: () => {id: string; name: string}[];
     selected: () => string | null;
     select: (id: string | null) => void;
+    /** Alle lokale sanger og sangbøker, som Legg til sanger velger fra. */
+    songs: () => readonly Song[];
+    localBooks: () => readonly Songbook[];
     /** Navnet på en lokal sangbok. */
     bookName: (id: string) => string | undefined;
     /** Boken D10 foreslår: én lokal bok, ellers valgt bok i filteret. */
@@ -50,6 +56,15 @@ export function startSetlists(
   const add = floatingAction('Ny setliste', () =>
     options.chooseTarget('Opprett i sangbok', add, options.suggested(), id => edit(add, undefined, id)),
   );
+  const detail = setlistPage(storage, {
+    songs: options.songs,
+    books: options.localBooks,
+    selectedBook: options.selected,
+    changed: saved => {
+      items = items.map(item => (item.id === saved.id ? saved : item));
+      draw();
+    },
+  });
   filter.button.disabled = true;
   add.id = 'add-setlist';
   add.disabled = true;
@@ -62,6 +77,10 @@ export function startSetlists(
       delete returnView.anchor;
     }
     selected = id;
+    detail.show(
+      items.find(item => item.id === id)!,
+      newlyCreated,
+    );
     showPage('setlist');
     query('setlist-title').focus({preventScroll: true});
     window.scrollTo(0, 0);
@@ -77,7 +96,10 @@ export function startSetlists(
       const {row, main, more} = listRow({
         title: item.name,
         // #119 F36: ved Alle viser raden hvilken sangbok setlisten hører til.
-        details: [...(book === null ? [options.bookName(item.songbookId) ?? ''] : []), songCount(item.songIds.length)],
+        details: [
+          ...(book === null ? [options.bookName(item.songbookId) ?? ''] : []),
+          songCount(setlistSongCount(item.items)),
+        ],
         choose: () => openSetlist(item.id),
         menu: opener =>
           contextMenu(
@@ -226,11 +248,17 @@ export function startSetlists(
   }
   return {
     filterButton: filter.button,
+    modeButton: detail.modeButton,
     draw,
     refresh,
-    dirty: () => Boolean(nameEditor?.dirty() || writing),
-    context: (): SetlistView => ({setlistId: selected, setlistsReturn: returnView}),
+    dirty: () => Boolean(nameEditor?.dirty() || writing || detail.dirty()),
+    context: (): SetlistView => ({
+      setlistId: selected,
+      setlistsReturn: returnView,
+      ...(selected && detail.editing() ? {setlistEditing: true} : {}),
+    }),
     reset: () => {
+      detail.close();
       selected = undefined;
       returnView = undefined;
     },
@@ -252,9 +280,12 @@ export function startSetlists(
             setlistsReturn: undefined,
           };
       }
+      const shown = items.find(item => item.id === selected);
+      if (shown) detail.show(shown, Boolean(view.setlistEditing));
       return true;
     },
     back: async () => {
+      detail.close();
       const view = returnView;
       selected = undefined;
       returnView = undefined;
@@ -268,6 +299,7 @@ export function startSetlists(
     },
     beforeUpdate: async () => {
       if (writing) await writing;
+      await detail.settled();
       await nameEditor?.beforeUpdate('Du har et ulagret setlistenavn. Lagre eller avbryt før oppdatering.');
     },
   };

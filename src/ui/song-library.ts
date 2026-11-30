@@ -157,6 +157,9 @@ export function startSongLibrary(
     draw,
     refresh,
     find: (id: string) => songs.find(song => song.id === id),
+    /** Alle lokale sanger og sangbøker, uansett filter. */
+    songs: () => songs as readonly Song[],
+    localBooks: () => songbooks as readonly Songbook[],
     suggested: () => suggestedSongbook(songbooks, lastUsedBook, selectedBook),
     /** Husker sangboken brukeren sist lagret i, og viser den i filteret. */
     useBook(id: string) {

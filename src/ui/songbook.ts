@@ -58,6 +58,8 @@ export function startSongbook() {
     books: library.books,
     selected: library.selected,
     select: library.select,
+    songs: library.songs,
+    localBooks: library.localBooks,
     bookName: id => bookManager.bookName(id),
     suggested: () => bookManager.suggested(library.selected()),
     refreshBooks: library.refresh,
@@ -109,7 +111,7 @@ export function startSongbook() {
     imported: () => navigate('library'),
     resume: () => cloud.resume(),
   });
-  byId('header-actions').append(library.filterButton, setlists.filterButton, songPage.editButton);
+  byId('header-actions').append(library.filterButton, setlists.filterButton, setlists.modeButton, songPage.editButton);
   byId('back').replaceChildren(icon('tilbake'));
   const cloudPage = syncPage(cloud, bookManager);
   const publication = publicationPage(cloud, {

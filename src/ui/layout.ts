@@ -36,7 +36,7 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
   document.documentElement.dataset.page = page;
   document
     .querySelector('.topbar')!
-    .classList.toggle('has-center-action', ['library', 'reader', 'publication', 'setlists'].includes(page));
+    .classList.toggle('has-center-action', ['library', 'reader', 'publication', 'setlists', 'setlist'].includes(page));
   document.getElementById('back')!.hidden = !canGoBack;
   document
     .getElementById('back')!

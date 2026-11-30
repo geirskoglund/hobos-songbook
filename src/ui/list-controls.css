@@ -305,6 +305,20 @@ body:has(#update-notice:not([hidden])) .floating-action {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.selectable-row.compact {
+  min-height: 52px;
+  padding: 10px 16px;
+  font-size: 19px;
+}
+.selectable-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.selectable-detail {
+  color: var(--muted);
+  font-size: 15px;
+}
 .row-selected,
 .row-selected:hover {
   background: var(--raised);
