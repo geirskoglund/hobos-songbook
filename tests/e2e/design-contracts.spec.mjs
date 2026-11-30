@@ -129,6 +129,13 @@ for (const width of [320, 768, 1440])
       expect(await height(long)).toBeGreaterThan(a.height);
       await expect(long).toHaveJSProperty('scrollWidth', await long.evaluate(n => n.clientWidth));
       await page.locator(add).click();
+      // #119 F35: a new setlist first chooses its songbook in D10.
+      if (id === 'setlist') {
+        const step = dialog(page, 'Opprett i sangbok');
+        await step.getByRole('button', {name: /^Sangbok:/}).click();
+        await page.getByRole('option', {name: 'Standard', exact: true}).click();
+        await button(step, 'Fortsett').click();
+      }
       const create = dialog(page, id === 'setlist' ? 'Ny setliste' : 'Ny sangbok');
       await field(create);
       await button(create, 'Avbryt').click();

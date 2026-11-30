@@ -9,8 +9,19 @@ async function goSetlists(page) {
   await page.getByRole('button', {name: 'Setlister', exact: true}).click();
   await expect(page.locator('#add-setlist')).toBeEnabled();
 }
-async function create(page, name) {
+/** H01 åpner D10 «Opprett i sangbok»; med én sangbok er den forhåndsvalgt. */
+async function chooseBook(page, book) {
   await page.locator('#add-setlist').click();
+  const step = page.getByRole('dialog', {name: 'Opprett i sangbok', exact: true});
+  if (book) {
+    await step.getByRole('button', {name: /^Sangbok:/}).click();
+    await page.getByRole('option', {name: book, exact: true}).click();
+  }
+  await step.getByRole('button', {name: 'Fortsett', exact: true}).click();
+  await expect(step).toHaveCount(0);
+}
+async function create(page, name, book) {
+  await chooseBook(page, book);
   await page.getByLabel('Navn', {exact: true}).fill(name);
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   await expect(page.getByRole('dialog', {name: 'Ny setliste', exact: true})).toHaveCount(0);
@@ -66,7 +77,7 @@ test('create, cancel, rename and confirmed deletion preserve IDs, order and unre
   await importAndOpenSong(page);
   const songs = await savedSongs(page);
   await goSetlists(page);
-  await page.locator('#add-setlist').click();
+  await chooseBook(page);
   await expect(page.getByRole('button', {name: 'Lagre', exact: true})).toBeDisabled();
   await page.getByLabel('Navn', {exact: true}).fill('   ');
   await expect(page.getByRole('alert')).toContainText('Skriv inn');
@@ -124,7 +135,7 @@ test('aborted create, rename, delete and read keep drafts and committed data; re
   await page.goto(url);
   await goSetlists(page);
   await injectAbort(page, 'add');
-  await page.locator('#add-setlist').click();
+  await chooseBook(page);
   await page.getByLabel('Navn', {exact: true}).fill('Behold utkast');
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   await expect(page.getByRole('alert')).toContainText('Kunne ikke lagre');
@@ -259,7 +270,7 @@ test('320px, long names, last row, dialog and field context controls remain usab
     expect(more.height).toBeGreaterThanOrEqual(44);
   }
   await page.setViewportSize({width: 320, height: 350});
-  await page.locator('#add-setlist').click();
+  await chooseBook(page);
   const box = await page.getByRole('dialog', {name: 'Ny setliste', exact: true}).boundingBox();
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(320);
@@ -306,7 +317,7 @@ test('unsaved names block update reload and pending save prevents cancel/double 
   await page.goto(url);
   await goSetlists(page);
   await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
-  await page.locator('#add-setlist').click();
+  await chooseBook(page);
   await page.getByLabel('Navn', {exact: true}).fill('Behold navnet');
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => {
@@ -448,7 +459,7 @@ test('saving a new setlist opens its own ID directly and returns to its new row'
   await goSetlists(page);
   await create(page, 'Samme navn');
   const old = (await read(page)).setlists[0];
-  await page.locator('#add-setlist').click();
+  await chooseBook(page);
   await page.getByLabel('Navn', {exact: true}).fill('Samme navn');
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   await expect(page.locator('#setlist')).toBeVisible();
@@ -470,4 +481,230 @@ test('saving a new setlist opens its own ID directly and returns to its new row'
   await expect(page.locator('#setlist-list .row-choice').first()).toBeFocused();
   await expect(page.locator('#setlist-list .row-choice').first()).toHaveAttribute('data-setlist-id', saved.id);
   await expect(page.locator('#setlist-list .row-choice').last()).toHaveAttribute('data-setlist-id', old.id);
+});
+
+test('#127: setlists belong to one songbook, share the D09 filter and follow a deleted book', async ({page}) => {
+  await page.goto(url);
+  await expect(page.locator('#add-song')).toBeEnabled();
+  await page.evaluate(
+    () =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const db = request.result,
+            tx = db.transaction(['songbooks', 'setlists'], 'readwrite');
+          tx.objectStore('songbooks').put({id: 'band', name: 'Turné'});
+          tx.objectStore('setlists').put({id: 'old', name: 'Gammel', createdAt: 1, songIds: [], future: {keep: true}});
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await page.reload();
+  await goSetlists(page);
+  const rows = page.locator('#setlist-list .row-choice'),
+    filter = page.locator('#setlist-songbook-filter');
+  // F38: an existing setlist gets the first book alphabetically; at Alle the row shows its songbook.
+  await expect(filter).toHaveText('Alle');
+  await expect(rows).toHaveText(['GammelStandard0 sanger']);
+  expect((await read(page)).setlists).toEqual([
+    {id: 'old', name: 'Gammel', createdAt: 1, songIds: [], future: {keep: true}, songbookId: 'standard'},
+  ]);
+  // F35: at Alle a book must be chosen before Fortsett.
+  await page.locator('#add-setlist').click();
+  const step = page.getByRole('dialog', {name: 'Opprett i sangbok', exact: true});
+  await expect(step.getByRole('button', {name: 'Fortsett', exact: true})).toBeDisabled();
+  await step.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await expect(step).toHaveCount(0);
+  expect((await read(page)).setlists).toHaveLength(1);
+  await create(page, 'Konsert', 'Turné');
+  expect((await read(page)).setlists.find(item => item.name === 'Konsert').songbookId).toBe('band');
+  // The filter follows the chosen book, and Sanger shares the stored choice.
+  await expect(filter).toHaveText('Turné');
+  await expect(rows).toHaveText(['Konsert0 sanger']);
+  await goSongs(page);
+  await expect(page.locator('#songbook-filter')).toHaveText('Turné');
+  await goSetlists(page);
+  // With a book chosen it is preselected.
+  await page.locator('#add-setlist').click();
+  await expect(step.getByRole('button', {name: 'Sangbok: Turné'})).toBeVisible();
+  await expect(step.getByRole('button', {name: 'Fortsett', exact: true})).toBeEnabled();
+  await page.keyboard.press('Escape');
+  // Endre info changes only the name.
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Konsert 2');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  expect((await read(page)).setlists.find(item => item.id !== 'old')).toMatchObject({
+    name: 'Konsert 2',
+    songbookId: 'band',
+  });
+  // A book without setlists shows an empty state.
+  await filter.click();
+  await page.getByRole('option', {name: 'Standard', exact: true}).click();
+  await expect(rows).toHaveText(['Gammel0 sanger']);
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+  await page.getByRole('button', {name: 'Slett', exact: true}).click();
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator('#setlists-status')).toHaveText(
+    'Ingen setlister i Standard. Velg en annen sangbok, eller bruk plussknappen for å opprette en setliste.',
+  );
+  // F37: a book with only setlists is not empty; its setlists follow to the target.
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Sangbøker', exact: true}).click();
+  await page.locator('#songbook-menu-band').click();
+  await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+  const remove = page.getByRole('dialog', {name: 'Slett sangbok', exact: true});
+  await expect(remove).toContainText('overfør 1 setliste til en annen sangbok');
+  await expect(remove.getByRole('button', {name: 'Slett', exact: true})).toBeDisabled();
+  await remove.getByRole('button', {name: /^Sangbok:/}).click();
+  await page.getByRole('option', {name: 'Standard', exact: true}).click();
+  await remove.getByRole('button', {name: 'Slett', exact: true}).click();
+  await expect(remove).toHaveCount(0);
+  const after = await read(page);
+  expect(after.songbooks.map(book => book.id)).toEqual(['standard']);
+  expect(after.setlists.map(item => [item.name, item.songbookId])).toEqual([['Konsert 2', 'standard']]);
+  await goSetlists(page);
+  await expect(filter).toHaveText('Standard');
+  await expect(rows).toHaveText(['Konsert 20 sanger']);
+});
+
+/** Writes songbooks and setlists directly, then reloads the app. */
+async function seedLists(page, books, lists, removeBooks = []) {
+  await page.goto(url);
+  await expect(page.locator('#add-song')).toBeEnabled();
+  await page.evaluate(
+    ({books, lists, removeBooks}) =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const db = request.result,
+            tx = db.transaction(['songbooks', 'setlists'], 'readwrite');
+          for (const book of books) tx.objectStore('songbooks').put(book);
+          for (const id of removeBooks) tx.objectStore('songbooks').delete(id);
+          for (const list of lists) tx.objectStore('setlists').put(list);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+    {books, lists, removeBooks},
+  );
+  await page.reload();
+  await expect(page.locator('#add-song')).toBeEnabled();
+}
+const list = (id, name, createdAt, songbookId) => ({id, name, createdAt, songIds: [], songbookId});
+async function pickFilter(page, book) {
+  await page.locator('#setlist-songbook-filter').click();
+  await page.getByRole('option', {name: book, exact: true}).click();
+}
+
+test('deleting under a book filter focuses the next visible row', async ({page}) => {
+  await seedLists(
+    page,
+    [{id: 'band', name: 'Band'}],
+    [
+      list('a', 'A', 40, 'standard'),
+      list('b', 'B', 30, 'band'),
+      list('c', 'C', 20, 'band'),
+      list('d', 'D', 10, 'band'),
+    ],
+  );
+  await goSetlists(page);
+  await pickFilter(page, 'Band');
+  for (const [id, remaining] of [
+    ['b', 2],
+    ['d', 1],
+  ]) {
+    await page.locator(`#setlist-menu-${id}`).click();
+    await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+    await page.getByRole('button', {name: 'Slett', exact: true}).click();
+    await expect(page.locator('#setlist-list .row-choice')).toHaveCount(remaining);
+    await expect(page.locator('#setlist-c')).toBeFocused();
+  }
+});
+
+test('a read error stays visible when the book filter changes elsewhere', async ({page}) => {
+  await seedLists(page, [{id: 'band', name: 'Band'}], [list('a', 'A', 1, 'standard')]);
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll = function (...args) {
+      const request = original.apply(this, args);
+      if (this.name === 'setlists' && this.transaction.mode === 'readwrite') this.transaction.abort();
+      return request;
+    };
+  });
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Setlister', exact: true}).click();
+  await expect(page.locator('#retry-setlists')).toBeVisible();
+  await expect(page.locator('#setlist-songbook-filter')).toBeDisabled();
+  const message = await page.locator('#setlists-status').textContent();
+  expect(message).toContain('Kunne ikke lese setlistene');
+  // The filter is shared, so Sanger changes it while the error is shown.
+  await page.evaluate(() => document.getElementById('songbook-filter').click());
+  await page.getByRole('option', {name: 'Band', exact: true}).click();
+  await expect(page.locator('#setlists-status')).toHaveText(message);
+  await expect(page.locator('#retry-setlists')).toBeVisible();
+});
+
+test('a book removed before the name is saved reopens the book choice and keeps the name', async ({page}) => {
+  await seedLists(page, [{id: 'band', name: 'Band'}], []);
+  await goSetlists(page);
+  await chooseBook(page, 'Band');
+  await page.getByLabel('Navn', {exact: true}).fill('Behold navnet');
+  await page.evaluate(
+    () =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const tx = request.result.transaction('songbooks', 'readwrite');
+          tx.objectStore('songbooks').delete('band');
+          tx.oncomplete = () => {
+            request.result.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const recovery = page.getByRole('dialog', {name: 'Velg sangbok', exact: true});
+  await expect(recovery).toBeVisible();
+  await expect(page.getByLabel('Navn', {exact: true})).toHaveValue('Behold navnet');
+  // Cancelling the choice leaves the name dialog with the error and nothing saved.
+  await recovery.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await expect(page.getByRole('dialog', {name: 'Ny setliste', exact: true}).getByRole('alert')).toContainText(
+    'Sangboken finnes ikke lenger',
+  );
+  expect((await read(page)).setlists).toEqual([]);
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await recovery.getByRole('button', {name: 'Fortsett', exact: true}).click();
+  await expect(page.locator('#setlist')).toBeVisible();
+  const saved = (await read(page)).setlists;
+  expect(saved.map(item => [item.name, item.songbookId])).toEqual([['Behold navnet', 'standard']]);
+});
+
+test('Ny sangbok in the book choice creates the setlist in the new book', async ({page}) => {
+  await seedLists(page, [{id: 'band', name: 'Band'}], []);
+  await goSetlists(page);
+  await page.locator('#add-setlist').click();
+  const step = page.getByRole('dialog', {name: 'Opprett i sangbok', exact: true});
+  await step.getByRole('button', {name: /^Sangbok:/}).click();
+  await page.getByRole('button', {name: 'Ny sangbok', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Nybok');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect(step.getByRole('button', {name: 'Sangbok: Nybok'})).toBeVisible();
+  await step.getByRole('button', {name: 'Fortsett', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Liste');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect(page.locator('#setlist')).toBeVisible();
+  const data = await read(page),
+    book = data.songbooks.find(item => item.name === 'Nybok');
+  expect(data.setlists.map(item => [item.name, item.songbookId])).toEqual([['Liste', book.id]]);
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist-songbook-filter')).toHaveText('Nybok');
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Liste0 sanger']);
 });

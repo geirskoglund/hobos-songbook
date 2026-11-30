@@ -1,7 +1,7 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import {cleanPersonal, reconcilePersonal} from '../domain/annotations.ts';
 import {standardSongbook, songbookName, MissingSongbookError, type Songbook} from '../domain/songbook.ts';
-import {setlistName, type Setlist} from '../domain/setlist.ts';
+import {placeSetlists, setlistName, type Setlist} from '../domain/setlist.ts';
 import {trackLocal} from './journal.ts';
 import {importedSong} from '../domain/song.ts';
 import {readOnlyImport} from '../domain/edit-session.ts';
@@ -13,6 +13,8 @@ export interface LibrarySnapshot {
   songs: Song[];
   songbooks: Songbook[];
   personal: Pick<SongPersonal, 'songId' | 'capo' | 'tuning'>[];
+  /** Hvilken sangbok hver setliste hører til; en sangbok med setlister er ikke tom. */
+  setlists: Pick<Setlist, 'id' | 'songbookId'>[];
 }
 /** Det sanglageret leser fra synktilstanden i lageret `sync`: filnavnet hver sang har i Dropbox. */
 interface SyncedFileNames {
@@ -143,9 +145,7 @@ export function songStorage(namespace: string) {
           db.close();
           reject(
             new Error(
-              store === 'setlists'
-                ? 'Kunne ikke lese setlistene. Prøv igjen; lagrede data er beholdt.'
-                : 'Kunne ikke lese eller lagre sangdata. Lagringen kan være full eller utilgjengelig. Prøv igjen; tidligere sanger er beholdt.',
+              'Kunne ikke lese eller lagre sangdata. Lagringen kan være full eller utilgjengelig. Prøv igjen; tidligere sanger er beholdt.',
             ),
           );
         };
@@ -215,16 +215,63 @@ export function songStorage(namespace: string) {
       };
     });
   }
-  async function writeSetlist(id: string, name?: string, create = false): Promise<Setlist | undefined> {
+  /** Leser setlistene og gir hver setliste uten gyldig sangbok en sangbok (#119 F38). */
+  async function readSetlists(): Promise<Setlist[]> {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const problem = () => new Error('Kunne ikke lese setlistene. Prøv igjen; lagrede data er beholdt.');
+      let result: Setlist[] = [];
+      try {
+        const tx = db.transaction(['setlists', 'songbooks'], 'readwrite'),
+          store = tx.objectStore('setlists'),
+          setlists = store.getAll(),
+          books = tx.objectStore('songbooks').getAll();
+        books.onsuccess = () => {
+          try {
+            const {placed, changed} = placeSetlists(setlists.result as Setlist[], books.result as Songbook[]);
+            result = placed;
+            for (const setlist of changed) store.put(setlist);
+          } catch {
+            tx.abort();
+          }
+        };
+        tx.oncomplete = () => {
+          db.close();
+          resolve(result);
+        };
+        tx.onabort = tx.onerror = () => {
+          db.close();
+          reject(problem());
+        };
+      } catch {
+        db.close();
+        reject(problem());
+      }
+    });
+  }
+  async function writeSetlist(id: string, name?: string, create?: {songbookId: string}): Promise<Setlist | undefined> {
     const normalized = name === undefined ? undefined : setlistName(name);
     const db = await open();
     return new Promise((resolve, reject) => {
       let result: Setlist | undefined;
-      let problem = 'Kunne ikke lagre setlisten. Prøv igjen; tidligere data og navneutkastet er beholdt.';
+      let problem: Error = new Error(
+        'Kunne ikke lagre setlisten. Prøv igjen; tidligere data og navneutkastet er beholdt.',
+      );
       try {
-        const tx = db.transaction('setlists', 'readwrite'),
+        const tx = db.transaction(['setlists', 'songbooks'], 'readwrite'),
           store = tx.objectStore('setlists');
-        const request = create ? store.getAll() : store.get(id);
+        const request = create ? store.getAll() : store.get(id),
+          book = create ? tx.objectStore('songbooks').get(create.songbookId) : undefined;
+        if (book)
+          book.onsuccess = () => {
+            if (book.result) return;
+            problem = new MissingSongbookError();
+            try {
+              tx.abort();
+            } catch {
+              /* Already aborted by the browser. */
+            }
+          };
         request.onsuccess = () => {
           try {
             if (create) {
@@ -235,13 +282,14 @@ export function songStorage(namespace: string) {
                 name: normalized!,
                 createdAt: existing.reduce((time, item) => Math.max(time, item.createdAt + 1), Date.now()),
                 songIds: [],
+                songbookId: create.songbookId,
               };
               store.add(result);
             } else if (normalized === undefined) store.delete(id);
             else {
               const current = request.result as Setlist | undefined;
               if (!current) {
-                problem = 'Setlisten finnes ikke lenger. Avbryt og åpne oversikten på nytt.';
+                problem = new Error('Setlisten finnes ikke lenger. Avbryt og åpne oversikten på nytt.');
                 tx.abort();
                 return;
               }
@@ -258,11 +306,11 @@ export function songStorage(namespace: string) {
         };
         tx.onabort = tx.onerror = () => {
           db.close();
-          reject(new Error(problem));
+          reject(problem);
         };
       } catch {
         db.close();
-        reject(new Error(problem));
+        reject(problem);
       }
     });
   }
@@ -346,23 +394,32 @@ export function songStorage(namespace: string) {
     return new Promise((resolve, reject) => {
       let problem = new Error('Kunne ikke slette sangboken. Ingen sanger er flyttet; prøv igjen.');
       try {
-        const tx = db.transaction(['songs', 'songbooks', 'sync'], 'readwrite'),
+        const tx = db.transaction(['songs', 'songbooks', 'setlists', 'sync'], 'readwrite'),
           books = tx.objectStore('songbooks'),
-          songs = tx.objectStore('songs');
+          songs = tx.objectStore('songs'),
+          setlists = tx.objectStore('setlists');
         const readBooks = books.getAll(),
           readSongs = songs.getAll(),
+          readSetlists = setlists.getAll(),
           readState = approval?.accountId ? tx.objectStore('sync').get(syncStateKey(approval.accountId)) : undefined;
         let reads = 0;
         const ready = () => {
-          if (++reads !== (readState ? 3 : 2)) return;
+          if (++reads !== (readState ? 4 : 3)) return;
           try {
             const currentBooks = readBooks.result as Songbook[];
             if (!currentBooks.some(book => book.id === id)) throw new MissingSongbookError();
             if (currentBooks.length <= 1)
               throw new Error('Den siste sangboken kan ikke slettes. Opprett en annen sangbok først.');
-            const affected = (readSongs.result as Song[]).filter(song => song.songbookId === id);
-            if (affected.length && (targetId === id || !currentBooks.some(book => book.id === targetId)))
-              throw new Error('Velg en annen sangbok som sangene skal overføres til.');
+            const affected = (readSongs.result as Song[]).filter(song => song.songbookId === id),
+              // #119 F37: setlistene følger sangene til målboken, og en bok med setlister er ikke tom.
+              lists = placeSetlists(readSetlists.result as Setlist[], currentBooks).placed.filter(
+                setlist => setlist.songbookId === id,
+              );
+            if (
+              (affected.length || lists.length) &&
+              (targetId === id || !currentBooks.some(book => book.id === targetId))
+            )
+              throw new Error('Velg en annen sangbok som sangene og setlistene skal overføres til.');
             if (approval) {
               const current = transferPlan(
                 readSongs.result,
@@ -374,6 +431,7 @@ export function songStorage(namespace: string) {
                 throw new Error('Sanglisten er endret. Kontroller flyttingen og prøv igjen.');
             }
             for (const song of affected) songs.put({...song, songbookId: targetId!});
+            for (const setlist of lists) setlists.put({...setlist, songbookId: targetId!});
             books.delete(id);
             trackLocal(tx, journal => {
               const book = currentBooks.find(book => book.id === id)!;
@@ -390,6 +448,7 @@ export function songStorage(namespace: string) {
         };
         readBooks.onsuccess = ready;
         readSongs.onsuccess = ready;
+        readSetlists.onsuccess = ready;
         if (readState) readState.onsuccess = ready;
         tx.oncomplete = () => {
           db.close();
@@ -412,17 +471,18 @@ export function songStorage(namespace: string) {
     renameSongbook: (id: string, name: string) => writeSongbook(id, name, false),
     deleteSongbook,
     prepareTransfer,
-    setlists: () => transaction<Setlist[]>('setlists', 'readonly', store => store.getAll()),
-    createSetlist: (id: string, name: string) => writeSetlist(id, name, true),
+    setlists: readSetlists,
+    createSetlist: (id: string, name: string, songbookId: string) => writeSetlist(id, name, {songbookId}),
     renameSetlist: (id: string, name: string) => writeSetlist(id, name),
     deleteSetlist: (id: string) => writeSetlist(id),
     updatePersonal,
     async library(): Promise<LibrarySnapshot> {
       const db = await open();
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(['songs', 'songbooks', 'personal'], 'readonly');
+        const tx = db.transaction(['songs', 'songbooks', 'personal', 'setlists'], 'readonly');
         const songs = tx.objectStore('songs').getAll(),
-          books = tx.objectStore('songbooks').getAll();
+          books = tx.objectStore('songbooks').getAll(),
+          setlists = tx.objectStore('setlists').getAll();
         const metadata: LibrarySnapshot['personal'] = [];
         const cursor = tx.objectStore('personal').openCursor();
         cursor.onsuccess = () => {
@@ -434,7 +494,15 @@ export function songStorage(namespace: string) {
         };
         tx.oncomplete = () => {
           db.close();
-          resolve({songs: songs.result, songbooks: books.result, personal: metadata});
+          resolve({
+            songs: songs.result,
+            songbooks: books.result,
+            personal: metadata,
+            setlists: placeSetlists(setlists.result as Setlist[], books.result).placed.map(({id, songbookId}) => ({
+              id,
+              songbookId,
+            })),
+          });
         };
         tx.onabort = tx.onerror = () => {
           db.close();
