@@ -134,7 +134,7 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 ### Levert del: Rediger og Legg til sanger (#120)
 
-- **[IMPLEMENTERT]** Detaljsiden har Visning og Rediger med samme midtstilte headerhandling som sangvisningen. Ny tom setliste åpner i Rediger, eksisterende i Visning, og en appoppdatering beholder modusen. Rediger har H01 med Sanger, Pause og Påminnelse. Legg til sanger velger fra alle bøker med sangbokfelt som starter på det lagrede sangbokvalget uten å endre det. Sanger som allerede står i setlisten, vises ikke. Valg beholdes ved bokbytte, og valgte sanger legges nederst i valgrekkefølgen. Setlisten lagrer tittel og toneart sammen med hver sangreferanse. Endringer lagres med en gang, uten Lagre eller Angre.
+- **[IMPLEMENTERT]** Detaljsiden viser setlistens navn i toppfeltet og har Visning og Rediger med samme midtstilte headerhandling som sangvisningen. En tom setliste åpner i Rediger, også en som finnes fra før; en setliste med innhold åpner i Visning, og en appoppdatering beholder modusen. Rediger har H01 med Sanger, Pause og Påminnelse. Legg til sanger velger fra alle bøker med et sangbokfilter som starter på setlistens egen sangbok og ikke lagres. Sanger som allerede står i setlisten, vises ikke. Valg beholdes ved bokbytte, og valgte sanger legges nederst i valgrekkefølgen. Setlisten lagrer tittel og toneart sammen med hver sangreferanse. Endringer lagres med en gang, uten Lagre eller Angre.
 
 ### Senere innholdseditor, redigering og navigasjon
 

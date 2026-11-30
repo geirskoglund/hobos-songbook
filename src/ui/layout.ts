@@ -20,6 +20,19 @@ const pageNames: Record<Page, string> = {
   sync: 'Synkronisering',
   publication: 'Publisering',
 };
+/** A page may show its own content in the shared title, such as the open setlist's name. */
+const pageTitles: Partial<Record<Page, string>> = {};
+export function setPageTitle(page: Page, title: string | undefined) {
+  if (title === undefined) delete pageTitles[page];
+  else pageTitles[page] = title;
+  if (currentPage() === page) showTitle(page);
+}
+function showTitle(page: Page) {
+  const title = document.getElementById('page-title')!;
+  title.textContent = pageTitles[page] ?? pageNames[page];
+  if (pageTitles[page]) title.title = pageTitles[page];
+  else title.removeAttribute('title');
+}
 let layoutFrame = 0;
 function flushLayout() {
   cancelAnimationFrame(layoutFrame);
@@ -45,7 +58,7 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
       page === 'setlist' ? 'Tilbake til Setlister' : page === 'settings' ? 'Tilbake' : '← Mine sanger',
     );
   for (const id of pages) document.getElementById(id)!.hidden = id !== page;
-  document.getElementById('page-title')!.textContent = pageNames[page];
+  showTitle(page);
   document.body.classList.toggle('reader-active', page === 'reader');
   document.querySelectorAll<HTMLElement>('[data-page-action]').forEach(node => {
     node.hidden = node.dataset.pageAction !== page;

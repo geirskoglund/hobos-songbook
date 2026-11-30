@@ -59,7 +59,6 @@ export function startSetlists(
   const detail = setlistPage(storage, {
     songs: options.songs,
     books: options.localBooks,
-    selectedBook: options.selected,
     changed: saved => {
       items = items.map(item => (item.id === saved.id ? saved : item));
       draw();
@@ -77,10 +76,9 @@ export function startSetlists(
       delete returnView.anchor;
     }
     selected = id;
-    detail.show(
-      items.find(item => item.id === id)!,
-      newlyCreated,
-    );
+    // #119 F02: en tom setliste åpner i Rediger, også en som finnes fra før.
+    const setlist = items.find(item => item.id === id)!;
+    detail.show(setlist, !setlist.items.length);
     showPage('setlist');
     query('setlist-title').focus({preventScroll: true});
     window.scrollTo(0, 0);

@@ -344,10 +344,13 @@ function choicePicker(options: {
   return lifecycle;
 }
 
-/** N01 trigger for the same D09 picker on each filtered library page. */
+/**
+ * N01 trigger for the same D09 picker on each filtered library page. Without a page the button
+ * belongs to a dialog, such as Legg til sanger, and is not shown or hidden with the page.
+ */
 export function songbookFilter(
   id: string,
-  page: 'library' | 'publication' | 'setlists',
+  page: 'library' | 'publication' | 'setlists' | null,
   books: () => {id: string; name: string}[],
   selected: () => string | null,
   choose: (id: string | null) => void,
@@ -368,7 +371,7 @@ export function songbookFilter(
   );
   button.id = id;
   button.className = 'songbook-filter';
-  button.dataset.pageAction = page;
+  if (page) button.dataset.pageAction = page;
   button.setAttribute('aria-haspopup', 'dialog');
   button.setAttribute('aria-expanded', 'false');
   return {

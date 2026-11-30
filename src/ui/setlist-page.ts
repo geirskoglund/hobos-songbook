@@ -6,14 +6,15 @@ import type {songStorage} from '../storage/songs.ts';
 import {actionButton, controlHeading, dialogFooter, dialogFrame, icon} from './controls.ts';
 import {openDialog} from './dialog.ts';
 import {byId} from './dom.ts';
+import {placeOverlay, setPageTitle} from './layout.ts';
 import {
   arrowNavigation,
-  choiceControl,
   contextMenu,
   floatingAction,
   listRow,
   selectableRow,
   setRowSelected,
+  songbookFilter,
 } from './list-controls.ts';
 
 /**
@@ -25,8 +26,6 @@ export function setlistPage(
   options: {
     songs: () => readonly Song[];
     books: () => readonly Songbook[];
-    /** Sangbokvalget som Sanger, Setlister og Publisering deler. */
-    selectedBook: () => string | null;
     changed: (setlist: Setlist) => void;
   },
 ) {
@@ -69,6 +68,7 @@ export function setlistPage(
   function draw() {
     if (!current) return;
     heading.textContent = current.name;
+    setPageTitle('setlist', current.name);
     add.hidden = !editing;
     // F03/F04: radtrykk åpner elementet i Visning (del 5) og gjør ingenting i Rediger.
     const songs = new Map(options.songs().map(song => [song.id, song]));
@@ -88,13 +88,16 @@ export function setlistPage(
     status.hidden = Boolean(current.items.length);
   }
 
-  /** F12–F17: Legg til sanger, bygget som D10 med verdifelt, valgliste og E03-footer. */
+  /**
+   * F12–F17: Legg til sanger er fast fullskjerm, som Råtekst. Sangbokfilteret står i en egen seksjon
+   * øverst, sanglisten fyller resten og E03 står nederst, så dialogen aldri endrer størrelse.
+   */
   function chooseSongs() {
     const setlist = current;
     if (!setlist) return;
     const books = [...options.books()].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
-    const remembered = options.selectedBook();
-    let book = books.some(known => known.id === remembered) ? remembered : null;
+    // F13: filteret starter på setlistens egen sangbok, og valget lagres ikke.
+    let book: string | null = books.some(known => known.id === setlist.songbookId) ? setlist.songbookId : null;
     /** F16: rekkefølgen sangene ble valgt i. */
     const chosen: string[] = [];
     const present = new Set(setlist.items.map(item => item.songId));
@@ -102,30 +105,33 @@ export function setlistPage(
       .songs()
       .filter(song => !present.has(song.id))
       .sort((a, b) => a.title.localeCompare(b.title, 'nb') || a.id.localeCompare(b.id));
-    const box = dialogFrame('Legg til sanger', 'choice-picker add-songs');
-    const control = choiceControl({
-      name: 'Sangbok',
-      choices: [{id: null, name: 'Alle'}, ...books],
-      selected: book,
-      // F13: valget i dialogen endrer ikke det lagrede sangbokvalget.
-      choose: id => {
+    const box = dialogFrame('Legg til sanger', 'original-editor add-songs');
+    const filter = songbookFilter(
+      'add-songs-songbook',
+      null,
+      () => books,
+      () => book,
+      id => {
         book = id;
-        control.update({choices: [{id: null, name: 'Alle'}, ...books], selected: book});
+        filter.render();
         drawSongs();
       },
-    });
+    );
+    filter.render();
+    const filterSection = document.createElement('div');
+    filterSection.className = 'add-songs-filter';
+    filterSection.append(filter.button);
     const songList = document.createElement('div');
-    songList.className = 'choice-list song-choices';
+    songList.className = 'song-choices';
     songList.setAttribute('role', 'listbox');
     songList.setAttribute('aria-label', 'Sanger');
     songList.setAttribute('aria-multiselectable', 'true');
     arrowNavigation(songList, () => [...songList.querySelectorAll<HTMLButtonElement>('.selectable-row')]);
     const empty = document.createElement('p'),
       error = document.createElement('p');
+    empty.className = 'add-songs-empty';
+    error.className = 'field-error';
     error.setAttribute('role', 'alert');
-    const body = document.createElement('div');
-    body.className = 'choice-picker-body';
-    body.append(control.element, songList, empty, error);
     const cancel = () => {
       if (!saving) lifecycle.close();
     };
@@ -158,20 +164,27 @@ export function setlistPage(
       });
       if (rows[0]) rows[0].tabIndex = 0;
       songList.replaceChildren(...rows);
-      songList.hidden = !rows.length;
+      songList.scrollTop = 0;
       empty.textContent = rows.length
         ? ''
         : available.length
           ? 'Ingen flere sanger i denne sangboken. Velg en annen sangbok.'
           : 'Alle sangene står allerede i setlisten.';
+      songList.hidden = !rows.length;
+      empty.hidden = Boolean(rows.length);
+    }
+    function setBusy(busy: boolean) {
+      saving = busy;
+      box.toggleAttribute('aria-busy', busy);
+      filter.button.disabled = busy;
+      actions.querySelectorAll('button').forEach(button => {
+        button.disabled = busy;
+      });
+      if (!busy) confirmButton.disabled = !chosen.length;
     }
     async function confirm() {
       if (saving || !chosen.length) return;
-      saving = true;
-      actions.querySelectorAll('button').forEach(button => {
-        button.disabled = true;
-      });
-      control.setDisabled(true);
+      setBusy(true);
       error.textContent = '';
       const songs = chosen.map(id => available.find(song => song.id === id)!);
       try {
@@ -182,20 +195,23 @@ export function setlistPage(
             () => crypto.randomUUID(),
           ),
         );
+        saving = false;
         lifecycle.close();
       } catch (cause) {
         error.textContent = cause instanceof Error ? cause.message : 'Kunne ikke legge til sangene. Prøv igjen.';
-        actions.querySelectorAll('button').forEach(button => {
-          button.disabled = false;
-        });
-        control.setDisabled(false);
-      } finally {
-        saving = false;
+        setBusy(false);
       }
     }
     drawSongs();
-    box.append(controlHeading('Legg til sanger', 'legg-til'), body, actions);
-    const lifecycle = openDialog(box, {opener: add, focus: control.value, cancel});
+    box.append(controlHeading('Legg til sanger', 'legg-til'), filterSection, songList, empty, error, actions);
+    document.body.classList.add('original-open');
+    const lifecycle = openDialog(box, {
+      opener: add,
+      focus: filter.button,
+      place: () => placeOverlay(box, undefined, {fullscreen: true}),
+      cancel,
+      closed: () => document.body.classList.remove('original-open'),
+    });
   }
   /** F05: hver endring lagres med en gang. */
   async function save(id: string, change: Parameters<typeof storage.changeSetlistItems>[1]) {
@@ -213,7 +229,7 @@ export function setlistPage(
 
   return {
     modeButton: mode,
-    /** F02: en ny, tom setliste åpner i Rediger, en eksisterende i Visning. */
+    /** F02: en tom setliste åpner i Rediger, en med innhold i Visning. */
     show(setlist: Setlist, edit: boolean) {
       current = setlist;
       mode.hidden = false;
@@ -222,6 +238,7 @@ export function setlistPage(
     editing: () => editing,
     close() {
       current = undefined;
+      setPageTitle('setlist', undefined);
       editing = false;
       mode.hidden = true;
       list.replaceChildren();

@@ -26,7 +26,7 @@ async function create(page, name, book) {
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   await expect(page.getByRole('dialog', {name: 'Ny setliste', exact: true})).toHaveCount(0);
   await expect(page.locator('#setlist')).toBeVisible();
-  await expect(page.locator('#page-title')).toHaveText('Setliste');
+  await expect(page.locator('#page-title')).toHaveText(name);
   await page.locator('#back').click();
   await expect(page.locator('#setlist-list .row-choice').first()).toBeFocused();
 }
@@ -226,9 +226,9 @@ test('detail, settings return, keyboard and list position survive a real worker 
   await page.locator('#setlist-list .row-choice').last().scrollIntoViewIfNeeded();
   const before = await page.evaluate(() => scrollY);
   await page.locator('#setlist-list .row-choice').last().click();
-  await expect(page.locator('#page-title')).toHaveText('Setliste');
+  await expect(page.locator('#page-title')).toHaveText('Setliste 0');
   await expect(page.locator('#setlist-items li')).toHaveCount(0);
-  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Rediger');
+  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Visning');
   await expect(page.locator('#back')).toHaveAccessibleName('Tilbake til Setlister');
   await openSettings(page);
   await closeSettings(page);
@@ -469,7 +469,7 @@ test('saving a new setlist opens its own ID directly and returns to its new row'
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   await expect(page.locator('#setlist')).toBeVisible();
   await expect(page.locator('#setlist-title')).toBeFocused();
-  await expect(page.locator('#page-title')).toHaveText('Setliste');
+  await expect(page.locator('#page-title')).toHaveText('Samme navn');
   const saved = (await read(page)).setlists.find(item => item.id !== old.id);
   expect(saved.name).toBe('Samme navn');
   await openSettings(page);
@@ -747,6 +747,23 @@ async function seedSongs(page, songs, books) {
   await expect(page.locator('#add-song')).toBeEnabled();
 }
 
+/** H01 → Sanger opens the full-screen Legg til sanger. */
+async function openAddSongs(page) {
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Sanger', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Legg til sanger', exact: true});
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+/** The dialog's filter opens the ordinary D09 picker on top of it. */
+async function pickBook(page, dialog, from, to) {
+  await dialog.getByRole('button', {name: `Sangbok: ${from}`, exact: true}).click();
+  const picker = page.getByRole('dialog', {name: 'Sangbok', exact: true});
+  await picker.getByRole('option', {name: to, exact: true}).click();
+  await expect(picker).toHaveCount(0);
+  await expect(dialog.getByRole('button', {name: `Sangbok: ${to}`, exact: true})).toBeVisible();
+}
+
 test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the order they were chosen', async ({
   page,
   request,
@@ -765,10 +782,21 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   await chooseBook(page, 'Standard');
   await page.getByLabel('Navn', {exact: true}).fill('Konsert');
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-  // F02: a new, empty setlist opens in Rediger.
+  // F02: a new, empty setlist opens in Rediger, with its name in the header.
   const mode = page.locator('#setlist-mode'),
     add = page.locator('#add-setlist-item'),
     rows = page.locator('#setlist-items .row-title');
+  await expect(page.locator('#page-title')).toHaveText('Konsert');
+  await expect(mode).toHaveAccessibleName('Visning');
+  await expect(add).toBeVisible();
+  // F02: an existing setlist that is still empty also opens in Rediger.
+  await page.locator('#back').click();
+  const filter = page.locator('#setlist-songbook-filter');
+  await filter.click();
+  await page.getByRole('option', {name: 'Alle', exact: true}).click();
+  await expect(filter).toHaveAccessibleName('Sangbok: Alle');
+  await page.locator('#setlist-list .row-choice').click();
+  await expect(page.locator('#page-title')).toHaveText('Konsert');
   await expect(mode).toHaveAccessibleName('Visning');
   await expect(add).toBeVisible();
   await expect(page.locator('#setlist-status')).toHaveText(
@@ -779,23 +807,21 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   await expect(page.getByRole('menuitem')).toHaveText([/Sanger$/, /Pause$/, /Påminnelse$/]);
   await expect(page.getByRole('menuitem', {name: 'Pause'})).toBeDisabled();
   await expect(page.getByRole('menuitem', {name: 'Påminnelse'})).toBeDisabled();
-  await page.getByRole('menuitem', {name: 'Sanger', exact: true}).click();
-  const dialog = page.getByRole('dialog', {name: 'Legg til sanger', exact: true});
+  await page.keyboard.press('Escape');
+  let dialog = await openAddSongs(page);
   const choices = dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option');
-  // F13: the field starts on the stored choice, which the new setlist set to its own book.
-  await expect(dialog.getByRole('button', {name: 'Sangbok: Standard'})).toBeVisible();
+  // F13: the filter starts on the setlist's own book, not on the stored Alle.
+  await expect(dialog.getByRole('button', {name: 'Sangbok: Standard', exact: true})).toBeFocused();
   await expect(choices).toHaveText(['Hold On', 'Ola']);
   const confirm = dialog.getByRole('button', {name: 'Legg til', exact: true});
   await expect(confirm).toBeDisabled();
   // F15/F16: choices are kept across book changes, and the order chosen is remembered.
   await choices.filter({hasText: 'Hold On'}).click();
-  await dialog.getByRole('button', {name: 'Sangbok: Standard'}).click();
-  await dialog.getByRole('option', {name: 'Alle', exact: true}).click();
+  await pickBook(page, dialog, 'Standard', 'Alle');
   // F14: at Alle the book stands under the title.
   await expect(choices).toHaveText(['Bronco BillyBand', 'Dust in the CornerBand', 'Hold OnStandard', 'OlaStandard']);
   await expect(choices.filter({hasText: 'Hold On'})).toHaveAttribute('aria-selected', 'true');
-  await dialog.getByRole('button', {name: 'Sangbok: Alle'}).click();
-  await dialog.getByRole('option', {name: 'Band', exact: true}).click();
+  await pickBook(page, dialog, 'Alle', 'Band');
   await expect(choices).toHaveText(['Bronco Billy', 'Dust in the Corner']);
   await choices.filter({hasText: 'Dust'}).click();
   await choices.filter({hasText: 'Bronco'}).click();
@@ -807,7 +833,6 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   await expect(dialog).toHaveCount(0);
   await expect(add).toBeFocused();
   await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
-  // The dialog's book choice does not change the stored filter.
   const saved = (await read(page)).setlists[0];
   expect(saved.items.map(({type, songId, title, key}) => ({type, songId, title, key}))).toEqual([
     {type: 'song', songId: 'hold', title: 'Hold On', key: 'Am'},
@@ -815,13 +840,14 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
     {type: 'song', songId: 'bronco', title: 'Bronco Billy', key: 'D'},
   ]);
   expect(saved.songIds).toBeUndefined();
-  // F14: songs already in the setlist are not offered again; Avbryt adds nothing.
-  await add.click();
-  await page.getByRole('menuitem', {name: 'Sanger', exact: true}).click();
-  await expect(dialog.getByRole('button', {name: 'Sangbok: Standard'})).toBeVisible();
+  // F13: the dialog starts on the setlist's book again; Avbryt adds nothing.
+  dialog = await openAddSongs(page);
+  await expect(dialog.getByRole('button', {name: 'Sangbok: Standard', exact: true})).toBeVisible();
+  // F14: songs already in the setlist are not offered again.
   await expect(choices).toHaveText(['Ola']);
   await choices.first().click();
   await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
   await expect(rows).toHaveCount(3);
   // An app update keeps the setlist open in Rediger with its saved songs.
   await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
@@ -831,6 +857,7 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   });
   await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
+  await expect(page.locator('#page-title')).toHaveText('Konsert');
   await expect(mode).toHaveAccessibleName('Visning');
   await expect(add).toBeVisible();
   await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
@@ -840,14 +867,86 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   await expect(mode).toHaveAccessibleName('Rediger');
   await expect(add).toBeHidden();
   await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
+  // The dialog's book choice never changed the stored filter.
   await page.locator('#back').click();
-  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Konsert3 sanger']);
-  // Saved at once: survives a reload, and an existing setlist opens in Visning.
+  await expect(page.locator('#page-title')).toHaveText('Setlister');
+  await expect(filter).toHaveAccessibleName('Sangbok: Alle');
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['KonsertStandard3 sanger']);
+  // Saved at once: survives a reload, and a setlist with songs opens in Visning.
   await page.reload();
   await goSetlists(page);
-  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Konsert3 sanger']);
   await page.locator('#setlist-list .row-choice').click();
   await expect(mode).toHaveAccessibleName('Rediger');
   await expect(add).toBeHidden();
   await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
 });
+
+for (const width of [390, 1024])
+  test(`#120: Legg til sanger fills the screen and keeps its size with a real library at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({width, height: 800});
+    const books = [
+      {id: 'band', name: 'Band'},
+      {id: 'jul', name: 'Julekonsert med et ganske langt navn'},
+    ];
+    const songs = Array.from({length: 45}, (_, index) =>
+      seededSong(
+        `song-${index}`,
+        `Sang ${String(index + 1).padStart(2, '0')}${index % 7 ? '' : ' med en lang tittel som må brytes på smal skjerm'}`,
+        ['standard', 'band', 'jul'][index % 3],
+        'G',
+      ),
+    );
+    await seedSongs(page, songs, books);
+    await goSetlists(page);
+    await chooseBook(page, 'Band');
+    await page.getByLabel('Navn', {exact: true}).fill('Sommerturné med et langt navn i toppfeltet');
+    await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+    await expect(page.locator('#page-title')).toHaveText('Sommerturné med et langt navn i toppfeltet');
+    const title = await page.locator('#page-title').boundingBox(),
+      header = await page.locator('.topbar').boundingBox();
+    expect(title.y + title.height).toBeLessThanOrEqual(header.y + header.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const dialog = await openAddSongs(page);
+    const list = dialog.getByRole('listbox', {name: 'Sanger'});
+    const geometry = () =>
+      dialog.evaluate(box => {
+        const rect = element => element.getBoundingClientRect().toJSON();
+        const scrollers = [box, ...box.querySelectorAll('*')].filter(
+          element =>
+            element.scrollHeight > element.clientHeight + 1 &&
+            ['auto', 'scroll'].includes(getComputedStyle(element).overflowY),
+        );
+        return {
+          box: rect(box),
+          filter: rect(box.querySelector('.add-songs-filter')),
+          list: rect(box.querySelector('[role=listbox]')),
+          footer: rect(box.querySelector('.dialog-footer')),
+          scrollers: scrollers.map(element => element.getAttribute('role') ?? element.className),
+          scrollbar: getComputedStyle(box.querySelector('[role=listbox]')).scrollbarWidth,
+        };
+      });
+    const before = await geometry();
+    expect(before.box).toMatchObject({x: 0, y: 0, width, height: 800});
+    // Only the song list scrolls, below the filter section with room between them, above the footer.
+    expect(before.scrollers).toEqual(['listbox']);
+    expect(before.list.y).toBeGreaterThanOrEqual(before.filter.y + before.filter.height + 8);
+    expect(before.list.y + before.list.height).toBeLessThanOrEqual(before.footer.y);
+    expect(before.footer.y + before.footer.height).toBeCloseTo(800, 0);
+    expect(before.scrollbar).toBe('thin');
+    const row = await list.getByRole('option').first().boundingBox();
+    expect(row.height).toBeGreaterThanOrEqual(44);
+    expect(row.height).toBeLessThan(52);
+    for (const [from, to] of [
+      ['Band', 'Alle'],
+      ['Alle', 'Julekonsert med et ganske langt navn'],
+      ['Julekonsert med et ganske langt navn', 'Standard'],
+    ]) {
+      await pickBook(page, dialog, from, to);
+      expect(await geometry()).toEqual(before);
+    }
+    await list.getByRole('option').last().scrollIntoViewIfNeeded();
+    await list.getByRole('option').last().click();
+    await expect(dialog.getByRole('button', {name: 'Legg til', exact: true})).toBeEnabled();
+  });

@@ -306,18 +306,66 @@ body:has(#update-notice:not([hidden])) .floating-action {
   overflow-wrap: anywhere;
 }
 .selectable-row.compact {
-  min-height: 52px;
-  padding: 10px 16px;
+  min-height: 48px;
+  padding: 6px 16px;
   font-size: 19px;
+  line-height: 1.25;
 }
 .selectable-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 .selectable-detail {
   color: var(--muted);
   font-size: 15px;
+  line-height: 1.2;
+}
+/* Legg til sanger: fixed full screen, filter section on top, the song list is the only scroller. */
+.add-songs > h2 {
+  flex: none;
+  margin-block: 4px 0;
+  font: 500 25px var(--font-ui);
+}
+.add-songs-filter {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+.add-songs .songbook-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: auto;
+  max-width: 100%;
+  min-height: var(--touch-target);
+  padding: 8px;
+  border: 0;
+  background: none;
+  font-size: 18px;
+}
+/* One line, so a long book name never moves the list. */
+.add-songs .songbook-filter span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.song-choices {
+  flex: 1;
+  min-height: 0;
+  margin-top: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.add-songs-empty {
+  flex: 1;
+  margin-top: 16px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .row-selected,
 .row-selected:hover {

@@ -1697,6 +1697,18 @@ main > section {
 .topbar.has-center-action {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+/* The setlist's own name fills at most two lines beside the back arrow. */
+[data-page='setlist'] #page-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
 .topbar:not(.has-center-action) #header-actions {
   display: none;
 }
