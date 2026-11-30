@@ -38,7 +38,7 @@ Produksjon: https://geirskoglund.github.io/hobos-songbook/app/ · Test: https://
 
 ## Dokumentasjon
 
-Produktsannheten står i `docs/REQUIREMENTS.md`, `docs/DECISIONS.md`, `docs/DESIGN.md` og `docs/ARCHITECTURE.md`. Les målrettet; dokumentene er store og skal ryddes. Oppdater dem bare når en produktregel endres, og bare ett sted. Historikk hører hjemme i git og issues, ikke i dokumentene.
+Produktsannheten står i `docs/REQUIREMENTS.md`, `docs/DECISIONS.md`, `docs/DESIGN.md` og `docs/ARCHITECTURE.md`. Les målrettet; dokumentene er store. Oppdater dem bare når en produktregel endres, og bare ett sted. Historikk hører hjemme i git og issues, ikke i dokumentene.
 
 Hvert dokument har opptakskrav øverst. Legg bare inn innhold som oppfyller kravet i det dokumentet. Begreper defineres bare i `GLOSSARY.md`, og vedtatte definisjoner endres ikke uten produktavklaring.
 
