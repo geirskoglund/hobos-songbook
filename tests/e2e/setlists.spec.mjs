@@ -904,9 +904,16 @@ for (const width of [390, 1024])
     await page.getByLabel('Navn', {exact: true}).fill('Sommerturné med et langt navn i toppfeltet');
     await page.getByRole('button', {name: 'Lagre', exact: true}).click();
     await expect(page.locator('#page-title')).toHaveText('Sommerturné med et langt navn i toppfeltet');
+    // The name stays on one line and uses the space up to the centered Visning.
     const title = await page.locator('#page-title').boundingBox(),
-      header = await page.locator('.topbar').boundingBox();
+      header = await page.locator('.topbar').boundingBox(),
+      center = await page.locator('#header-actions').boundingBox(),
+      mode = await page.locator('#setlist-mode').boundingBox();
     expect(title.y + title.height).toBeLessThanOrEqual(header.y + header.height);
+    expect(title.height).toBeLessThan(32);
+    expect(center.x - (title.x + title.width)).toBeLessThanOrEqual(8);
+    expect(mode.x + mode.width / 2).toBeCloseTo(header.x + header.width / 2, -1);
+    expect(await page.locator('#page-title').evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     const dialog = await openAddSongs(page);
     const list = dialog.getByRole('listbox', {name: 'Sanger'});
