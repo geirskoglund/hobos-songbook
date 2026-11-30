@@ -33,6 +33,8 @@ export function startSongbook() {
       bookManager.accept(snapshot);
       // Import rows show their songbook's current name.
       cloudPage.drawImports();
+      // A sync may have removed or renamed a book; setlists in a removed book get a new one on reading.
+      if (currentPage() === 'setlists') void setlists.refresh();
     },
     filterChanged: () => {
       publication.render();
@@ -58,6 +60,7 @@ export function startSongbook() {
     select: library.select,
     bookName: id => bookManager.bookName(id),
     suggested: () => bookManager.suggested(library.selected()),
+    refreshBooks: library.refresh,
     chooseTarget: bookManager.chooseTarget,
   });
   let pendingUpdateView = takeUpdateView(__APP_ENV__.namespace);

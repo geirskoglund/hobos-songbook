@@ -920,3 +920,66 @@ test('transfer approvals are rejected atomically when the destination gains anot
   expect(data.songs.filter(song => song.songbookId === 'standard')).toHaveLength(2);
   expect(data.sync).toEqual([]);
 });
+
+/** Moves the seeded setlist into another book, or adds one, without the app. */
+async function putSetlist(page, setlist) {
+  await page.evaluate(
+    setlist =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const tx = request.result.transaction('setlists', 'readwrite');
+          tx.objectStore('setlists').put(setlist);
+          tx.oncomplete = () => {
+            request.result.close();
+            resolve();
+          };
+        };
+      }),
+    setlist,
+  );
+}
+
+test('#119 F37: songs and setlists move together, and an abort while moving setlists rolls everything back', async ({
+  page,
+}) => {
+  await seed(page);
+  const seeded = (await snapshot(page)).setlists[0];
+  await putSetlist(page, {...seeded, songbookId: 'standard'});
+  await page.reload();
+  await expect(page.locator('#add-song')).toBeEnabled();
+  const before = await snapshot(page);
+  await goBooks(page);
+  await rowMenu(page, 'standard', 'Slett');
+  const box = dialog(page, 'Slett sangbok');
+  await expect(box).toContainText('overfør 2 sanger og 1 setliste til en annen sangbok');
+  await choose(page, 'Band', box);
+  await injectAbort(page, 'setlists', 'put');
+  await button(box, 'Slett').click();
+  await expect(box.getByRole('alert')).toContainText('Ingen sanger er flyttet');
+  expect(await snapshot(page)).toEqual(before);
+  await page.evaluate(() => window.restoreBookStorage());
+  await button(box, 'Slett').click();
+  await expect(box).toHaveCount(0);
+  const after = await snapshot(page);
+  expect(after.songs.every(song => song.songbookId === 'band')).toBe(true);
+  expect(after.setlists).toEqual([{...seeded, songbookId: 'band'}]);
+});
+
+test('a book that gains a setlist while its empty-book question is open requires a target', async ({page}) => {
+  await seed(page, false);
+  await goBooks(page);
+  await rowMenu(page, 'empty', 'Slett');
+  const box = dialog(page, 'Slett sangbok');
+  await expect(box).toContainText('tomme sangboken');
+  await putSetlist(page, {id: 'late', name: 'Kom sent', createdAt: 1, songIds: [], songbookId: 'empty'});
+  await button(box, 'Slett').click();
+  await expect(box.getByRole('alert')).toContainText('Velg en annen sangbok');
+  await expect(box).toContainText('overfør 1 setliste til en annen sangbok');
+  await expect(button(box, 'Slett')).toBeDisabled();
+  expect((await snapshot(page)).songbooks.some(book => book.id === 'empty')).toBe(true);
+  await choose(page, 'Band', box);
+  await button(box, 'Slett').click();
+  await expect(box).toHaveCount(0);
+  expect((await snapshot(page)).setlists.map(item => item.songbookId)).toEqual(['band']);
+});

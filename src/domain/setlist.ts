@@ -1,4 +1,4 @@
-import {standardSongbook, type Songbook} from './songbook.ts';
+import type {Songbook} from './songbook.ts';
 
 export interface Setlist {
   id: string;
@@ -16,11 +16,10 @@ export function setlistName(value: string) {
 }
 
 /**
- * #119 F38: en setliste uten gyldig sangbok får Standard, eller første bok alfabetisk hvis
- * Standard ikke finnes. Svarer undefined når det ikke finnes noen sangbok.
+ * #119 F38: en setliste uten gyldig sangbok får første bok alfabetisk. Svarer undefined når det
+ * ikke finnes noen sangbok.
  */
 export function fallbackSongbook(books: readonly Songbook[]): string | undefined {
-  if (books.some(book => book.id === standardSongbook.id)) return standardSongbook.id;
   return [...books].sort((a, b) => a.name.localeCompare(b.name, 'nb'))[0]?.id;
 }
 

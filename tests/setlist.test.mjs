@@ -6,9 +6,9 @@ const standard = {id: 'standard', name: 'Standard'},
   band = {id: 'band', name: 'Band'},
   akustisk = {id: 'akustisk', name: 'Akustisk'};
 
-test('#119 F38: a setlist without a songbook gets Standard, or the first book alphabetically', () => {
-  assert.equal(fallbackSongbook([band, standard, akustisk]), 'standard');
-  assert.equal(fallbackSongbook([band, akustisk]), 'akustisk');
+test('#119 F38: a setlist without a songbook gets the first book alphabetically', () => {
+  assert.equal(fallbackSongbook([standard, band]), 'band');
+  assert.equal(fallbackSongbook([band, standard, akustisk]), 'akustisk');
   assert.equal(fallbackSongbook([]), undefined);
 });
 

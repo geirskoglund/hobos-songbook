@@ -1,5 +1,6 @@
 import type {songStorage} from '../storage/songs.ts';
 import {setlistName, type Setlist} from '../domain/setlist.ts';
+import {MissingSongbookError} from '../domain/songbook.ts';
 import {nameDialog} from './name-dialog.ts';
 import {dialogFooter, dialogFrame} from './controls.ts';
 import {openDialog} from './dialog.ts';
@@ -22,7 +23,15 @@ export function startSetlists(
     bookName: (id: string) => string | undefined;
     /** Boken D10 foreslår: én lokal bok, ellers valgt bok i filteret. */
     suggested: () => string | null;
-    chooseTarget: (title: string, opener: HTMLElement, initial: string | null, accepted: (id: string) => void) => void;
+    /** Leser sangbøkene på nytt; svarer false hvis lesingen feilet. */
+    refreshBooks: () => Promise<boolean>;
+    chooseTarget: (
+      title: string,
+      opener: HTMLElement,
+      initial: string | null,
+      accepted: (id: string) => void,
+      cancelled?: () => void,
+    ) => void;
   },
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -32,6 +41,8 @@ export function startSetlists(
   let items: Setlist[] = [],
     selected: string | undefined,
     returnView: UpdateView | undefined;
+  /** False until the setlists are read, and after a failed read, whose error must stay visible. */
+  let loaded = false;
   let generation = 0,
     writing: Promise<void> | undefined,
     nameEditor: ReturnType<typeof nameDialog> | undefined;
@@ -39,6 +50,7 @@ export function startSetlists(
   const add = floatingAction('Ny setliste', () =>
     options.chooseTarget('Opprett i sangbok', add, options.suggested(), id => edit(add, undefined, id)),
   );
+  filter.button.disabled = true;
   add.id = 'add-setlist';
   add.disabled = true;
   query('setlists').append(add);
@@ -55,8 +67,9 @@ export function startSetlists(
     window.scrollTo(0, 0);
   }
   function draw() {
-    list.replaceChildren();
     filter.render();
+    if (!loaded) return;
+    list.replaceChildren();
     const book = options.selected();
     items.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
     const visible = items.filter(item => book === null || item.songbookId === book);
@@ -97,11 +110,14 @@ export function startSetlists(
       const next = await storage.setlists();
       if (reading !== generation) return false;
       items = next;
+      loaded = true;
       draw();
-      add.disabled = false;
+      add.disabled = filter.button.disabled = false;
       return true;
     } catch (error) {
       if (reading !== generation) return false;
+      loaded = false;
+      filter.button.disabled = true;
       status.classList.remove('empty-library');
       status.textContent = error instanceof Error ? error.message : 'Kunne ikke lese setlistene. Prøv igjen.';
       retry.hidden = false;
@@ -121,10 +137,10 @@ export function startSetlists(
       opener,
       validate: setlistName,
       save: async name => {
-        const saved = await (item ? storage.renameSetlist(id, name) : storage.createSetlist(id, name, songbookId!));
+        const saved = item ? await storage.renameSetlist(id, name) : await create(id, name, songbookId!);
         items = [...items.filter(current => current.id !== id), saved!];
         // Som for sanger viser filteret boken den nye setlisten ble opprettet i.
-        if (!item && options.selected() !== songbookId) options.select(songbookId!);
+        if (!item && options.selected() !== saved!.songbookId) options.select(saved!.songbookId);
         else draw();
       },
       saved: () => {
@@ -132,6 +148,26 @@ export function startSetlists(
         else openSetlist(id, true);
       },
     });
+  }
+  /**
+   * Oppretter setlisten. Er boken slettet etter bokvalget, åpnes bokvalget igjen over navnedialogen
+   * med navnet beholdt, som for sanger. Avbryt der lar navnedialogen vise feilen.
+   */
+  async function create(id: string, name: string, songbookId: string): Promise<Setlist> {
+    for (;;) {
+      try {
+        return (await storage.createSetlist(id, name, songbookId))!;
+      } catch (cause) {
+        if (!(cause instanceof MissingSongbookError) || !(await options.refreshBooks())) throw cause;
+        const chosen = await new Promise<string | null>(resolve =>
+          options.chooseTarget('Velg sangbok', query('setlist-name'), options.suggested(), resolve, () =>
+            resolve(null),
+          ),
+        );
+        if (!chosen) throw cause;
+        songbookId = chosen;
+      }
+    }
   }
   function remove(opener: HTMLElement, item: Setlist) {
     const box = dialogFrame('Slett setliste', 'name-dialog');
@@ -166,13 +202,14 @@ export function startSetlists(
       writing = (async () => {
         try {
           await storage.deleteSetlist(item.id);
-          const index = items.findIndex(current => current.id === item.id);
+          // The index counts the visible rows, which the book filter may limit.
+          const rows = [...list.querySelectorAll<HTMLButtonElement>('.row-choice')],
+            index = rows.findIndex(row => row.dataset.setlistId === item.id);
           items = items.filter(current => current.id !== item.id);
           draw();
           lifecycle.close();
-          (list.querySelectorAll<HTMLButtonElement>('.row-choice')[Math.min(index, items.length - 1)] ?? add).focus({
-            preventScroll: true,
-          });
+          const remaining = list.querySelectorAll<HTMLButtonElement>('.row-choice');
+          (remaining[Math.min(index, remaining.length - 1)] ?? add).focus({preventScroll: true});
         } catch (cause) {
           error.textContent = cause instanceof Error ? cause.message : 'Kunne ikke slette setlisten. Prøv igjen.';
           actions.querySelectorAll('button').forEach(button => {
