@@ -1694,8 +1694,17 @@ main > section {
   font: inherit;
 }
 
+/* The center action takes what it needs, at most a third; the sides share the rest equally. */
 .topbar.has-center-action {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) fit-content(33.333%) minmax(0, 1fr);
+}
+/* The setlist's own name fills the space up to the center action on one line. */
+[data-page='setlist'] #page-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .topbar:not(.has-center-action) #header-actions {
   display: none;

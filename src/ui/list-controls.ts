@@ -79,10 +79,29 @@ export function listRow<Options extends RowOptions>(options: Options): Row<Optio
 /** The number of songs, as Setlister and Sangbøker show it under the title. */
 export const songCount = (count: number) => `${count} ${count === 1 ? 'sang' : 'sanger'}`;
 
-/** L05: one selected state and checkmark implementation for every choice row. */
-function selectableRow(name: string, selected: boolean, choose: () => void) {
-  const button = actionButton(name, choose);
-  button.className = 'selectable-row';
+/**
+ * L05: one selected state and checkmark implementation for every choice row. The compact variant
+ * lists many choices, with an optional line under the name.
+ */
+export function selectableRow(
+  name: string,
+  selected: boolean,
+  choose: () => void,
+  variant: {compact?: boolean; detail?: string} = {},
+) {
+  const button = actionButton('', choose);
+  button.className = variant.compact ? 'selectable-row compact' : 'selectable-row';
+  const text = document.createElement('span');
+  text.textContent = name;
+  if (variant.detail) {
+    const detail = document.createElement('span');
+    detail.className = 'selectable-detail';
+    detail.textContent = variant.detail;
+    const both = document.createElement('span');
+    both.className = 'selectable-text';
+    both.append(text, detail);
+    button.append(both);
+  } else button.append(text);
   button.setAttribute('role', 'option');
   button.tabIndex = selected ? 0 : -1;
   setRowSelected(button, selected, 'aria-selected');
@@ -110,7 +129,7 @@ export function setRowSelected(
   }
 }
 
-function arrowNavigation(container: HTMLElement, items: HTMLButtonElement[] | (() => HTMLButtonElement[])) {
+export function arrowNavigation(container: HTMLElement, items: HTMLButtonElement[] | (() => HTMLButtonElement[])) {
   container.addEventListener('keydown', event => {
     const buttons = typeof items === 'function' ? items() : items;
     if (!buttons.length) return;
@@ -325,10 +344,13 @@ function choicePicker(options: {
   return lifecycle;
 }
 
-/** N01 trigger for the same D09 picker on each filtered library page. */
+/**
+ * N01 trigger for the same D09 picker on each filtered library page. Without a page the button
+ * belongs to a dialog, such as Legg til sanger, and is not shown or hidden with the page.
+ */
 export function songbookFilter(
   id: string,
-  page: 'library' | 'publication' | 'setlists',
+  page: 'library' | 'publication' | 'setlists' | null,
   books: () => {id: string; name: string}[],
   selected: () => string | null,
   choose: (id: string | null) => void,
@@ -349,7 +371,7 @@ export function songbookFilter(
   );
   button.id = id;
   button.className = 'songbook-filter';
-  button.dataset.pageAction = page;
+  if (page) button.dataset.pageAction = page;
   button.setAttribute('aria-haspopup', 'dialog');
   button.setAttribute('aria-expanded', 'false');
   return {

@@ -1,12 +1,64 @@
 import type {Songbook} from './songbook.ts';
 
+/**
+ * En sang i setlisten. Tittel og toneart huskes, slik at raden kan vises også om sangen senere
+ * forsvinner fra biblioteket (#119 F23).
+ */
+interface SetlistSong {
+  /** Elementets egen identitet i setlisten. */
+  id: string;
+  type: 'song';
+  songId: string;
+  title: string;
+  key: string | null;
+}
+/** #119 F06: pauser og påminnelser kommer som egne elementtyper. */
+export type SetlistItem = SetlistSong;
+
 export interface Setlist {
   id: string;
   name: string;
   createdAt: number;
-  songIds: string[];
+  /** Elementene i setlistens rekkefølge. */
+  items: SetlistItem[];
   /** #119 F34: en setliste hører til nøyaktig én sangbok, som en sang. */
   songbookId: string;
+}
+
+/**
+ * Setlisten slik appen bruker den. Eldre setlister har bare `songIds`; de blir sangelementer uten
+ * kjent tittel og toneart. Ukjente felt beholdes.
+ */
+export function readSetlist<T extends {items?: SetlistItem[]; songIds?: string[]}>(
+  stored: T,
+): Omit<T, 'songIds' | 'items'> & {items: SetlistItem[]} {
+  const {songIds, items, ...rest} = stored;
+  return {
+    ...rest,
+    items: items ?? (songIds ?? []).map(songId => ({id: songId, type: 'song', songId, title: '', key: null})),
+  };
+}
+
+/** Antall sanger i setlisten, som oversikten viser. */
+export const setlistSongCount = (items: readonly SetlistItem[]) => items.filter(item => item.type === 'song').length;
+
+/**
+ * Legger sangene nederst i den rekkefølgen de er gitt. #119 F11: en sang som allerede står i
+ * setlisten, legges ikke inn igjen.
+ */
+export function addSongs(
+  items: readonly SetlistItem[],
+  songs: readonly {id: string; title: string; key: string | null}[],
+  newId: () => string,
+): SetlistItem[] {
+  const present = new Set(items.filter(item => item.type === 'song').map(item => item.songId));
+  const added: SetlistItem[] = [];
+  for (const song of songs) {
+    if (present.has(song.id)) continue;
+    present.add(song.id);
+    added.push({id: newId(), type: 'song', songId: song.id, title: song.title, key: song.key});
+  }
+  return [...items, ...added];
 }
 
 export function setlistName(value: string) {

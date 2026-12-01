@@ -6,6 +6,8 @@ export interface UpdateView {
   settingsReturn?: UpdateView;
   setlistId?: string;
   setlistsReturn?: UpdateView;
+  /** Setlisten var åpen i Rediger. */
+  setlistEditing?: boolean;
   editor?: {
     from: 'reader' | 'library';
     returnView?: UpdateView;
@@ -30,7 +32,7 @@ const rows = (songId: string | null, page?: Page) => [
           : '#song-list .row-choice',
   ),
 ];
-export type SetlistView = Pick<UpdateView, 'setlistId' | 'setlistsReturn'>;
+export type SetlistView = Pick<UpdateView, 'setlistId' | 'setlistsReturn' | 'setlistEditing'>;
 export function captureView(
   songId: string | null,
   focusId: string | null,

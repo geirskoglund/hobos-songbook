@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {fallbackSongbook, placeSetlists} from '../src/domain/setlist.ts';
+import {addSongs, fallbackSongbook, placeSetlists, readSetlist, setlistSongCount} from '../src/domain/setlist.ts';
 
 const standard = {id: 'standard', name: 'Standard'},
   band = {id: 'band', name: 'Band'},
@@ -20,4 +20,37 @@ test('only setlists without a known songbook are placed, and unknown fields are 
   assert.deepEqual(placed, [kept, {...old, songbookId: 'akustisk'}, {...orphan, songbookId: 'akustisk'}]);
   assert.deepEqual(changed, placed.slice(1));
   assert.deepEqual(placeSetlists([old], []), {placed: [old], changed: []});
+});
+
+test('#120: older setlists read their song IDs as song elements and keep unknown fields', () => {
+  assert.deepEqual(readSetlist({id: 'a', songIds: ['x'], future: 1}), {
+    id: 'a',
+    future: 1,
+    items: [{id: 'x', type: 'song', songId: 'x', title: '', key: null}],
+  });
+  const items = [{id: '1', type: 'song', songId: 'x', title: 'X', key: 'D'}];
+  assert.deepEqual(readSetlist({id: 'b', items, songIds: ['ignored']}), {id: 'b', items});
+  assert.deepEqual(readSetlist({id: 'c'}), {id: 'c', items: []});
+});
+
+test('#120 F11/F16: songs are added last in the given order, at most once each', () => {
+  let next = 0;
+  const newId = () => `n${++next}`;
+  const start = [{id: 'e', type: 'song', songId: 'x', title: 'X', key: 'D'}];
+  const added = addSongs(
+    start,
+    [
+      {id: 'z', title: 'Z', key: null},
+      {id: 'x', title: 'X', key: 'D'},
+      {id: 'y', title: 'Y', key: 'Am'},
+      {id: 'z', title: 'Z', key: null},
+    ],
+    newId,
+  );
+  assert.deepEqual(added, [
+    ...start,
+    {id: 'n1', type: 'song', songId: 'z', title: 'Z', key: null},
+    {id: 'n2', type: 'song', songId: 'y', title: 'Y', key: 'Am'},
+  ]);
+  assert.equal(setlistSongCount(added), 3);
 });
