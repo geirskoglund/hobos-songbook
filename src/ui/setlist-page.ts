@@ -1,6 +1,6 @@
 import type {Song} from '../core/song.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
-import {addSongs, type Setlist} from '../domain/setlist.ts';
+import {addSongs, removeItem, type Setlist, type SetlistItem} from '../domain/setlist.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import type {songStorage} from '../storage/songs.ts';
 import {actionButton, controlHeading, dialogFooter, dialogFrame, icon} from './controls.ts';
@@ -25,6 +25,8 @@ export function setlistPage(
   storage: ReturnType<typeof songStorage>,
   options: {
     songs: () => readonly Song[];
+    /** #119 F08: samme undertekst som sangraden i Sanger. */
+    details: (song: Song) => string[];
     books: () => readonly Songbook[];
     changed: (setlist: Setlist) => void;
   },
@@ -70,12 +72,25 @@ export function setlistPage(
     heading.textContent = current.name;
     setPageTitle('setlist', current.name);
     add.hidden = !editing;
-    // F03/F04: radtrykk åpner elementet i Visning (del 5) og gjør ingenting i Rediger.
+    // F03/F04: radtrykk åpner elementet i Visning (del 5) og gjør ingenting i Rediger. Radmenyen
+    // finnes bare i Rediger.
     const songs = new Map(options.songs().map(song => [song.id, song]));
     list.replaceChildren(
       ...current.items.map(item => {
-        const {row} = listRow({title: songs.get(item.songId)?.title ?? item.title, details: []});
+        const song = songs.get(item.songId);
+        const content = {
+          title: song?.title ?? item.title,
+          // En sang som mangler i biblioteket, viser den lagrede tonearten (F23 kommer senere).
+          details: song ? options.details(song) : item.key ? [item.key] : [],
+        };
+        if (!editing) {
+          const {row} = listRow(content);
+          row.dataset.itemId = item.id;
+          return row;
+        }
+        const {row, more} = listRow({...content, menu: opener => itemMenu(opener, item)});
         row.dataset.itemId = item.id;
+        more.id = `setlist-item-menu-${item.id}`;
         return row;
       }),
     );
@@ -212,6 +227,26 @@ export function setlistPage(
       cancel,
       closed: () => document.body.classList.remove('original-open'),
     });
+  }
+  /** F10: Fjern på alle elementer. Endre på pauser og påminnelser kommer med dem. */
+  function itemMenu(opener: HTMLButtonElement, item: SetlistItem) {
+    contextMenu(opener, [{name: 'Fjern', icon: 'fjern', run: () => void removeRow(item)}], 'below');
+  }
+  async function removeRow(item: SetlistItem) {
+    const setlist = current;
+    if (!setlist) return;
+    const index = setlist.items.findIndex(known => known.id === item.id);
+    try {
+      await save(setlist.id, items => removeItem(items, item.id));
+    } catch (cause) {
+      status.hidden = false;
+      status.classList.remove('empty-library');
+      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke fjerne sangen. Prøv igjen.';
+      return;
+    }
+    // Fokus går til menyen på raden som tok plassen, ellers forrige rad, ellers plussknappen.
+    const menus = [...list.querySelectorAll<HTMLButtonElement>('.row-menu')];
+    (menus[Math.min(index, menus.length - 1)] ?? add).focus();
   }
   /** F05: hver endring lagres med en gang. */
   async function save(id: string, change: Parameters<typeof storage.changeSetlistItems>[1]) {

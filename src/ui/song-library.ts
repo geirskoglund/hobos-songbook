@@ -92,15 +92,11 @@ export function startSongLibrary(
     );
     const visible = songs.filter(song => selectedBook === null || song.songbookId === selectedBook);
     for (const song of visible) {
-      const parsed = parseChordPro(song.original, song.title),
-        personal = listPersonal.get(song.id);
-      const metadata = [...(parsed.key ? [parsed.key] : []), parsed.time];
-      if (personal?.capo) {
-        const key = gripKey(parsed.key, personal.capo);
-        metadata.push(`Capo ${personal.capo}${key ? `: ${key}` : ''}`);
-      }
-      if (personal?.tuning) metadata.push(`Stemming: ${personal.tuning}`);
-      const {row, main} = listRow({title: song.title, details: metadata, choose: () => options.open(song)});
+      const {row, main} = listRow({
+        title: song.title,
+        details: songDetails(song, listPersonal.get(song.id)),
+        choose: () => options.open(song),
+      });
       main.dataset.songId = song.id;
       main.disabled = options.importing();
       list.append(row);
@@ -157,6 +153,8 @@ export function startSongLibrary(
     draw,
     refresh,
     find: (id: string) => songs.find(song => song.id === id),
+    /** Undertekst på sangraden, som i Sanger; brukes også av setlisten (#119 F08). */
+    details: (song: Song) => songDetails(song, listPersonal.get(song.id)),
     /** Alle lokale sanger og sangbøker, uansett filter. */
     songs: () => songs as readonly Song[],
     localBooks: () => songbooks as readonly Songbook[],
@@ -205,4 +203,19 @@ export function startSongLibrary(
       retry.hidden = true;
     },
   };
+}
+
+/**
+ * Sangradens undertekst: faktisk toneart, takt, personlig capo med grepstoneart og alternativ
+ * stemming. Capo 0 og standard stemming vises ikke.
+ */
+function songDetails(song: Song, personal: Pick<SongPersonal, 'capo' | 'tuning'> | undefined) {
+  const parsed = parseChordPro(song.original, song.title);
+  const details = [...(parsed.key ? [parsed.key] : []), parsed.time];
+  if (personal?.capo) {
+    const key = gripKey(parsed.key, personal.capo);
+    details.push(`Capo ${personal.capo}${key ? `: ${key}` : ''}`);
+  }
+  if (personal?.tuning) details.push(`Stemming: ${personal.tuning}`);
+  return details;
 }

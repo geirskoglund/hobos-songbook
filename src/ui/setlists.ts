@@ -24,6 +24,8 @@ export function startSetlists(
     select: (id: string | null) => void;
     /** Alle lokale sanger og sangbøker, som Legg til sanger velger fra. */
     songs: () => readonly Song[];
+    /** Undertekst på sangraden, som i Sanger. */
+    details: (song: Song) => string[];
     localBooks: () => readonly Songbook[];
     /** Navnet på en lokal sangbok. */
     bookName: (id: string) => string | undefined;
@@ -58,6 +60,7 @@ export function startSetlists(
   );
   const detail = setlistPage(storage, {
     songs: options.songs,
+    details: options.details,
     books: options.localBooks,
     changed: saved => {
       items = items.map(item => (item.id === saved.id ? saved : item));
