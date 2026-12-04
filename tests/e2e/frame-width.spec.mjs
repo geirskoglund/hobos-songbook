@@ -10,7 +10,10 @@ test.beforeEach(async ({page, request}) => {
 const extents = (page, selectors) =>
   page.evaluate(selectors => {
     const box = selector => {
-      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      // The first rendered match; hidden pages keep their own copies of shared controls.
+      const rect = [...document.querySelectorAll(selector)]
+        .map(node => node.getBoundingClientRect())
+        .find(r => r.width);
       return rect && {left: rect.left, right: rect.right, top: rect.top, height: rect.height};
     };
     return {
@@ -59,8 +62,12 @@ for (const width of [390, 1024, 1440, 1920])
       expect(menu['#main-menu'].right).toBeCloseTo(frame.right, 0);
       await page.getByRole('button', {name: destination, exact: true}).click();
       await closeMenu(page);
-      const shell = await extents(page, ['.topbar']);
+      // H01 stands 24 px inside the frame's right edge on the list pages.
+      const listPage = ['Sanger', 'Setlister', 'Sangbøker'].includes(destination);
+      if (listPage) await expect(page.locator('.floating-action').filter({visible: true})).toBeVisible();
+      const shell = await extents(page, ['.topbar', '.floating-action']);
       expectSpan(shell['.topbar'], frame);
+      if (listPage) expect(frame.right - shell['.floating-action'].right).toBeCloseTo(24, 0);
     }
 
     await openMenu(page);
