@@ -18,6 +18,8 @@ export function startSongLibrary(
   options: {
     cachedPublication: () => Promise<{books: Songbook[]} | undefined>;
     accepted: (snapshot: LibrarySnapshot) => void;
+    /** Sangene som er lest på nytt, eller sangen som er lagret eller lagt til. */
+    songsChanged: (songs: readonly Song[]) => void;
     filterChanged: () => void;
     open: (song: Song) => void;
     importing: () => boolean;
@@ -80,6 +82,7 @@ export function startSongLibrary(
     if (songbooks.some(book => book.id === selectedBook)) remoteFilterBook = undefined;
     else if (selectedBook && !remoteFilterBook) selectFilter(null);
     options.accepted(snapshot);
+    options.songsChanged(songs);
     draw();
   }
   function draw() {
@@ -169,10 +172,12 @@ export function startSongLibrary(
       if (index < 0) songs.push(song);
       else songs[index] = song;
       listPersonal.set(song.id, personal);
+      options.songsChanged([song]);
       draw();
     },
     added(song: Song) {
       songs.push(song);
+      options.songsChanged([song]);
       draw();
     },
     /** Publiseringssiden har lest sangbøkene på nytt. */

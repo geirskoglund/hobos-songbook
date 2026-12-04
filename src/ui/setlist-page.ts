@@ -54,6 +54,9 @@ export function setlistPage(
   let current: Setlist | undefined,
     editing = false,
     writing: Promise<unknown> | undefined;
+  /** Innholdet listen sist ble tegnet med, og om en ny tegning venter på at en rad slippes. */
+  let drawn = '',
+    waiting = false;
 
   /** F01: samme midtstilte headerhandling som sangvisningen. */
   const mode = actionButton('Rediger', () => setEditing(!editing), 'rediger');
@@ -86,11 +89,13 @@ export function setlistPage(
     add.hidden = !editing;
     // F03/F04: radtrykk åpner elementet i Visning (del 5) og gjør ingenting i Rediger. Radmenyen og
     // flyttehåndtaket finnes bare i Rediger.
-    const songs = new Map(options.songs().map(song => [song.id, song]));
+    const contents = rowContents(current);
+    drawn = shownContent(current, contents);
+    waiting = false;
     const count = current.items.length;
     list.replaceChildren(
       ...current.items.map((item, index) => {
-        const content = rowContent(item, songs);
+        const content = contents[index];
         if (!editing) {
           const {row} = listRow(content);
           row.dataset.itemId = item.id;
@@ -104,6 +109,11 @@ export function setlistPage(
           row,
           `Flytt ${content.title}, plass ${index + 1} av ${count}`,
           to => void moveRow(item, to),
+          // En oppdatering som kom under flyttingen, tegnes når raden slippes. Ble raden flyttet,
+          // tegnes listen etter lagringen.
+          moved => {
+            if (waiting && !moved) redraw();
+          },
         );
         handle.id = `setlist-item-handle-${item.id}`;
         row.prepend(handle);
@@ -119,6 +129,25 @@ export function setlistPage(
     status.hidden = Boolean(current.items.length);
   }
 
+  function rowContents(setlist: Setlist) {
+    const songs = new Map(options.songs().map(song => [song.id, song]));
+    return setlist.items.map(item => rowContent(item, songs));
+  }
+  const shownContent = (setlist: Setlist, contents: ReturnType<typeof rowContents>) =>
+    JSON.stringify([editing, setlist.name, setlist.items.map(item => item.id), contents]);
+  /**
+   * Tegner listen på nytt bare når det den viser, er endret, og aldri midt i en flytting, så fokus,
+   * åpne menyer og flyttingen beholdes.
+   */
+  function redraw() {
+    if (!current) return;
+    if (list.classList.contains('list-dragging')) {
+      waiting = true;
+      return;
+    }
+    if (shownContent(current, rowContents(current)) !== drawn) draw();
+    else waiting = false;
+  }
   /** F08/F09: sangrader har undertekst; pauser og påminnelser har ikon foran teksten. */
   function rowContent(item: SetlistItem, songs: ReadonlyMap<string, Song>) {
     if (item.type === 'pause') return {title: noteTitle(item), details: [], note: 'pause'};
@@ -345,11 +374,11 @@ export function setlistPage(
       setEditing(edit);
     },
     editing: () => editing,
-    /** Tegner setlisten på nytt med lagret innhold og bibliotekets gjeldende sanger. */
+    /** Viser lagret innhold og bibliotekets gjeldende sanger, bare der noe er endret. */
     update(setlist: Setlist) {
       if (current?.id !== setlist.id) return;
       current = setlist;
-      draw();
+      redraw();
     },
     close() {
       current = undefined;

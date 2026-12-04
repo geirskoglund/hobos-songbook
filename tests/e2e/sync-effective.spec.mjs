@@ -940,3 +940,59 @@ for (const mode of ['deleted', 'Shared', 'Originals', 'rename'])
       if (target) expect(mock.find(target)).toBeTruthy();
     }
   });
+
+test('#123: a sync that removes a song while a setlist row is dragged keeps the move and the row', async ({
+  page,
+  context,
+}) => {
+  const mock = await setup(page, context, ['Alpha', 'Beta']);
+  const openSetlists = async () => {
+    await openMenu(page);
+    await page.locator('#main-menu').getByRole('button', {name: 'Setlister', exact: true}).click();
+    await expect(page.locator('#add-setlist')).toBeEnabled();
+  };
+  await openSetlists();
+  await page.locator('#add-setlist').click();
+  await page.getByRole('button', {name: 'Fortsett', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Øving');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Sanger', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Legg til sanger', exact: true});
+  for (const title of ['Alpha', 'Beta']) await dialog.getByRole('option').filter({hasText: title}).click();
+  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  const alpha = (await savedSongs(page)).find(song => song.title === 'Alpha');
+  mock.entries.delete(JSON.parse(mock.find('/.app/library.json').text).songs[alpha.id].path.toLowerCase());
+
+  await syncPage(page);
+  const release = mock.hold('/list_folder/continue');
+  try {
+    await page.locator('#dropbox-sync').click();
+    await expect(page.locator('#sync-status')).toHaveText('Synkroniserer…');
+    await openSetlists();
+    await page.locator('#setlist-list .row-choice').click();
+    await page.locator('#setlist-mode').click();
+    const rows = page.locator('#setlist-items .list-row');
+    await expect(rows.locator('.row-title')).toHaveText(['Alpha', 'Beta']);
+    const handle = rows.nth(1).locator('.row-handle'),
+      box = await handle.boundingBox(),
+      height = (await rows.nth(1).boundingBox()).height;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - height * 1.3, {steps: 8});
+    await expect(rows.nth(1)).toHaveClass(/row-dragging/);
+    release();
+    // The sync finishes and removes the song while the row is still held.
+    await expect.poll(async () => (await savedSongs(page)).length).toBe(1);
+    await expect(page.locator('#header-sync-status')).not.toHaveText('Synkroniserer…');
+    await expect(rows.nth(1)).toHaveClass(/row-dragging/);
+    await page.mouse.up();
+    await expect(page.locator('#setlist-items')).not.toHaveClass(/list-dragging/);
+    await expect(rows.locator('.row-title')).toHaveText(['Beta', 'Alpha']);
+    // The missing song keeps its row, shown again after the drop.
+    await expect(rows.nth(1).locator('.row-handle')).toHaveAccessibleName('Flytt Alpha, plass 2 av 2');
+  } finally {
+    release();
+  }
+});

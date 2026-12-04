@@ -11,9 +11,15 @@ const scrollZone = 72,
  * berøringen, så blaing utenfor det virker som vanlig. Pil opp og ned flytter raden én plass fra
  * fokusert håndtak.
  *
- * `move` får plassen i den nye rekkefølgen og kalles bare når plassen faktisk endres.
+ * `move` får plassen i den nye rekkefølgen og kalles bare når plassen faktisk endres. `done` kalles
+ * når en dra-operasjon er over, med svar på om raden ble flyttet.
  */
-export function rowHandle(row: HTMLLIElement, label: string, move: (to: number) => void) {
+export function rowHandle(
+  row: HTMLLIElement,
+  label: string,
+  move: (to: number) => void,
+  done?: (moved: boolean) => void,
+) {
   const handle = actionButton('', undefined, 'flytt');
   handle.className = 'row-handle';
   handle.setAttribute('aria-label', label);
@@ -105,11 +111,13 @@ export function rowHandle(row: HTMLLIElement, label: string, move: (to: number) 
       rows.forEach(other => {
         other.style.transform = '';
       });
-      if (event.type === 'pointerup' && to !== from) {
+      const moving = event.type === 'pointerup' && to !== from;
+      if (moving) {
         // Raden står på sin nye plass til listen tegnes på nytt etter lagring.
         list.insertBefore(row, rows.filter(other => other !== row)[to] ?? null);
         move(to);
       }
+      done?.(moving);
     };
     handle.addEventListener('pointermove', moved);
     handle.addEventListener('pointerup', finish);

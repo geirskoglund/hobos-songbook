@@ -1324,10 +1324,31 @@ test('#123: a missing song keeps its row with the last known title and key, and 
   await expect(again.getByRole('listbox', {name: 'Sanger'}).getByRole('option')).toHaveCount(0);
   await expect(again.locator('.add-songs-empty')).toHaveText('Alle sangene står allerede i setlisten.');
   await again.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  // The missing row is dragged back to the top with the pointer.
+  const handle = rows.nth(1).locator('.row-handle'),
+    box = await handle.boundingBox(),
+    height = (await rows.nth(1).boundingBox()).height;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - height * 1.3, {steps: 8});
+  await page.mouse.up();
+  await expect(rows.locator('.row-title')).toHaveText(['Hold On Tight', 'Ola']);
+  await expect.poll(async () => (await read(page)).setlists[0].items.map(item => item.songId)).toEqual(['hold', 'ola']);
   // F24: the song comes back with the same identity and is an ordinary song row again.
   await replaceSongs(page, [changed]);
   await goSetlists(page);
   await page.locator('#setlist-list .row-choice').click();
-  await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Hold On Tight']);
-  await expect(rows.nth(1).locator('.row-metadata span')).toHaveText(['Bm', '4/4']);
+  await expect(rows.locator('.row-title')).toHaveText(['Hold On Tight', 'Ola']);
+  await expect(rows.nth(0).locator('.row-metadata span')).toHaveText(['Bm', '4/4']);
+  // Fjern on a missing row takes out only the row.
+  await replaceSongs(page, [], ['hold']);
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').click();
+  await page.locator('#setlist-mode').click();
+  await rows.nth(0).locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
+  await expect(rows.locator('.row-title')).toHaveText(['Ola']);
+  const stored = await read(page);
+  expect(stored.setlists[0].items.map(item => item.songId)).toEqual(['ola']);
+  expect(stored.songs.map(song => song.id)).toEqual(['ola']);
 });
