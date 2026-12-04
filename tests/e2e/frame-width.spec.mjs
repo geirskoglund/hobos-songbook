@@ -55,6 +55,8 @@ for (const width of [390, 1024, 1440, 1920])
 
     for (const destination of ['Sanger', 'Setlister', 'Sangbøker', 'Synkronisering', 'Innstillinger']) {
       await openMenu(page);
+      const menu = await extents(page, ['#main-menu']);
+      expect(menu['#main-menu'].right).toBeCloseTo(frame.right, 0);
       await page.getByRole('button', {name: destination, exact: true}).click();
       await closeMenu(page);
       const shell = await extents(page, ['.topbar']);

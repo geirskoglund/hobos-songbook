@@ -1349,7 +1349,7 @@ body.original-open {
 }
 #main-menu {
   position: fixed;
-  right: 0;
+  right: var(--frame-offset);
   top: var(--header-height);
   bottom: 0;
   z-index: var(--layer-menu);
