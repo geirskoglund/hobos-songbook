@@ -82,6 +82,49 @@
   font-style: italic;
   color: var(--muted);
 }
+/*
+ * #119 F21: the drag handle at the far left of setlist rows in Rediger. It takes touch itself, so a
+ * drag starts at once while scrolling outside it works as usual.
+ */
+.row-handle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: stretch;
+  width: 48px;
+  min-height: 44px;
+  margin-inline-start: -12px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+.list-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+.list-dragging > .list-row {
+  transition: transform 150ms ease;
+}
+/* The lifted row follows the pointer above the others; the rows that make room slide. */
+.list-dragging > .list-row.row-dragging {
+  position: relative;
+  z-index: 1;
+  background: var(--raised);
+  box-shadow: 0 6px 18px var(--shade-9);
+  transition: none;
+}
+.list-dragging .row-handle {
+  cursor: grabbing;
+}
+@media (prefers-reduced-motion: reduce) {
+  .list-dragging > .list-row {
+    transition: none;
+  }
+}
 /* H04 at the far right, as tall as the row without setting its height. */
 .row-menu {
   display: grid;

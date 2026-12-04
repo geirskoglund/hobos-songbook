@@ -144,9 +144,13 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 - **[IMPLEMENTERT]** Rediger legger til pauser og påminnelser nederst i setlisten. En pause har valgfri varighet i hele minutter, opptil 120; en påminnelse må ha tekst. Radene har eget ikon foran teksten og dempet stil, og pauserader viser varigheten etter teksten når den er satt. Radmenyen har Endre og Fjern; Endre åpner samme dialog med gjeldende verdier. Oversikten teller bare sanger.
 
+### Levert del: Flytte rader (#122)
+
+- **[IMPLEMENTERT]** I Rediger har hver rad et flyttehåndtak ytterst til venstre; Visning har det ikke. Dra i håndtaket flytter raden med en gang, uten langt trykk, med berøring, penn og mus. Raden løftes, de andre radene viser plassen den havner på, og listen ruller når raden dras mot toppen eller bunnen. Blaing utenfor håndtaket virker som vanlig. Pil opp og ned på fokusert håndtak flytter raden én plass. Ny rekkefølge lagres med en gang.
+
 ### Senere innholdseditor, redigering og navigasjon
 
-- **[B]** Egen redigeringsmodus viser legg til/fjern/flytt-kontroller, med langt trykk/dra for rekkefølge. Vanlig bruk/fremføring skjuler dem for å hindre utilsiktede endringer. Ingen separat «Konsertmodus» i v1: manuell synk og eksplisitte redigeringsmodi gir vernet.
+- **[B]** Egen redigeringsmodus viser legg til/fjern/flytt-kontroller. Vanlig bruk/fremføring skjuler dem for å hindre utilsiktede endringer. Ingen separat «Konsertmodus» i v1: manuell synk og eksplisitte redigeringsmodi gir vernet.
 - **[B]** Hele setlisten slettes fra oversikten etter eksplisitt bekreftelse, aldri med sletting av refererte sanger.
 - **[B]** Pauser og påminnelser flyttes som sanger.
 - **[B]** Trykk åpner detalj-/fremføringsvisning; sidesveip følger neste/forrige element i setlisterekkefølge, også pauser/påminnelser. Sangvisning starter alltid øverst ved valg/sveip, også tilbake til tidligere åpnet sang. Scrollposisjon gjenopprettes ikke ved slik navigasjon. Ved en appoppdatering beholdes derimot den aktive appvisningen og posisjonen; det er ikke et nytt sangvalg.

@@ -1139,3 +1139,93 @@ test('#121: Pause and Påminnelse are added last, shown muted with their icon, a
   await page.locator('#back').click();
   await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Konsert1 sang']);
 });
+
+test('#122: rows move with the drag handle, with the keyboard and with automatic scrolling', async ({page}) => {
+  await page.setViewportSize({width: 400, height: 640});
+  const reminders = Array.from({length: 20}, (_, n) => ({id: `r${n + 1}`, type: 'reminder', text: `Punkt ${n + 1}`}));
+  await seedLists(page, [], [{id: 'kveld', name: 'Kveld', createdAt: 1, songbookId: 'standard', items: reminders}]);
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').first().click();
+  const rows = page.locator('#setlist-items .list-row'),
+    handles = page.locator('#setlist-items .row-handle');
+  const titles = () => rows.locator('.row-title').allTextContents();
+  const stored = async () => (await read(page)).setlists[0].items.map(item => item.text);
+
+  // F03/F04: no handle in Visning; in Rediger every row has one at the far left.
+  await expect(rows).toHaveCount(20);
+  await expect(handles).toHaveCount(0);
+  await page.locator('#setlist-mode').click();
+  await expect(handles).toHaveCount(20);
+  const first = rows.first();
+  expect(await first.evaluate(row => row.firstElementChild?.className)).toBe('row-handle');
+  await expect(handles.first()).toHaveAccessibleName('Flytt Punkt 1, plass 1 av 20');
+  // F21: the handle takes touch itself; the rest of the row scrolls as usual.
+  expect(await handles.first().evaluate(node => getComputedStyle(node).touchAction)).toBe('none');
+  expect(await first.locator('.row-choice').evaluate(node => getComputedStyle(node).touchAction)).toBe('auto');
+
+  // F21: dragging starts at once; the row is lifted and the others make room while dragging.
+  const box = await handles.first().boundingBox(),
+    height = (await first.boundingBox()).height;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + height * 2.3, {steps: 8});
+  await expect(first).toHaveClass(/row-dragging/);
+  await expect(rows.nth(2)).toHaveCSS('transform', /matrix\(1, 0, 0, 1, 0, -\d/);
+  await page.mouse.up();
+  await expect(rows.locator('.row-dragging')).toHaveCount(0);
+  await expect.poll(stored).toEqual(['Punkt 2', 'Punkt 3', 'Punkt 1', ...reminders.slice(3).map(item => item.text)]);
+  expect((await titles()).slice(0, 3)).toEqual(['Punkt 2', 'Punkt 3', 'Punkt 1']);
+
+  // F22: arrow keys on a focused handle move the row one place and keep focus on its handle.
+  const handle = page.locator('#setlist-item-handle-r1');
+  await handle.focus();
+  await handle.press('ArrowUp');
+  await expect.poll(async () => (await titles()).slice(0, 3)).toEqual(['Punkt 2', 'Punkt 1', 'Punkt 3']);
+  await expect(handle).toBeFocused();
+  await expect(handle).toHaveAccessibleName('Flytt Punkt 1, plass 2 av 20');
+  await handle.press('ArrowUp');
+  await handle.press('ArrowUp');
+  await expect.poll(async () => (await stored()).slice(0, 2)).toEqual(['Punkt 1', 'Punkt 2']);
+
+  // The list scrolls by itself while a row is held near the bottom edge, and the row lands there.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const start = await page.locator('#setlist-item-handle-r1').boundingBox();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + start.width / 2, 630, {steps: 10});
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+  await page.waitForFunction(() => window.scrollY + innerHeight >= document.documentElement.scrollHeight - 1);
+  await page.mouse.move(start.x + start.width / 2, 560, {steps: 2});
+  await page.mouse.up();
+  await expect.poll(async () => (await stored()).at(-1)).toBe('Punkt 1');
+
+  // An item that moves is the same item: the order survives a reload.
+  await page.reload();
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').first().click();
+  expect((await titles()).at(-1)).toBe('Punkt 1');
+});
+
+test.describe('#122 on a touch screen', () => {
+  test.use({hasTouch: true, isMobile: true, viewport: {width: 390, height: 700}});
+  test('a touch drag on the handle moves the row at once, without a long press', async ({page}) => {
+    const reminders = ['A', 'B', 'C'].map(text => ({id: text, type: 'reminder', text}));
+    await seedLists(page, [], [{id: 'kveld', name: 'Kveld', createdAt: 1, songbookId: 'standard', items: reminders}]);
+    await goSetlists(page);
+    await page.locator('#setlist-list .row-choice').first().click();
+    await page.locator('#setlist-mode').click();
+    const box = await page.locator('#setlist-item-handle-A').boundingBox(),
+      height = (await page.locator('#setlist-items .list-row').first().boundingBox()).height;
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, y) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{x: box.x + box.width / 2, y}],
+      });
+    const y = box.y + box.height / 2;
+    await touch('touchStart', y);
+    for (let step = 1; step <= 10; step++) await touch('touchMove', y + (height * 1.6 * step) / 10);
+    await touch('touchEnd');
+    await expect.poll(async () => (await read(page)).setlists[0].items.map(item => item.text)).toEqual(['B', 'A', 'C']);
+  });
+});

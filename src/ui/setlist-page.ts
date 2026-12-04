@@ -4,6 +4,7 @@ import {
   addNote,
   addSongs,
   changeNote,
+  moveItem,
   noteTitle,
   removeItem,
   setlistSongIds,
@@ -25,6 +26,7 @@ import {
   setRowSelected,
   songbookFilter,
 } from './list-controls.ts';
+import {rowHandle} from './row-drag.ts';
 import {noteDialog} from './setlist-note-dialog.ts';
 
 /**
@@ -82,11 +84,12 @@ export function setlistPage(
     heading.textContent = current.name;
     setPageTitle('setlist', current.name);
     add.hidden = !editing;
-    // F03/F04: radtrykk åpner elementet i Visning (del 5) og gjør ingenting i Rediger. Radmenyen
-    // finnes bare i Rediger.
+    // F03/F04: radtrykk åpner elementet i Visning (del 5) og gjør ingenting i Rediger. Radmenyen og
+    // flyttehåndtaket finnes bare i Rediger.
     const songs = new Map(options.songs().map(song => [song.id, song]));
+    const count = current.items.length;
     list.replaceChildren(
-      ...current.items.map(item => {
+      ...current.items.map((item, index) => {
         const content = rowContent(item, songs);
         if (!editing) {
           const {row} = listRow(content);
@@ -96,6 +99,14 @@ export function setlistPage(
         const {row, more} = listRow({...content, menu: opener => itemMenu(opener, item)});
         row.dataset.itemId = item.id;
         more.id = `setlist-item-menu-${item.id}`;
+        // F21/F22: flyttehåndtaket står ytterst til venstre, bare i Rediger.
+        const handle = rowHandle(
+          row,
+          `Flytt ${content.title}, plass ${index + 1} av ${count}`,
+          to => void moveRow(item, to),
+        );
+        handle.id = `setlist-item-handle-${item.id}`;
+        row.prepend(handle);
         return row;
       }),
     );
@@ -278,6 +289,25 @@ export function setlistPage(
       'below',
     );
   }
+  /** F21/F22: den nye rekkefølgen lagres med en gang, og fokus blir på radens håndtak. */
+  async function moveRow(item: SetlistItem, to: number) {
+    const setlist = current;
+    if (!setlist) return;
+    const focused = document.activeElement?.id === `setlist-item-handle-${item.id}`;
+    try {
+      await save(setlist.id, items => moveItem(items, item.id, to));
+    } catch (cause) {
+      draw();
+      showError(cause instanceof Error ? cause.message : 'Kunne ikke flytte raden. Prøv igjen.');
+      return;
+    }
+    if (focused) document.getElementById(`setlist-item-handle-${item.id}`)?.focus({preventScroll: true});
+  }
+  function showError(message: string) {
+    status.hidden = false;
+    status.classList.remove('empty-library');
+    status.textContent = message;
+  }
   async function removeRow(item: SetlistItem) {
     const setlist = current;
     if (!setlist) return;
@@ -285,9 +315,7 @@ export function setlistPage(
     try {
       await save(setlist.id, items => removeItem(items, item.id));
     } catch (cause) {
-      status.hidden = false;
-      status.classList.remove('empty-library');
-      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke fjerne raden. Prøv igjen.';
+      showError(cause instanceof Error ? cause.message : 'Kunne ikke fjerne raden. Prøv igjen.');
       return;
     }
     // Fokus går til menyen på raden som tok plassen, ellers forrige rad, ellers plussknappen.
