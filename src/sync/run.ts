@@ -20,6 +20,7 @@ import {hasLocalWork, hasUnconfirmedNamespaceChanges, localManifest, personalOf}
 import {inspectRemovals, removedChanges} from './removals.ts';
 import {discover, ensureBooks, finishBookNames, refreshBookNames} from './books.ts';
 import {finishContent, prepareSong, songDestination, type SongPlan} from './song-plan.ts';
+import {uploadSetlists} from './setlists.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
@@ -32,6 +33,7 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 2. Les biblioteket og flettegrunnlaget fra Dropbox under den delte låsen (readRemoteLibrary).
  * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper og reserver nye stier (mergeLibrary).
  * 4. Synkroniser hver sang: persondata, innhold, flytting og originaler (syncSongs).
+ *    Last deretter opp nye og endrede setlister (uploadSetlists).
  * 5. Skriv biblioteket, bekreft det lokalt og fullfør arkivering og navneendringer.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
@@ -80,6 +82,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     let complete = songs.complete;
     merged.songs = readySongs;
     complete = settleBooks(merged, remote, readySongs, pendingNames) && complete;
+    complete = (await uploadSetlists(s, merged)) && complete;
     await writeLibrary(s, manifestFile, merged);
     if (manual) await finishRemovals(s);
     acknowledgeLibrary(s, merged, local, readySongs);

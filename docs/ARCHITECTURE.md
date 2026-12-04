@@ -95,6 +95,7 @@ Begge Dropbox-appene er App Folder med `account_info.read`, `files.metadata.read
 
 ```text
 /Songbooks/<sangbok>/Private/<sang>.cho   egne sanger
+/Songbooks/<sangbok>/Private/<navn>.setlist  setlister: ID, navn og elementer; sanger med sky-ID, sist kjent tittel og toneart
 /Songbooks/<sangbok>/Shared/<sang>.cho    publiserte sanger
 /Songbooks/<sangbok>/Import/              opprettes for hver sangbok
 /Songbooks/<sangbok>/Import/<import>/     kopi av importens delte mappe med kildens undermapper
@@ -111,6 +112,7 @@ Begge Dropbox-appene er App Folder med `account_info.read`, `files.metadata.read
 ```
 
 - Sangens ID og personlige lag skrives aldri inn i `.cho`-filen.
+- En setlistefil skrives under skrivevernet, ny fil uten overskriving og endret fil med forventet rev. Filnavnet settes når filen lages; navnet i filen gjelder. Stien journalføres før første skriving, og en fil med samme setliste-ID på stien er vår.
 - `imports.json` skrives alene med forventet rev, uten skrivevernet, og leses på nytt etter hver fullført manuell Synkroniser. Feltreglene sjekkes mot den ferskeste listen før skriving.
 - Nye filnavn kommer fra importert filnavn eller sangtittel. Kollisjoner (uavhengig av store/små bokstaver og NFC) får `(2)`, `(3)` osv. Ingen fil overskrives.
 - Manuell Synkroniser oppdager nye `.cho`-filer i Private og nye mapper under `/Songbooks/`. En omdøpt kjent mappe følges via Dropbox-ID og blir navneendring på samme bok. Andre mapper skannes ikke.

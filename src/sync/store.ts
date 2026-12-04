@@ -1,5 +1,6 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Songbook} from '../domain/songbook.ts';
+import {placeSetlists, readSetlist, type Setlist} from '../domain/setlist.ts';
 import {emptyJournal, type LocalJournal} from '../core/sync-model.ts';
 import {newSyncState, type SyncState, type NamespaceJob, type PlacementJob} from './state.ts';
 import {DeferredSync, failureCodes, SyncFailure} from '../core/failure.ts';
@@ -13,9 +14,13 @@ export interface SyncSnapshot {
   songs: Song[];
   songbooks: Songbook[];
   personal: SongPersonal[];
+  /** Setlistene, hver i en sangbok som finnes (#119 F38). */
+  setlists: Setlist[];
   journal: LocalJournal;
   state: SyncState;
 }
+/** En setliste slik den ligger i lageret, også fra før elementene fantes. */
+type StoredSetlist = Omit<Setlist, 'items'> & {items?: Setlist['items']; songIds?: string[]};
 interface ImportsRecord {
   id: string;
   version: 1;
@@ -40,10 +45,11 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
   async function snapshot(accountId: string): Promise<SyncSnapshot> {
     const db = await database();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['songs', 'songbooks', 'personal', 'sync']);
+      const tx = db.transaction(['songs', 'songbooks', 'personal', 'setlists', 'sync']);
       const songs = tx.objectStore('songs').getAll(),
         books = tx.objectStore('songbooks').getAll(),
-        personal = tx.objectStore('personal').getAll();
+        personal = tx.objectStore('personal').getAll(),
+        setlists = tx.objectStore('setlists').getAll();
       const journal = tx.objectStore('sync').get(journalKey),
         state = tx.objectStore('sync').get(syncStateKey(accountId));
       tx.oncomplete = () => {
@@ -61,6 +67,9 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
           songs: songs.result,
           songbooks: books.result,
           personal: personal.result,
+          setlists: placeSetlists(setlists.result as StoredSetlist[], books.result as Songbook[]).placed.map(
+            setlist => readSetlist(setlist) as Setlist,
+          ),
           journal: journal.result ?? emptyJournal(),
           state: state.result ?? newSyncState(accountId),
         });

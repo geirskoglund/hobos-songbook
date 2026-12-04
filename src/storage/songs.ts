@@ -268,8 +268,9 @@ export function songStorage(namespace: string) {
         'Kunne ikke lagre setlisten. Prøv igjen; tidligere data og navneutkastet er beholdt.',
       );
       try {
-        const tx = db.transaction(['setlists', 'songbooks'], 'readwrite'),
+        const tx = db.transaction(['setlists', 'songbooks', 'sync'], 'readwrite'),
           store = tx.objectStore('setlists');
+        trackLocal(tx, undefined, {notify: false});
         const request = create ? store.getAll() : store.get(id),
           book = create ? tx.objectStore('songbooks').get(create.songbookId) : undefined;
         if (book)
@@ -334,9 +335,10 @@ export function songStorage(namespace: string) {
       let result: Setlist | undefined;
       let problem = new Error('Kunne ikke lagre setlisten. Prøv igjen; setlisten er uendret.');
       try {
-        const tx = db.transaction('setlists', 'readwrite'),
+        const tx = db.transaction(['setlists', 'sync'], 'readwrite'),
           store = tx.objectStore('setlists'),
           request = store.get(id);
+        trackLocal(tx, undefined, {notify: false});
         request.onsuccess = () => {
           try {
             const current = request.result as StoredSetlist | undefined;

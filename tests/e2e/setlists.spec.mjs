@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {openMenu, openSettings, closeSettings, importAndOpenSong, savedSongs, goSongs} from './song-helpers.mjs';
+import {dropboxMock} from './dropbox-mock.mjs';
 const url = '/hobos-songbook/test/';
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
@@ -1585,3 +1586,37 @@ for (const where of ['sang', 'pause'])
     await page.locator('#back').click();
     await expect(page.locator(where === 'sang' ? '#setlist-row-i-borte' : '#setlist-row-i-ola')).toBeFocused();
   });
+
+test('#125: a setlist is uploaded when the user leaves it or Rediger after a change, not while editing', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    file = () => mock.find(path) && JSON.parse(mock.find(path).text);
+  await goSetlists(page);
+  // A new setlist opens in Rediger and is uploaded when the user leaves it.
+  await create(page, 'Øving');
+  await expect.poll(() => file()?.name).toBe('Øving');
+  expect(file().items).toEqual([]);
+
+  await page.locator('#setlist-list .row-choice').first().click();
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
+  await page.waitForTimeout(200);
+  expect(file().items).toEqual([]);
+  // F29: leaving Rediger uploads the change.
+  await page.locator('#setlist-mode').click();
+  await expect.poll(() => file()?.items.map(item => item.type)).toEqual(['pause']);
+  // Endre info in the overview is uploaded at once, to the same file.
+  await page.locator('#back').click();
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Konsert');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect.poll(() => file()?.name).toBe('Konsert');
+  expect([...mock.entries.values()].filter(entry => entry.path_display?.endsWith('.setlist')).length).toBe(1);
+});
