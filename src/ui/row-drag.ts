@@ -47,9 +47,11 @@ export function rowHandle(row: HTMLLIElement, label: string, move: (to: number) 
     });
     const own = row.getBoundingClientRect(),
       height = own.height;
-    // Raden holdes innenfor listens rader, så siden ikke blir lengre mens den ruller.
-    const lowest = rows[0].getBoundingClientRect().top - own.top,
-      highest = rows[rows.length - 1].getBoundingClientRect().bottom - own.bottom;
+    // Raden holdes innenfor listens rader, så siden ikke blir lengre mens den ruller. Midten må
+    // likevel nå forbi første og siste rad, også når de er lavere enn raden som dras.
+    const last = middles.length - 1,
+      lowest = Math.min(rows[0].getBoundingClientRect().top - own.top, middles[0] - middles[from]),
+      highest = Math.max(rows[last].getBoundingClientRect().bottom - own.bottom, middles[last] - middles[from]);
     let pointerY = start.clientY,
       to = from,
       frame = 0;

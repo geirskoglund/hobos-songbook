@@ -1229,3 +1229,33 @@ test.describe('#122 on a touch screen', () => {
     await expect.poll(async () => (await read(page)).setlists[0].items.map(item => item.text)).toEqual(['B', 'A', 'C']);
   });
 });
+
+test('#122: a taller song row can be dragged past a lower pause or reminder at either end', async ({page}) => {
+  await seedSongs(page, [seededSong('ola', 'Ola', 'standard', 'G'), seededSong('kari', 'Kari', 'standard', 'D')], []);
+  const items = [
+    {id: 'p', type: 'pause', minutes: null},
+    {id: 'o', type: 'song', songId: 'ola', title: 'Ola', key: 'G'},
+    {id: 'k', type: 'song', songId: 'kari', title: 'Kari', key: 'D'},
+    {id: 'r', type: 'reminder', text: 'Stem'},
+  ];
+  await seedLists(page, [], [{id: 'kveld', name: 'Kveld', createdAt: 1, songbookId: 'standard', items}]);
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').first().click();
+  await page.locator('#setlist-mode').click();
+  const rows = page.locator('#setlist-items .list-row');
+  const song = (await rows.nth(1).boundingBox()).height,
+    note = (await rows.nth(0).boundingBox()).height;
+  expect(song).toBeGreaterThan(note);
+  const order = async () => (await read(page)).setlists[0].items.map(item => item.id).join('');
+  async function drag(id, by) {
+    const box = await page.locator(`#setlist-item-handle-${id}`).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + by, {steps: 8});
+    await page.mouse.up();
+  }
+  await drag('o', 600);
+  await expect.poll(order).toBe('pkro');
+  await drag('k', -600);
+  await expect.poll(order).toBe('kpro');
+});
