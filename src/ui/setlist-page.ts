@@ -43,6 +43,8 @@ export function setlistPage(
     changed: (setlist: Setlist) => void;
     /** #119 F25: radtrykk i Visning åpner elementet. */
     open: (item: SetlistItem) => void;
+    /** #119 F29: ber om opplasting når brukeren går ut av Rediger eller setlisten etter endring. */
+    synchronize: () => void;
   },
 ) {
   const section = byId('setlist'),
@@ -61,6 +63,13 @@ export function setlistPage(
     waiting = false;
   /** #119 F28: elementet som sist ble vist fra setlisten, markert til setlisten åpnes på nytt. */
   let marked: string | undefined;
+  /** Setlisten er endret siden siste synkforespørsel. */
+  let changed = false;
+  function synchronize() {
+    if (!changed) return;
+    changed = false;
+    options.synchronize();
+  }
 
   /** F01: samme midtstilte headerhandling som sangvisningen. */
   const mode = actionButton('Rediger', () => setEditing(!editing), 'rediger');
@@ -81,6 +90,7 @@ export function setlistPage(
   section.append(status, list, add);
 
   function setEditing(next: boolean) {
+    if (editing && !next) synchronize();
     editing = next;
     marked = undefined;
     mode.replaceChildren(icon(editing ? 'visning' : 'rediger'), textSpan(editing ? 'Visning' : 'Rediger'));
@@ -367,6 +377,7 @@ export function setlistPage(
     writing = pending;
     try {
       const saved = await pending;
+      changed = true;
       if (current?.id === saved.id) current = saved;
       options.changed(saved);
       draw();
@@ -377,9 +388,13 @@ export function setlistPage(
 
   return {
     modeButton: mode,
-    /** F02: en tom setliste åpner i Rediger, en med innhold i Visning. */
-    show(setlist: Setlist, edit: boolean) {
+    /**
+     * F02: en tom setliste åpner i Rediger, en med innhold i Visning. En nyopprettet setliste
+     * lastes opp når brukeren går ut av den.
+     */
+    show(setlist: Setlist, edit: boolean, created = false) {
       current = setlist;
+      changed = created;
       marked = undefined;
       mode.hidden = false;
       setEditing(edit);
@@ -415,6 +430,7 @@ export function setlistPage(
       redraw();
     },
     close() {
+      synchronize();
       current = undefined;
       setPageTitle('setlist', undefined);
       editing = false;

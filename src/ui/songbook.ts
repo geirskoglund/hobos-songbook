@@ -70,6 +70,7 @@ export function startSongbook() {
     refreshBooks: library.refresh,
     chooseTarget: bookManager.chooseTarget,
     show: item => showEntry(item),
+    synchronize: () => cloud.localChanged(),
   });
   const entryPage = setlistEntryPage();
   /**

@@ -62,6 +62,11 @@ export function syncIdentities(source: SyncSnapshot) {
       };
     });
     snapshot.personal = snapshot.personal.map(value => personal(value, id => wireId('songs', id)));
+    snapshot.setlists = (snapshot.setlists ?? []).map(setlist => ({
+      ...setlist,
+      songbookId: wireId('books', setlist.songbookId),
+      items: setlist.items.map(item => (item.type === 'song' ? {...item, songId: wireId('songs', item.songId)} : item)),
+    }));
     snapshot.journal.deletedBooks = Object.fromEntries(
       Object.values(snapshot.journal.deletedBooks).map(book => {
         const id = wireId('books', book.id);

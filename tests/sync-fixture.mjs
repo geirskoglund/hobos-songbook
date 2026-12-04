@@ -21,6 +21,7 @@ export function fixture() {
     songs: [song()],
     songbooks: [{id: 'standard', name: 'Standard'}],
     personal: [{songId: 'one', version: 3, chorus: {}, capo: 2}],
+    setlists: [],
     journal: emptyJournal(),
     state: newSyncState('account'),
   };

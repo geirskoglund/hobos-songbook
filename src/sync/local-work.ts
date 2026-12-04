@@ -4,6 +4,7 @@ import {emptyManifest, type Manifest} from './state.ts';
 import {originalFilename} from './filenames.ts';
 import {needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
+import {setlistsChanged} from './setlists.ts';
 export const personalOf = (snapshot: SyncSnapshot, id: string) =>
   personalData(snapshot.personal.find(p => p.songId === id) ?? {songId: id, version: 3, chorus: {}});
 export function localManifest(s: SyncSession): Manifest {
@@ -34,7 +35,8 @@ export function hasLocalWork(s: SyncSession) {
     Object.keys(s.state.movedPublications ?? {}).length ||
     Object.keys(s.state.renames ?? {}).length ||
     Object.keys(s.state.decisions).length ||
-    Object.values(s.state.uploads ?? {}).some(job => job.status !== 'done')
+    Object.values(s.state.uploads ?? {}).some(job => job.status !== 'done') ||
+    setlistsChanged(s)
   )
     return true;
   for (const book of s.snapshot.songbooks) {

@@ -72,6 +72,26 @@ export interface Conflict {
   personalFile: PersonalFile;
   generation: number;
 }
+/** Setlisten slik den sammenlignes og lastes opp: uten tittel og toneart, som bare er enhetens egen kopi. */
+export interface SetlistContent {
+  name: string;
+  createdAt: number;
+  /** Sky-ID-en til sangboken. */
+  songbookId: string;
+  items: (
+    | {id: string; type: 'song'; songId: string}
+    | {id: string; type: 'pause'; minutes: number | null}
+    | {id: string; type: 'reminder'; text: string}
+  )[];
+}
+/** Setlistefilen i sangbokens Private-mappe. Stien reserveres før første skriving. */
+export interface SetlistRecord {
+  path: string;
+  fileId?: string;
+  rev?: string;
+  /** Sist opplastede innhold. */
+  base?: SetlistContent;
+}
 /** One file in an import's shared folder and the song it was fetched to (#101 F13). */
 export interface ImportSourceFile {
   songId: string;
@@ -140,6 +160,8 @@ export interface SyncState {
   // Account-local links preserve local IDs while using one cloud identity.
   bindings?: {books: Record<string, string>; songs: Record<string, string>};
   /** The last read import state file, and each import's fetch status on this device (#101 F15). */
+  /** Setlistefilene i Dropbox, etter setlistens ID (#125). */
+  setlists?: Record<string, SetlistRecord>;
   sharedImports?: {
     file?: {id: string; rev: string; value: ImportStateFile};
     status: Record<string, {synced?: string; failed?: boolean}>;

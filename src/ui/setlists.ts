@@ -43,6 +43,8 @@ export function startSetlists(
     ) => void;
     /** #119 F25: viser elementet i sangvisningen eller på elementsiden. */
     show: (item: SetlistItem) => Promise<void>;
+    /** #119 F29: ber om synkronisering av endrede setlister. */
+    synchronize: () => void;
   },
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -72,6 +74,7 @@ export function startSetlists(
       draw();
     },
     open: item => void play(item),
+    synchronize: options.synchronize,
   });
   async function play(item: SetlistItem) {
     playing = item.id;
@@ -94,7 +97,7 @@ export function startSetlists(
     selected = id;
     // #119 F02: en tom setliste åpner i Rediger, også en som finnes fra før.
     const setlist = items.find(item => item.id === id)!;
-    detail.show(setlist, !setlist.items.length);
+    detail.show(setlist, !setlist.items.length, newlyCreated);
     showPage('setlist');
     query('setlist-title').focus({preventScroll: true});
     window.scrollTo(0, 0);
@@ -203,6 +206,8 @@ export function startSetlists(
         else draw();
       },
       saved: () => {
+        // Endre info i oversikten lastes opp med en gang; en ny setliste når brukeren går ut av den.
+        if (item) options.synchronize();
         if (item) query(`setlist-menu-${id}`).focus({preventScroll: true});
         else openSetlist(id, true);
       },
@@ -261,6 +266,7 @@ export function startSetlists(
       writing = (async () => {
         try {
           await storage.deleteSetlist(item.id);
+          options.synchronize();
           // The index counts the visible rows, which the book filter may limit.
           const rows = [...list.querySelectorAll<HTMLButtonElement>('.row-choice')],
             index = rows.findIndex(row => row.dataset.setlistId === item.id);
