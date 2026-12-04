@@ -169,6 +169,9 @@ test('feedback F65: interrupted first coordination and all-Dropbox choices prese
   await page.locator('#dropbox-sync').click();
   let choices = 0;
   const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  // The button is disabled only once the sync has started, so a check right after the click can
+  // see it still enabled. The first conflict always comes; wait for it before the loop.
+  await expect(dialog).toBeVisible();
   while (true) {
     await expect
       .poll(async () => (await dialog.isVisible()) || (await page.locator('#dropbox-sync').isEnabled()))
