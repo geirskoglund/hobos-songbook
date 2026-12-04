@@ -803,11 +803,9 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   await expect(page.locator('#setlist-status')).toHaveText(
     'Setlisten er tom. Bruk plussknappen for å legge til sanger.',
   );
-  // F07: H01 opens H04 with the three element types; Pause and Påminnelse come in part 2.
+  // F07: H01 opens H04 with the three element types.
   await add.click();
   await expect(page.getByRole('menuitem')).toHaveText([/Sanger$/, /Pause$/, /Påminnelse$/]);
-  await expect(page.getByRole('menuitem', {name: 'Pause'})).toBeDisabled();
-  await expect(page.getByRole('menuitem', {name: 'Påminnelse'})).toBeDisabled();
   await page.keyboard.press('Escape');
   let dialog = await openAddSongs(page);
   const choices = dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option');
@@ -1037,3 +1035,107 @@ for (const width of [390, 1024])
     await list.getByRole('option').last().click();
     await expect(dialog.getByRole('button', {name: 'Legg til', exact: true})).toBeEnabled();
   });
+
+test('#121: Pause and Påminnelse are added last, shown muted with their icon, and changed with Endre', async ({
+  page,
+}) => {
+  await seedSongs(page, [seededSong('ola', 'Ola', 'standard', 'G')], []);
+  await goSetlists(page);
+  await chooseBook(page, 'Standard');
+  await page.getByLabel('Navn', {exact: true}).fill('Konsert');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const songs = await openAddSongs(page);
+  await songs.getByRole('option', {name: 'Ola'}).click();
+  await songs.getByRole('button', {name: 'Legg til', exact: true}).click();
+  const rows = page.locator('#setlist-items .list-row');
+
+  // F18: a pause without a duration, then one with 15 minutes set with the Capo control.
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+  let dialog = page.getByRole('dialog', {name: 'Pause', exact: true});
+  await expect(dialog.locator('.control-heading')).toHaveText('Pause');
+  const minutes = dialog.getByRole('spinbutton', {name: 'Varighet i minutter'});
+  await expect(minutes).toBeFocused();
+  await expect(minutes).toHaveText('0');
+  await expect(minutes).toHaveAttribute('aria-valuetext', 'Ingen varighet');
+  await expect(dialog.getByRole('button', {name: 'Reduser varighet i minutter'})).toBeDisabled();
+  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#add-setlist-item')).toBeFocused();
+
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+  dialog = page.getByRole('dialog', {name: 'Pause', exact: true});
+  for (let n = 0; n < 14; n++) await minutes.press('ArrowUp');
+  await dialog.getByRole('button', {name: 'Øk varighet i minutter'}).click();
+  await expect(minutes).toHaveText('15');
+  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
+
+  // F19: a reminder needs text; Avbryt adds nothing.
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Påminnelse', exact: true}).click();
+  dialog = page.getByRole('dialog', {name: 'Påminnelse', exact: true});
+  const text = dialog.getByLabel('Tekst', {exact: true});
+  await expect(text).toBeFocused();
+  const addButton = dialog.getByRole('button', {name: 'Legg til', exact: true});
+  await expect(addButton).toBeDisabled();
+  await text.fill('   ');
+  await expect(addButton).toBeDisabled();
+  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await expect(rows).toHaveCount(3);
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Påminnelse', exact: true}).click();
+  await text.fill('Bytt til capo 3');
+  await text.press('Enter');
+  await expect(dialog).toHaveCount(0);
+
+  // F09: icon and text, muted and distinct from song rows.
+  await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Pause', 'Pause · 15 min', 'Bytt til capo 3']);
+  await expect(rows.locator('.row-choice > svg.icon')).toHaveCount(3);
+  await expect(rows.nth(0)).not.toHaveClass(/note-row/);
+  const color = row => row.locator('.row-title').evaluate(node => getComputedStyle(node).color);
+  expect(await color(rows.nth(1))).not.toBe(await color(rows.nth(0)));
+  expect(await color(rows.nth(3))).toBe(await color(rows.nth(1)));
+
+  // F10/F20: Endre opens the same dialog with the current values and Lagre.
+  await rows.nth(2).locator('.row-menu').click();
+  await expect(page.getByRole('menuitem')).toHaveText([/Endre$/, /Fjern$/]);
+  await page.getByRole('menuitem', {name: 'Endre', exact: true}).click();
+  dialog = page.getByRole('dialog', {name: 'Pause', exact: true});
+  await expect(minutes).toHaveText('15');
+  await minutes.press('ArrowDown');
+  await dialog.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect(rows.nth(2).locator('.row-title')).toHaveText('Pause · 14 min');
+  await expect(rows.nth(2).locator('.row-menu')).toBeFocused();
+
+  await rows.nth(3).locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Endre', exact: true}).click();
+  dialog = page.getByRole('dialog', {name: 'Påminnelse', exact: true});
+  await expect(text).toHaveValue('Bytt til capo 3');
+  await text.fill('');
+  await expect(dialog.getByRole('button', {name: 'Lagre', exact: true})).toBeDisabled();
+  await text.fill('Stem gitaren');
+  await dialog.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Pause', 'Pause · 14 min', 'Stem gitaren']);
+
+  // Song rows keep only Fjern, and Fjern removes a pause.
+  await rows.nth(0).locator('.row-menu').click();
+  await expect(page.getByRole('menuitem')).toHaveText([/Fjern$/]);
+  await page.keyboard.press('Escape');
+  await rows.nth(1).locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
+  await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Pause · 14 min', 'Stem gitaren']);
+
+  const stored = await read(page);
+  expect(stored.setlists[0].items.map(({id, ...item}) => item)).toEqual([
+    {type: 'song', songId: 'ola', title: 'Ola', key: 'G'},
+    {type: 'pause', minutes: 14},
+    {type: 'reminder', text: 'Stem gitaren'},
+  ]);
+  // Visning shows the rows without menus, and the overview counts only songs.
+  await page.locator('#setlist-mode').click();
+  await expect(rows.locator('.row-menu')).toHaveCount(0);
+  await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Pause · 14 min', 'Stem gitaren']);
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Konsert1 sang']);
+});

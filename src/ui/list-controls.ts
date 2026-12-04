@@ -18,6 +18,8 @@ type RowOptions = {
   choose?: () => void;
   menu?: (opener: HTMLButtonElement) => void;
   statuses?: RowStatus[];
+  /** Pauser og påminnelser i setlisten: ikon foran teksten og dempet stil (#119 F09). */
+  note?: string;
 };
 /** A tap makes the row a button, and a menu gives it a menu button. */
 type Row<Options extends RowOptions> = {
@@ -49,6 +51,10 @@ export function listRow<Options extends RowOptions>(options: Options): Row<Optio
     details.append(part);
   }
   text.append(title, details);
+  if (options.note) {
+    row.classList.add('note-row');
+    main.append(icon(options.note));
+  }
   main.append(text);
   const statuses = options.statuses ?? [];
   const names = statuses.map(status => rowStatuses[status]);

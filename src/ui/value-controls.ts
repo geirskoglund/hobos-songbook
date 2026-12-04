@@ -41,53 +41,15 @@ export function valueControl(options: {
   let focus: HTMLElement,
     finish = () => true;
   if (options.numeric) {
-    const {min, max} = options.numeric;
-    let value = Number(options.value);
-    const row = document.createElement('div');
-    row.className = 'numeric-value';
-    const number = document.createElement('span');
-    number.tabIndex = 0;
-    number.setAttribute('role', 'spinbutton');
-    number.setAttribute('aria-label', options.name);
-    number.setAttribute('aria-valuemin', String(min));
-    number.setAttribute('aria-valuemax', String(max));
-    const set = (n: number) => {
-      if (n < min || n > max) return;
-      value = n;
-      number.textContent = String(value);
-      number.setAttribute('aria-valuenow', String(value));
-      less.disabled = value === min;
-      more.disabled = value === max;
-      commit(String(value));
-    };
-    const less = actionButton('−', () => set(value - 1)),
-      more = actionButton('+', () => set(value + 1));
-    less.setAttribute('aria-label', `Reduser ${options.name.toLowerCase()}`);
-    more.setAttribute('aria-label', `Øk ${options.name.toLowerCase()}`);
-    row.addEventListener('keydown', event => {
-      const n =
-        event.key === 'Home'
-          ? min
-          : event.key === 'End'
-            ? max
-            : ['ArrowUp', 'ArrowRight'].includes(event.key)
-              ? value + 1
-              : ['ArrowDown', 'ArrowLeft'].includes(event.key)
-                ? value - 1
-                : undefined;
-      if (n !== undefined) {
-        event.preventDefault();
-        set(n);
-      }
+    const number = numericValue({
+      name: options.name,
+      ...options.numeric,
+      value: Number(options.value),
+      change: value => commit(String(value)),
     });
-    row.append(less, number, more);
-    box.append(symbol, row, error);
-    number.textContent = String(value);
-    number.setAttribute('aria-valuenow', String(value));
-    less.disabled = value === min;
-    more.disabled = value === max;
-    focus = number;
-    commit(String(value));
+    box.append(symbol, number.element, error);
+    focus = number.focus;
+    commit(String(Number(options.value)));
   } else {
     const input = textInput('value-input', options.value, options.name);
     let edited = false;
@@ -155,4 +117,67 @@ export function valueControl(options: {
     discard: () => lifecycle.close(),
     dirty: () => invalid || pending(),
   };
+}
+
+/**
+ * D07: minus, et rent tall og pluss, med piltaster, Home og End. Capo og pausens varighet bruker
+ * samme kontroll.
+ */
+export function numericValue(options: {
+  name: string;
+  min: number;
+  max: number;
+  value: number;
+  change: (value: number) => void;
+  /** Det skjermleseren sier i stedet for tallet, for eksempel når 0 betyr ingen verdi. */
+  spoken?: (value: number) => string | undefined;
+}) {
+  const {min, max} = options;
+  let value = options.value;
+  const element = document.createElement('div');
+  element.className = 'numeric-value';
+  const number = document.createElement('span');
+  number.tabIndex = 0;
+  number.setAttribute('role', 'spinbutton');
+  number.setAttribute('aria-label', options.name);
+  number.setAttribute('aria-valuemin', String(min));
+  number.setAttribute('aria-valuemax', String(max));
+  const less = actionButton('−', () => set(value - 1)),
+    more = actionButton('+', () => set(value + 1));
+  less.setAttribute('aria-label', `Reduser ${options.name.toLowerCase()}`);
+  more.setAttribute('aria-label', `Øk ${options.name.toLowerCase()}`);
+  function show() {
+    number.textContent = String(value);
+    number.setAttribute('aria-valuenow', String(value));
+    const spoken = options.spoken?.(value);
+    if (spoken) number.setAttribute('aria-valuetext', spoken);
+    else number.removeAttribute('aria-valuetext');
+    less.disabled = value === min;
+    more.disabled = value === max;
+  }
+  function set(n: number) {
+    if (n < min || n > max) return;
+    value = n;
+    show();
+    options.change(value);
+  }
+  element.addEventListener('keydown', event => {
+    const n =
+      event.key === 'Home'
+        ? min
+        : event.key === 'End'
+          ? max
+          : ['ArrowUp', 'ArrowRight'].includes(event.key)
+            ? value + 1
+            : ['ArrowDown', 'ArrowLeft'].includes(event.key)
+              ? value - 1
+              : undefined;
+    if (n !== undefined) {
+      event.preventDefault();
+      set(n);
+    }
+  });
+  element.append(less, number, more);
+  show();
+  return {element, focus: number, value: () => value};
 }

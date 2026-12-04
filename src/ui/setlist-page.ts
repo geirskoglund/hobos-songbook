@@ -1,6 +1,15 @@
 import type {Song} from '../core/song.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
-import {addSongs, removeItem, type Setlist, type SetlistItem} from '../domain/setlist.ts';
+import {
+  addNote,
+  addSongs,
+  changeNote,
+  noteTitle,
+  removeItem,
+  setlistSongIds,
+  type Setlist,
+  type SetlistItem,
+} from '../domain/setlist.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import type {songStorage} from '../storage/songs.ts';
 import {actionButton, controlHeading, dialogFooter, dialogFrame, icon} from './controls.ts';
@@ -16,6 +25,7 @@ import {
   setRowSelected,
   songbookFilter,
 } from './list-controls.ts';
+import {noteDialog} from './setlist-note-dialog.ts';
 
 /**
  * Setlistens detaljside med Visning og Rediger (#119 F01–F05). Endringer lagres med en gang, og
@@ -48,12 +58,12 @@ export function setlistPage(
   mode.id = 'setlist-mode';
   mode.dataset.pageAction = 'setlist';
   mode.hidden = true;
-  /** F07: H01 åpner H04 med elementtypene. Pause og Påminnelse kommer i del 2. */
+  /** F07: H01 åpner H04 med elementtypene. */
   const add = floatingAction('Legg til', () =>
     contextMenu(add, [
       {name: 'Sanger', icon: 'legg-til', run: chooseSongs},
-      {name: 'Pause', icon: 'pause', run: () => undefined, disabled: true},
-      {name: 'Påminnelse', icon: 'paaminnelse', run: () => undefined, disabled: true},
+      {name: 'Pause', icon: 'pause', run: () => addNoteRow('pause')},
+      {name: 'Påminnelse', icon: 'paaminnelse', run: () => addNoteRow('reminder')},
     ]),
   );
   add.id = 'add-setlist-item';
@@ -77,12 +87,7 @@ export function setlistPage(
     const songs = new Map(options.songs().map(song => [song.id, song]));
     list.replaceChildren(
       ...current.items.map(item => {
-        const song = songs.get(item.songId);
-        const content = {
-          title: song?.title ?? item.title,
-          // En sang som mangler i biblioteket, viser den lagrede tonearten (F23 kommer senere).
-          details: song ? options.details(song) : item.key ? [item.key] : [],
-        };
+        const content = rowContent(item, songs);
         if (!editing) {
           const {row} = listRow(content);
           row.dataset.itemId = item.id;
@@ -103,6 +108,40 @@ export function setlistPage(
     status.hidden = Boolean(current.items.length);
   }
 
+  /** F08/F09: sangrader har undertekst; pauser og påminnelser har ikon foran teksten. */
+  function rowContent(item: SetlistItem, songs: ReadonlyMap<string, Song>) {
+    if (item.type === 'pause') return {title: noteTitle(item), details: [], note: 'pause'};
+    if (item.type === 'reminder') return {title: noteTitle(item), details: [], note: 'paaminnelse'};
+    const song = songs.get(item.songId);
+    return {
+      title: song?.title ?? item.title,
+      // En sang som mangler i biblioteket, viser den lagrede tonearten (F23 kommer senere).
+      details: song ? options.details(song) : item.key ? [item.key] : [],
+    };
+  }
+  /** F18/F19: nye pauser og påminnelser legges nederst. */
+  function addNoteRow(type: 'pause' | 'reminder') {
+    const setlist = current;
+    if (!setlist) return;
+    noteDialog({
+      type,
+      opener: add,
+      save: note => save(setlist.id, items => addNote(items, note, crypto.randomUUID())),
+    });
+  }
+  /** F20: Endre åpner samme dialog med gjeldende verdier. */
+  function editNoteRow(opener: HTMLButtonElement, item: SetlistItem & {type: 'pause' | 'reminder'}) {
+    const setlist = current;
+    if (!setlist) return;
+    noteDialog({
+      type: item.type,
+      initial: item,
+      opener,
+      save: note => save(setlist.id, items => changeNote(items, item.id, note)),
+      // Raden tegnes på nytt, så fokus går til den nye radmenyen.
+      saved: () => document.getElementById(`setlist-item-menu-${item.id}`)?.focus({preventScroll: true}),
+    });
+  }
   /**
    * F12–F17: Legg til sanger er fast fullskjerm, som Råtekst. Sangbokfilteret står i en egen seksjon
    * øverst, sanglisten fyller resten og E03 står nederst, så dialogen aldri endrer størrelse.
@@ -115,7 +154,7 @@ export function setlistPage(
     let book: string | null = books.some(known => known.id === setlist.songbookId) ? setlist.songbookId : null;
     /** F16: rekkefølgen sangene ble valgt i. */
     const chosen: string[] = [];
-    const present = new Set(setlist.items.map(item => item.songId));
+    const present = setlistSongIds(setlist.items);
     const available = options
       .songs()
       .filter(song => !present.has(song.id))
@@ -228,9 +267,16 @@ export function setlistPage(
       closed: () => document.body.classList.remove('original-open'),
     });
   }
-  /** F10: Fjern på alle elementer. Endre på pauser og påminnelser kommer med dem. */
+  /** F10: Fjern på alle elementer, og Endre på pauser og påminnelser. */
   function itemMenu(opener: HTMLButtonElement, item: SetlistItem) {
-    contextMenu(opener, [{name: 'Fjern', icon: 'fjern', run: () => void removeRow(item)}], 'below');
+    const remove = {name: 'Fjern', icon: 'fjern', run: () => void removeRow(item)};
+    contextMenu(
+      opener,
+      item.type === 'song'
+        ? [remove]
+        : [{name: 'Endre', icon: 'rediger', run: () => editNoteRow(opener, item)}, remove],
+      'below',
+    );
   }
   async function removeRow(item: SetlistItem) {
     const setlist = current;
@@ -241,7 +287,7 @@ export function setlistPage(
     } catch (cause) {
       status.hidden = false;
       status.classList.remove('empty-library');
-      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke fjerne sangen. Prøv igjen.';
+      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke fjerne raden. Prøv igjen.';
       return;
     }
     // Fokus går til menyen på raden som tok plassen, ellers forrige rad, ellers plussknappen.
