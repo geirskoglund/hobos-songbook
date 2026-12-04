@@ -5,6 +5,7 @@ export const pages = [
   'settings',
   'setlists',
   'setlist',
+  'setlist-entry',
   'songbooks',
   'sync',
   'publication',
@@ -16,6 +17,7 @@ const pageNames: Record<Page, string> = {
   settings: 'Innstillinger',
   setlists: 'Setlister',
   setlist: 'Setliste',
+  'setlist-entry': '',
   songbooks: 'Sangbøker',
   sync: 'Synkronisering',
   publication: 'Publisering',
@@ -45,7 +47,16 @@ export function requestLayout() {
 export function currentPage(): Page {
   return (document.documentElement.dataset.page as Page) || 'library';
 }
-export function showPage(page: Page, canGoBack = page === 'reader' || page === 'setlist') {
+/**
+ * Sangvisningen og elementsiden viser et element i en setliste (#124). Tilbake går da til setlisten,
+ * og hovedmenyen viser Setlister som gjeldende side.
+ */
+let playingSetlist = false;
+export function setSetlistPlay(playing: boolean) {
+  playingSetlist = playing;
+  document.documentElement.toggleAttribute('data-setlist-play', playing);
+}
+export function showPage(page: Page, canGoBack = page === 'reader' || page === 'setlist' || page === 'setlist-entry') {
   document.documentElement.dataset.page = page;
   document
     .querySelector('.topbar')!
@@ -55,7 +66,13 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
     .getElementById('back')!
     .setAttribute(
       'aria-label',
-      page === 'setlist' ? 'Tilbake til Setlister' : page === 'settings' ? 'Tilbake' : '← Mine sanger',
+      page === 'setlist'
+        ? 'Tilbake til Setlister'
+        : page === 'setlist-entry' || (page === 'reader' && playingSetlist)
+          ? 'Tilbake til setlisten'
+          : page === 'settings'
+            ? 'Tilbake'
+            : '← Mine sanger',
     );
   for (const id of pages) document.getElementById(id)!.hidden = id !== page;
   showTitle(page);
@@ -71,7 +88,8 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
   flushLayout();
 }
 export function mainDestination(page: Page) {
-  return page === 'reader' ? 'library' : page === 'setlist' ? 'setlists' : page;
+  if (page === 'setlist' || page === 'setlist-entry' || (page === 'reader' && playingSetlist)) return 'setlists';
+  return page === 'reader' ? 'library' : page;
 }
 export function overlayWidth(kind: 'grid' | 'value' | 'note') {
   return parseFloat(

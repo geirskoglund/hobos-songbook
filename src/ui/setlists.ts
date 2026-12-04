@@ -1,14 +1,14 @@
 import type {songStorage} from '../storage/songs.ts';
 import type {Song} from '../core/song.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
-import {setlistName, setlistSongCount, type Setlist} from '../domain/setlist.ts';
+import {setlistName, setlistSongCount, type Setlist, type SetlistItem} from '../domain/setlist.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
 import {nameDialog} from './name-dialog.ts';
 import {dialogFooter, dialogFrame} from './controls.ts';
 import {openDialog} from './dialog.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter, songCount} from './list-controls.ts';
-import {currentPage, showPage} from './layout.ts';
+import {currentPage, setSetlistPlay, showPage} from './layout.ts';
 import {setlistPage} from './setlist-page.ts';
 import {captureView, focusUpdateView, restoreUpdateView, type SetlistView, type UpdateView} from './update-view.ts';
 
@@ -41,6 +41,8 @@ export function startSetlists(
       accepted: (id: string) => void,
       cancelled?: () => void,
     ) => void;
+    /** #119 F25: viser elementet i sangvisningen eller på elementsiden. */
+    show: (item: SetlistItem) => Promise<void>;
   },
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -50,6 +52,8 @@ export function startSetlists(
   let items: Setlist[] = [],
     selected: string | undefined,
     returnView: UpdateView | undefined;
+  /** #124: elementet i åpen setliste som vises i sangvisningen eller på elementsiden. */
+  let playing: string | undefined;
   /** False until the setlists are read, and after a failed read, whose error must stay visible. */
   let loaded = false;
   let generation = 0,
@@ -67,7 +71,15 @@ export function startSetlists(
       items = items.map(item => (item.id === saved.id ? saved : item));
       draw();
     },
+    open: item => void play(item),
   });
+  async function play(item: SetlistItem) {
+    playing = item.id;
+    setSetlistPlay(true);
+    await options.show(item);
+  }
+  /** Elementene i åpen setliste, i setlistens rekkefølge. */
+  const playlist = () => items.find(item => item.id === selected)?.items ?? [];
   filter.button.disabled = true;
   add.id = 'add-setlist';
   add.disabled = true;
@@ -282,8 +294,31 @@ export function startSetlists(
       setlistId: selected,
       setlistsReturn: returnView,
       ...(selected && detail.editing() ? {setlistEditing: true} : {}),
+      ...(selected && playing ? {setlistItemId: playing} : {}),
     }),
+    /** Elementet som vises fra setlisten, også om det er fjernet fra setlisten i mellomtiden. */
+    playing: () => (playing ? (playlist().find(item => item.id === playing) ?? null) : undefined),
+    /**
+     * #119 F26: elementet før eller etter det som vises, i setlistens rekkefølge. Ved første og siste
+     * element, eller når elementet ikke lenger står i setlisten, finnes det ikke noe.
+     */
+    neighbour: (step: 1 | -1) => {
+      const list = playlist(),
+        index = list.findIndex(item => item.id === playing);
+      return index < 0 ? undefined : list[index + step];
+    },
+    play,
+    /** #119 F28: tilbake til setlisten med sist viste element markert. */
+    returnToList: () => {
+      const shown = playing;
+      playing = undefined;
+      setSetlistPlay(false);
+      showPage('setlist');
+      if (shown) detail.mark(shown);
+    },
     reset: () => {
+      playing = undefined;
+      setSetlistPlay(false);
       detail.close();
       selected = undefined;
       returnView = undefined;
@@ -308,6 +343,10 @@ export function startSetlists(
       }
       const shown = items.find(item => item.id === selected);
       if (shown) detail.show(shown, Boolean(view.setlistEditing));
+      // #124: en appoppdatering beholder elementet som vises fra setlisten, så lenge det finnes.
+      playing = shown?.items.some(item => item.id === view.setlistItemId) ? view.setlistItemId : undefined;
+      setSetlistPlay(Boolean(playing));
+      if (!playing) delete view.setlistItemId;
       return true;
     },
     back: async () => {

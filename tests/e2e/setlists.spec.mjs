@@ -926,11 +926,11 @@ test('#133: song rows show the same details as Sanger, and Fjern in Rediger remo
   // F10: the song, its file and its personal layer are untouched.
   expect(stored.songs.map(song => song.id).toSorted()).toEqual(['dust', 'hold', 'ola']);
   expect(stored.personal.find(state => state.songId === 'hold')).toMatchObject({capo: 2, tuning: 'Drop D'});
-  // F03: Visning has no row menu.
+  // F03: Visning has no row menu or drag handle; the rows themselves open the element.
   await page.locator('#setlist-mode').click();
   await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Rediger');
-  await expect(rows.locator('.row-menu')).toHaveCount(0);
-  await expect(page.locator('#setlist-items button')).toHaveCount(0);
+  await expect(rows.locator('.row-menu, .row-handle')).toHaveCount(0);
+  await expect(page.locator('#setlist-items button')).toHaveCount(await rows.count());
   // The overview's song count follows Fjern.
   await page.locator('#back').click();
   await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Øving2 sanger']);
@@ -1352,3 +1352,176 @@ test('#123: a missing song keeps its row with the last known title and key, and 
   expect(stored.setlists[0].items.map(item => item.songId)).toEqual(['ola']);
   expect(stored.songs.map(song => song.id)).toEqual(['ola']);
 });
+
+/** #124: a setlist with long songs, a pause, a reminder, a missing song and filler reminders. */
+async function seedPlaylist(page) {
+  const long = (id, title, key) => ({
+    ...seededSong(id, title, 'standard', key),
+    original: `{title: ${title}}\n{key: ${key}}\n${Array.from({length: 80}, (_, i) => `[${key}]Linje ${i + 1}`).join('\n')}\n`,
+  });
+  await seedSongs(page, [long('ola', 'Ola', 'G'), long('kari', 'Kari', 'D')], []);
+  const items = [
+    {id: 'i-ola', type: 'song', songId: 'ola', title: 'Ola', key: 'G'},
+    {id: 'i-pause', type: 'pause', minutes: 15},
+    {id: 'i-stem', type: 'reminder', text: 'Stemm gitaren'},
+    {id: 'i-borte', type: 'song', songId: 'borte', title: 'Borte', key: 'Em'},
+    {id: 'i-kari', type: 'song', songId: 'kari', title: 'Kari', key: 'D'},
+    ...Array.from({length: 12}, (_, i) => ({id: `i-r${i + 1}`, type: 'reminder', text: `R${i + 1}`})),
+  ];
+  await seedLists(page, [], [{id: 'konsert', name: 'Konsert', createdAt: 1, songbookId: 'standard', items}]);
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').first().click();
+  await expect(page.locator('#setlist-mode')).toHaveText('Rediger');
+}
+const shown = page => page.locator('#song-content h1, #setlist-entry-title');
+/** The marked row is close to vertical centre, within the list's natural limits. */
+async function centreOffset(page, id) {
+  return page.evaluate(id => {
+    const rect = document.getElementById(id).getBoundingClientRect(),
+      top = document.querySelector('.topbar').getBoundingClientRect().bottom,
+      offset = rect.top + rect.height / 2 - (top + innerHeight) / 2,
+      max = document.documentElement.scrollHeight - innerHeight;
+    return (offset > 0 && scrollY >= max - 1) || (offset < 0 && scrollY <= 1) ? 0 : offset;
+  }, id);
+}
+
+test('#124: rows open their element, arrow keys step through the setlist and Tilbake marks the last one', async ({
+  page,
+}) => {
+  await seedPlaylist(page);
+  await page.locator('#setlist-row-i-ola').click();
+  await expect(page.locator('#reader')).toBeVisible();
+  await expect(shown(page)).toHaveText('Ola');
+  await expect(page.locator('#back')).toHaveAttribute('aria-label', 'Tilbake til setlisten');
+  await expect(page.locator('[data-destination=setlists]')).toHaveAttribute('aria-current', 'page');
+  // At the first element nothing happens.
+  await page.keyboard.press('ArrowLeft');
+  await expect(shown(page)).toHaveText('Ola');
+  await page.evaluate(() => scrollTo(0, 600));
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#setlist-entry')).toBeVisible();
+  await expect(page.locator('#setlist-entry-title')).toHaveText('Pause · 15 min');
+  await expect(page.locator('#setlist-entry .icon')).toBeVisible();
+  // Back to a song shown before: it starts at the top.
+  await page.keyboard.press('ArrowLeft');
+  await expect(shown(page)).toHaveText('Ola');
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#setlist-entry-title')).toHaveText('Stemm gitaren');
+  await page.keyboard.press('ArrowRight');
+  // A missing song shows its title and last known key.
+  await expect(page.locator('#setlist-entry-title')).toHaveText('Borte');
+  await expect(page.locator('.setlist-entry-detail')).toHaveText('Em');
+  await expect(page.locator('#setlist-entry .icon')).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(shown(page)).toHaveText('Kari');
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+
+  // Rediger on the song works as usual, and the arrow keys do not step while editing.
+  await page.locator('#edit-song').click();
+  await expect(page.locator('body')).toHaveClass(/editing-active/);
+  await page.locator('#song-content h1').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(shown(page)).toHaveText('Kari');
+  await page.locator('#edit-song').click();
+  await expect(page.locator('body')).not.toHaveClass(/editing-active/);
+
+  // Tilbake: the setlist with Kari marked, focused and placed near the vertical centre.
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist')).toBeVisible();
+  const kari = page.locator('#setlist-row-i-kari');
+  await expect(kari).toHaveAttribute('aria-current', 'true');
+  await expect(kari).toHaveClass(/row-selected/);
+  await expect(kari).toBeFocused();
+  await expect(page.locator('#setlist-items [aria-current]')).toHaveCount(1);
+  expect(Math.abs(await centreOffset(page, 'setlist-row-i-kari'))).toBeLessThan(2);
+  await expect(page.locator('#back')).toHaveAttribute('aria-label', 'Tilbake til Setlister');
+
+  // The last element: nothing happens. The first row returns to the top without artificial space.
+  await page.locator('#setlist-row-i-r12').click();
+  await expect(page.locator('#setlist-entry-title')).toHaveText('R12');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#setlist-entry-title')).toHaveText('R12');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#setlist-entry-title')).toHaveText('R11');
+  await page.locator('#back').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#setlist-row-i-r11')).toBeFocused();
+  await expect(page.locator('#setlist-items [aria-current]')).toHaveCount(1);
+  expect(Math.abs(await centreOffset(page, 'setlist-row-i-r11'))).toBeLessThan(2);
+  await page.locator('#setlist-row-i-ola').click();
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist-row-i-ola')).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+
+  // Rediger: rows do not open anything, and the mark is gone.
+  await page.locator('#setlist-mode').click();
+  await expect(page.locator('#setlist-items [aria-current]')).toHaveCount(0);
+  await expect(page.locator('#setlist-items .row-choice').first()).not.toHaveRole('button');
+
+  // The main menu leaves the setlist; a song opened from Sanger goes back to Sanger.
+  await goSongs(page);
+  await page.locator('#song-list .row-choice', {hasText: 'Ola'}).click();
+  await expect(page.locator('#back')).toHaveAttribute('aria-label', '← Mine sanger');
+  await page.keyboard.press('ArrowRight');
+  await expect(shown(page)).toHaveText('Ola');
+});
+
+test.describe('#124 on a touch screen', () => {
+  test.use({hasTouch: true, isMobile: true, viewport: {width: 390, height: 700}});
+  test('a sideways swipe steps through the setlist, a vertical one scrolls', async ({page}) => {
+    await seedPlaylist(page);
+    await page.locator('#setlist-row-i-ola').click();
+    await expect(shown(page)).toHaveText('Ola');
+    const cdp = await page.context().newCDPSession(page);
+    async function swipe(dx, dy) {
+      const x = 195 - dx / 2,
+        y = 400 - dy / 2;
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+      for (let step = 1; step <= 6; step++)
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{x: x + (dx * step) / 6, y: y + (dy * step) / 6}],
+        });
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+    }
+    await swipe(0, -300);
+    await expect(shown(page)).toHaveText('Ola');
+    await swipe(160, 0);
+    await expect(shown(page)).toHaveText('Ola');
+    await swipe(-160, 10);
+    await expect(page.locator('#setlist-entry-title')).toHaveText('Pause · 15 min');
+    await swipe(-160, 0);
+    await expect(page.locator('#setlist-entry-title')).toHaveText('Stemm gitaren');
+    await swipe(160, 0);
+    await expect(page.locator('#setlist-entry-title')).toHaveText('Pause · 15 min');
+    await swipe(160, 0);
+    await expect(shown(page)).toHaveText('Ola');
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  });
+});
+
+for (const where of ['sang', 'pause'])
+  test(`#124: a worker update keeps the ${where} shown from the setlist and its position`, async ({page, request}) => {
+    await seedPlaylist(page);
+    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+    await page.locator(where === 'sang' ? '#setlist-row-i-kari' : '#setlist-row-i-pause').click();
+    if (where === 'sang') await page.evaluate(() => scrollTo(0, 500));
+    const y = await page.evaluate(() => scrollY);
+    await request.post('/__test__/update?channel=test');
+    await page.evaluate(async () => {
+      await (await navigator.serviceWorker.getRegistration()).update();
+    });
+    await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+    await expect(page.locator('.build')).toContainText('ccccccc');
+    await expect(shown(page)).toHaveText(where === 'sang' ? 'Kari' : 'Pause · 15 min');
+    await expect.poll(async () => Math.abs((await page.evaluate(() => scrollY)) - y)).toBeLessThan(2);
+    await expect(page.locator('#back')).toHaveAttribute('aria-label', 'Tilbake til setlisten');
+    // The setlist is still behind it: the arrow keys step, and Tilbake marks the element.
+    await page.locator('#back').focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(shown(page)).toHaveText(where === 'sang' ? 'Borte' : 'Ola');
+    await page.locator('#back').click();
+    await expect(page.locator(where === 'sang' ? '#setlist-row-i-borte' : '#setlist-row-i-ola')).toBeFocused();
+  });

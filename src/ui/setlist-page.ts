@@ -16,7 +16,7 @@ import type {songStorage} from '../storage/songs.ts';
 import {actionButton, controlHeading, dialogFooter, dialogFrame, icon} from './controls.ts';
 import {openDialog} from './dialog.ts';
 import {byId} from './dom.ts';
-import {placeOverlay, setPageTitle} from './layout.ts';
+import {placeOverlay, readingTop, setPageTitle} from './layout.ts';
 import {
   arrowNavigation,
   contextMenu,
@@ -41,6 +41,8 @@ export function setlistPage(
     details: (song: Song) => string[];
     books: () => readonly Songbook[];
     changed: (setlist: Setlist) => void;
+    /** #119 F25: radtrykk i Visning åpner elementet. */
+    open: (item: SetlistItem) => void;
   },
 ) {
   const section = byId('setlist'),
@@ -57,6 +59,8 @@ export function setlistPage(
   /** Innholdet listen sist ble tegnet med, og om en ny tegning venter på at en rad slippes. */
   let drawn = '',
     waiting = false;
+  /** #119 F28: elementet som sist ble vist fra setlisten, markert til setlisten åpnes på nytt. */
+  let marked: string | undefined;
 
   /** F01: samme midtstilte headerhandling som sangvisningen. */
   const mode = actionButton('Rediger', () => setEditing(!editing), 'rediger');
@@ -78,6 +82,7 @@ export function setlistPage(
 
   function setEditing(next: boolean) {
     editing = next;
+    marked = undefined;
     mode.replaceChildren(icon(editing ? 'visning' : 'rediger'), textSpan(editing ? 'Visning' : 'Rediger'));
     mode.setAttribute('aria-label', editing ? 'Visning' : 'Rediger');
     draw();
@@ -87,7 +92,7 @@ export function setlistPage(
     heading.textContent = current.name;
     setPageTitle('setlist', current.name);
     add.hidden = !editing;
-    // F03/F04: radtrykk åpner elementet i Visning (del 5) og gjør ingenting i Rediger. Radmenyen og
+    // F03/F04: radtrykk åpner elementet i Visning og gjør ingenting i Rediger. Radmenyen og
     // flyttehåndtaket finnes bare i Rediger.
     const contents = rowContents(current);
     drawn = shownContent(current, contents);
@@ -97,8 +102,13 @@ export function setlistPage(
       ...current.items.map((item, index) => {
         const content = contents[index];
         if (!editing) {
-          const {row} = listRow(content);
+          const {row, main} = listRow({...content, choose: () => options.open(item)});
           row.dataset.itemId = item.id;
+          main.id = `setlist-row-${item.id}`;
+          if (item.id === marked) {
+            main.classList.add('row-selected');
+            main.setAttribute('aria-current', 'true');
+          }
           return row;
         }
         const {row, more} = listRow({...content, menu: opener => itemMenu(opener, item)});
@@ -134,7 +144,7 @@ export function setlistPage(
     return setlist.items.map(item => rowContent(item, songs));
   }
   const shownContent = (setlist: Setlist, contents: ReturnType<typeof rowContents>) =>
-    JSON.stringify([editing, setlist.name, setlist.items.map(item => item.id), contents]);
+    JSON.stringify([editing, marked, setlist.name, setlist.items.map(item => item.id), contents]);
   /**
    * Tegner listen på nytt bare når det den viser, er endret, og aldri midt i en flytting, så fokus,
    * åpne menyer og flyttingen beholdes.
@@ -370,10 +380,34 @@ export function setlistPage(
     /** F02: en tom setliste åpner i Rediger, en med innhold i Visning. */
     show(setlist: Setlist, edit: boolean) {
       current = setlist;
+      marked = undefined;
       mode.hidden = false;
       setEditing(edit);
     },
     editing: () => editing,
+    /**
+     * #119 F28: setlisten vises igjen med elementet markert og plassert nær vertikal midtstilling,
+     * innenfor listens naturlige grenser og uten scrollanimasjon. Raden får fokus.
+     */
+    mark(itemId: string) {
+      marked = itemId;
+      draw();
+      const row = document.getElementById(`setlist-row-${itemId}`);
+      if (!row) {
+        window.scrollTo({top: 0, behavior: 'instant'});
+        heading.focus({preventScroll: true});
+        return;
+      }
+      const rect = row.getBoundingClientRect(),
+        top = readingTop(),
+        centre = top + (innerHeight - top) / 2,
+        limit = document.documentElement.scrollHeight - innerHeight;
+      window.scrollTo({
+        top: Math.max(0, Math.min(limit, scrollY + rect.top + rect.height / 2 - centre)),
+        behavior: 'instant',
+      });
+      row.focus({preventScroll: true});
+    },
     /** Viser lagret innhold og bibliotekets gjeldende sanger, bare der noe er endret. */
     update(setlist: Setlist) {
       if (current?.id !== setlist.id) return;
