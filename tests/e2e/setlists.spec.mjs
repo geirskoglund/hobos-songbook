@@ -1468,6 +1468,66 @@ test('#124: rows open their element, arrow keys step through the setlist and Til
   await expect(shown(page)).toHaveText('Ola');
 });
 
+test('#145: a step slides the next element in from the right and the previous from the left', async ({page}) => {
+  await seedPlaylist(page);
+  // Every direction a step slides in, and the animations that moved the page, in order.
+  await page.evaluate(() => {
+    window.slides = [];
+    window.moved = [];
+    new MutationObserver(() => {
+      const step = document.documentElement.dataset.setlistStep;
+      if (step) window.slides.push(step);
+    }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-setlist-step']});
+    const watch = () => {
+      const names = document
+        .getAnimations()
+        .map(animation => animation.animationName)
+        .filter(name => name.startsWith('setlist-'))
+        .sort()
+        .join(' ');
+      if (names && names !== window.moved.at(-1)) window.moved.push(names);
+      requestAnimationFrame(watch);
+    };
+    watch();
+  });
+  const slides = () => page.evaluate(() => window.slides);
+  const html = page.locator('html');
+  // Opening from the setlist has no transition.
+  await page.locator('#setlist-row-i-ola').click();
+  await expect(shown(page)).toHaveText('Ola');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#setlist-entry-title')).toHaveText('Pause · 15 min');
+  await expect(html).not.toHaveAttribute('data-setlist-step');
+  await page.keyboard.press('ArrowLeft');
+  await expect(shown(page)).toHaveText('Ola');
+  await expect(html).not.toHaveAttribute('data-setlist-step');
+  expect(await page.evaluate(() => window.moved)).toEqual([
+    'setlist-in-right setlist-out-left',
+    'setlist-in-left setlist-out-right',
+  ]);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  // At the first element nothing slides.
+  await page.keyboard.press('ArrowLeft');
+  // Quick steps each count.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#setlist-entry-title')).toHaveText('Stemm gitaren');
+  await expect(html).not.toHaveAttribute('data-setlist-step');
+  expect(await slides()).toEqual(['next', 'previous', 'next', 'next']);
+  // Tilbake has no transition.
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist')).toBeVisible();
+  expect(await slides()).toHaveLength(4);
+
+  // With reduced motion the element changes without movement.
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.locator('#setlist-row-i-ola').click();
+  await expect(shown(page)).toHaveText('Ola');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#setlist-entry-title')).toHaveText('Pause · 15 min');
+  expect(await slides()).toHaveLength(4);
+});
+
 test.describe('#124 on a touch screen', () => {
   test.use({hasTouch: true, isMobile: true, viewport: {width: 390, height: 700}});
   test('a sideways swipe steps through the setlist, a vertical one scrolls', async ({page}) => {

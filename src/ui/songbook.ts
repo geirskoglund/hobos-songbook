@@ -21,7 +21,7 @@ import {startSongImport} from './song-import.ts';
 import {startSongPage} from './song-page.ts';
 import {startDisplaySettings} from './display-settings.ts';
 import {setlistEntryPage} from './setlist-entry.ts';
-import {setlistSwipe} from './setlist-swipe.ts';
+import {setlistSwipe, slideSetlist} from './setlist-swipe.ts';
 import type {SetlistItem} from '../domain/setlist.ts';
 
 /**
@@ -94,7 +94,8 @@ export function startSongbook() {
     stepping = stepping
       .then(async () => {
         const next = showingFromSetlist() ? setlists.neighbour(direction) : undefined;
-        if (next && !songPage.switching()) await songPage.close(() => setlists.play(next));
+        if (next && !songPage.switching())
+          await slideSetlist(direction, async () => void (await songPage.close(() => setlists.play(next))));
       })
       .catch(reportError);
   }

@@ -243,6 +243,56 @@ html[data-setlist-play] #setlist-entry {
   touch-action: pan-y pinch-zoom;
 }
 /*
+ * #145: ved steg i setlisten glir innholdet under toppfeltet sidelengs, et kvart sekund uten sprett.
+ * Toppfeltet står fast og byttes direkte. Redusert bevegelse starter ingen overgang (setlist-swipe.ts).
+ */
+html[data-setlist-step] .topbar {
+  view-transition-name: topbar;
+}
+html[data-setlist-step]::view-transition-old(topbar),
+html[data-setlist-step]::view-transition-new(topbar) {
+  animation: none;
+}
+html[data-setlist-step]::view-transition-old(root),
+html[data-setlist-step]::view-transition-new(root) {
+  animation-duration: 250ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  animation-fill-mode: both;
+  mix-blend-mode: normal;
+}
+html[data-setlist-step='next']::view-transition-old(root) {
+  animation-name: setlist-out-left;
+}
+html[data-setlist-step='next']::view-transition-new(root) {
+  animation-name: setlist-in-right;
+}
+html[data-setlist-step='previous']::view-transition-old(root) {
+  animation-name: setlist-out-right;
+}
+html[data-setlist-step='previous']::view-transition-new(root) {
+  animation-name: setlist-in-left;
+}
+@keyframes setlist-out-left {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes setlist-in-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes setlist-out-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes setlist-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+/*
  * #124: elementsiden i en setliste. Pauser og påminnelser har stort ikon i Sekundærtekst over teksten;
  * en sang som mangler viser tittelen og sist kjente toneart. Innholdet står midt i flaten under headeren.
  */
