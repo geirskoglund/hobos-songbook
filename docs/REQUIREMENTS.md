@@ -160,6 +160,10 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 - **[IMPLEMENTERT]** Med Dropbox tilkoblet lastes hver setliste opp som én fil i sangbokens `Private`-mappe. Opprettelse, navneendring og innholdsendring lastes opp når brukeren går ut av Rediger eller ut av setlisten etter endring, og Endre info i oversikten med en gang. Uten nett venter endringen til neste synk. Første synk laster opp alle lokale setlister; en fil med samme navn får `(2)`, `(3)` osv. og overskrives aldri. Er filen endret i Dropbox siden siste opplasting, overskrives den ikke, og den lokale endringen venter. Endret tittel og toneart på en sang i biblioteket regnes ikke som endring av setlisten.
 
+### Levert del: Henting fra andre enheter (#147)
+
+- **[IMPLEMENTERT]** Synkroniser henter nye og endrede setlister fra sangbøkenes `Private`-mapper, med navn, sangbok og elementer. Automatisk opplasting henter ingenting. Sangene peker på de samme sangene som på enheten som lagde setlisten; en sang som ikke finnes på enheten, vises som sang som mangler. Første tilkobling kobler en lokal setliste og en fil med samme setliste uansett filnavn, så alle beholdes uten dubletter. En lokal endring som ikke er lastet opp, overskrives aldri: er setlisten endret begge steder, beholdes den lokale versjonen på enheten og den andre i Dropbox til konflikten kan løses.
+
 ### Senere innholdseditor, redigering og navigasjon
 
 - **[B]** Egen redigeringsmodus viser legg til/fjern/flytt-kontroller. Vanlig bruk/fremføring skjuler dem for å hindre utilsiktede endringer. Ingen separat «Konsertmodus» i v1: manuell synk og eksplisitte redigeringsmodi gir vernet.
@@ -169,7 +173,7 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 ### Privat arbeidsversjon og publisering
 
-- **[B]** Setlister kan opprettes, redigeres og lagres fullt offline. De beholdes lokalt og lastes automatisk opp til privat App folder når nett finnes (#119 F29). Publisering til felles Dropbox-mappe er separat fileksport/OS-deling, ikke direkte API-skriving.
+- **[B]** Setlister kan opprettes, redigeres og lagres fullt offline. De beholdes lokalt, lastes automatisk opp til privat App folder når nett finnes, og hentes på andre enheter ved Synkroniser (#119 F29). Publisering til felles Dropbox-mappe er separat fileksport/OS-deling, ikke direkte API-skriving.
 - **[B]** Publisert setliste kan videre redigeres privat som arbeidsversjon. Privat lagring endrer ikke publisert `.setlist` før ny eksplisitt publisering. Synk overskriver ikke upubliserte endringer.
 - **[B]** Samtidig endret publisert fil og privat arbeidsversjon gir samme konfliktflyt som sang: varsel, sammenligning og brukerbeslutning før erstatning; kan utsettes.
 - **[B]** Duplisering gir ny selvstendig setlisteidentitet og gjenbruker sangreferanser uten å kopiere sanginnhold. Samme sangoppføring tillates bare én gang per setliste. Like titler fra ulike kilder er fortsatt ulike oppføringer.

@@ -236,6 +236,15 @@ export function syncIdentities(source: SyncSnapshot) {
         ? {songs: changes.songs.map(song => ({...song, id: songId(song.id), songbookId: bookId(song.songbookId)}))}
         : {}),
       ...(changes.personal ? {personal: changes.personal.map(value => personal(value, songId))} : {}),
+      ...(changes.setlists
+        ? {
+            setlists: changes.setlists.map(setlist => ({
+              ...setlist,
+              songbookId: bookId(setlist.songbookId),
+              items: setlist.items.map(item => (item.type === 'song' ? {...item, songId: songId(item.songId)} : item)),
+            })),
+          }
+        : {}),
       ...(changes.deleteBooks ? {deleteBooks: changes.deleteBooks.map(bookId)} : {}),
       ...(changes.deleteSongs ? {deleteSongs: changes.deleteSongs.map(songId)} : {}),
     };

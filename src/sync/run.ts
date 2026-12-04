@@ -20,7 +20,7 @@ import {hasLocalWork, hasUnconfirmedNamespaceChanges, localManifest, personalOf}
 import {inspectRemovals, removedChanges} from './removals.ts';
 import {discover, ensureBooks, finishBookNames, refreshBookNames} from './books.ts';
 import {finishContent, prepareSong, songDestination, type SongPlan} from './song-plan.ts';
-import {uploadSetlists} from './setlists.ts';
+import {fetchSetlists, setlistsIncoming, uploadSetlists} from './setlists.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
@@ -33,8 +33,10 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 2. Les biblioteket og flettegrunnlaget fra Dropbox under den delte låsen (readRemoteLibrary).
  * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper og reserver nye stier (mergeLibrary).
  * 4. Synkroniser hver sang: persondata, innhold, flytting og originaler (syncSongs).
- *    Last deretter opp nye og endrede setlister (uploadSetlists).
- * 5. Skriv biblioteket, bekreft det lokalt og fullfør arkivering og navneendringer.
+ * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
+ * 6. Hent setlister fra Dropbox (bare manuelt, fetchSetlists) og last opp nye og endrede
+ *    (uploadSetlists). Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
+ * 7. Fullfør arkivering og navneendringer.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
   s.manualRecovery = manual;
@@ -82,11 +84,12 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     let complete = songs.complete;
     merged.songs = readySongs;
     complete = settleBooks(merged, remote, readySongs, pendingNames) && complete;
-    complete = (await uploadSetlists(s, merged)) && complete;
     await writeLibrary(s, manifestFile, merged);
     if (manual) await finishRemovals(s);
     acknowledgeLibrary(s, merged, local, readySongs);
     if (manual) await applyLibrary(s, merged, local);
+    if (manual) complete = (await fetchSetlists(s, merged)) && complete;
+    complete = (await uploadSetlists(s, merged)) && complete;
     complete = (await settleNamespace(s, merged)) && complete;
     await clearReceipts(s, merged);
     complete &&=
@@ -148,6 +151,7 @@ function hasIncoming(s: SyncSession, library: Manifest) {
       song => localSongs.get(song.id)?.songbookId !== song.songbookId || unprocessed(s, song),
     ) ||
     s.snapshot.songs.some(song => library.deletedSongs?.[song.id]) ||
+    setlistsIncoming(s) ||
     Object.values(s.state.remote?.entries ?? {}).some(entry => {
       if (entry.folder && isBookPath(entry.path))
         return !retiredPath(entry.path) && !Object.values(library.books).some(book => book.folderId === entry.id);
