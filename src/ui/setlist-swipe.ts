@@ -51,3 +51,28 @@ export function setlistSwipe(options: {active: () => boolean; step: (direction: 
     options.step(event.key === 'ArrowRight' ? 1 : -1);
   });
 }
+
+/** Overgangen som pågår, så bare den siste rydder etter seg. */
+let sliding: ViewTransition | undefined;
+/**
+ * #145: neste element glir inn fra høyre mens det gamle glir ut mot venstre, forrige motsatt vei.
+ * Overgangen starter etter at sveipet er sluttført og tar et kvart sekund. Et nytt steg avbryter en
+ * overgang som pågår. Uten støtte i nettleseren, eller med redusert bevegelse, byttes elementet direkte.
+ */
+export async function slideSetlist(direction: 1 | -1, update: () => Promise<void>) {
+  if (!('startViewTransition' in document) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    await update();
+    return;
+  }
+  const root = document.documentElement;
+  root.dataset.setlistStep = direction === 1 ? 'next' : 'previous';
+  const transition = document.startViewTransition(update);
+  sliding = transition;
+  const done = () => {
+    if (sliding === transition) delete root.dataset.setlistStep;
+  };
+  // Et avbrutt eller mislykket bytte rapporteres av den som venter på steget.
+  transition.ready.catch(() => undefined);
+  transition.finished.then(done, done);
+  await transition.updateCallbackDone;
+}
