@@ -136,11 +136,14 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 - **[IMPLEMENTERT]** Detaljsiden viser setlistens navn i toppfeltet og har Visning og Rediger med samme midtstilte headerhandling som sangvisningen. En tom setliste åpner i Rediger, også en som finnes fra før; en setliste med innhold åpner i Visning, og en appoppdatering beholder modusen. Rediger har H01 med Sanger, Pause og Påminnelse. Legg til sanger velger fra alle bøker med et sangbokfilter som starter på setlistens egen sangbok og ikke lagres. Sanger som allerede står i setlisten, vises ikke. Valg beholdes ved bokbytte, og valgte sanger legges nederst i valgrekkefølgen. Setlisten lagrer tittel og toneart sammen med hver sangreferanse. Endringer lagres med en gang, uten Lagre eller Angre.
 
+### Levert del: Sangrader og radmeny (#133)
+
+- **[IMPLEMENTERT]** Sangrader i setlisten viser det samme som sangradene i Sanger: tittel, og under den faktisk toneart, takt, personlig capo med grepstoneart og alternativ stemming ved avvik fra standard. Rediger har H04-radmeny på hver rad med Fjern; Visning har ingen radmeny. Fjern tar bare raden ut av setlisten, og sangen, filen og det personlige laget beholdes. Oversiktens sangantall følger endringen.
+
 ### Senere innholdseditor, redigering og navigasjon
 
-- **[B]** Sangrader inne i en setliste viser alltid tittel, faktisk toneart og personlig capo/grep, samt relevante kommentarer. Alternativ stemming vises bare ved avvik fra standard.
 - **[B]** Egen redigeringsmodus viser legg til/fjern/flytt-kontroller, med langt trykk/dra for rekkefølge. Vanlig bruk/fremføring skjuler dem for å hindre utilsiktede endringer. Ingen separat «Konsertmodus» i v1: manuell synk og eksplisitte redigeringsmodi gir vernet.
-- **[B]** Sangreferanse kan fjernes uten å slette sang/kildefil. Hele setlisten slettes fra oversikten etter eksplisitt bekreftelse, aldri med sletting av refererte sanger.
+- **[B]** Hele setlisten slettes fra oversikten etter eksplisitt bekreftelse, aldri med sletting av refererte sanger.
 - **[B]** Pauser og fritekstpåminnelser har egne visuelt ulike rader og flyttes som sanger. Pauser kan ha valgfri varighet, eksempelvis 15 minutter; varighet er ikke obligatorisk.
 - **[B]** Trykk åpner detalj-/fremføringsvisning; sidesveip følger neste/forrige element i setlisterekkefølge, også pauser/påminnelser. Sangvisning starter alltid øverst ved valg/sveip, også tilbake til tidligere åpnet sang. Scrollposisjon gjenopprettes ikke ved slik navigasjon. Ved en appoppdatering beholdes derimot den aktive appvisningen og posisjonen; det er ikke et nytt sangvalg.
 - **[B]** Vanlig tilbake-navigasjon returnerer til setlisteoversikten med sist viste sang/element markert. Listen er ferdig posisjonert før visning uten synlig scrollanimasjon; elementet plasseres så nær vertikal midtstilling som naturlige listegrenser tillater. Ingen kunstig luft/overscroll for å sentrere første/siste rad. Ingen særskilt tilbake-til-setliste-knapp kreves.

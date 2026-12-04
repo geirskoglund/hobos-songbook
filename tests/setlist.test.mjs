@@ -1,6 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {addSongs, fallbackSongbook, placeSetlists, readSetlist, setlistSongCount} from '../src/domain/setlist.ts';
+import {
+  addSongs,
+  fallbackSongbook,
+  placeSetlists,
+  readSetlist,
+  removeItem,
+  setlistSongCount,
+} from '../src/domain/setlist.ts';
 
 const standard = {id: 'standard', name: 'Standard'},
   band = {id: 'band', name: 'Band'},
@@ -53,4 +60,18 @@ test('#120 F11/F16: songs are added last in the given order, at most once each',
     {id: 'n2', type: 'song', songId: 'y', title: 'Y', key: 'Am'},
   ]);
   assert.equal(setlistSongCount(added), 3);
+});
+
+test('#133 F10: Fjern takes out only the chosen element and keeps the order', () => {
+  const items = [
+    {id: 'a', type: 'song', songId: 'x', title: 'X', key: 'D'},
+    {id: 'b', type: 'song', songId: 'y', title: 'Y', key: null},
+    {id: 'c', type: 'song', songId: 'z', title: 'Z', key: 'Am'},
+  ];
+  assert.deepEqual(
+    removeItem(items, 'b').map(item => item.id),
+    ['a', 'c'],
+  );
+  assert.equal(items.length, 3);
+  assert.deepEqual(removeItem(items, 'ukjent'), items);
 });

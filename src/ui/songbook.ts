@@ -59,6 +59,7 @@ export function startSongbook() {
     selected: library.selected,
     select: library.select,
     songs: library.songs,
+    details: library.details,
     localBooks: library.localBooks,
     bookName: id => bookManager.bookName(id),
     suggested: () => bookManager.suggested(library.selected()),

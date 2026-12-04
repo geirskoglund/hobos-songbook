@@ -723,25 +723,26 @@ const seededSong = (id, title, songbookId, key) => ({
   original: `{title: ${title}}\n${key ? `{key: ${key}}\n` : ''}[${key ?? 'C'}]Ord\n`,
   origin: {kind: 'local', filename: `${id}.cho`, importedAt: '2026-01-01'},
 });
-async function seedSongs(page, songs, books) {
+async function seedSongs(page, songs, books, personal = []) {
   await page.goto(url);
   await expect(page.locator('#add-song')).toBeEnabled();
   await page.evaluate(
-    ({songs, books}) =>
+    ({songs, books, personal}) =>
       new Promise(resolve => {
         const request = indexedDB.open('hobos-songbook-test');
         request.onsuccess = () => {
           const db = request.result,
-            tx = db.transaction(['songs', 'songbooks'], 'readwrite');
+            tx = db.transaction(['songs', 'songbooks', 'personal'], 'readwrite');
           for (const book of books) tx.objectStore('songbooks').put(book);
           for (const item of songs) tx.objectStore('songs').put(item);
+          for (const state of personal) tx.objectStore('personal').put(state);
           tx.oncomplete = () => {
             db.close();
             resolve();
           };
         };
       }),
-    {songs, books},
+    {songs, books, personal},
   );
   await page.reload();
   await expect(page.locator('#add-song')).toBeEnabled();
@@ -862,7 +863,7 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   await expect(add).toBeVisible();
   await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
   // F03/F04: rows are not buttons in Rediger, and Visning has no plus button.
-  await expect(page.locator('#setlist-items button')).toHaveCount(0);
+  await expect(page.locator('#setlist-items button.row-choice')).toHaveCount(0);
   await mode.click();
   await expect(mode).toHaveAccessibleName('Rediger');
   await expect(add).toBeHidden();
@@ -879,6 +880,85 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   await expect(mode).toHaveAccessibleName('Rediger');
   await expect(add).toBeHidden();
   await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
+});
+
+test('#133: song rows show the same details as Sanger, and Fjern in Rediger removes only the row', async ({page}) => {
+  const songs = [
+    seededSong('ola', 'Ola', 'standard', 'G'),
+    seededSong('hold', 'Hold On', 'standard', 'Am'),
+    seededSong('dust', 'Dust in the Corner', 'standard', null),
+  ];
+  await seedSongs(
+    page,
+    songs,
+    [],
+    [
+      {songId: 'hold', version: 3, chorus: {}, capo: 2, tuning: 'Drop D'},
+      {songId: 'ola', version: 3, chorus: {}, capo: 0},
+    ],
+  );
+  const library = await page.locator('#song-list .row-choice').allTextContents();
+  await goSetlists(page);
+  await chooseBook(page, 'Standard');
+  await page.getByLabel('Navn', {exact: true}).fill('Øving');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const dialog = await openAddSongs(page);
+  const choices = dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option');
+  for (const title of ['Ola', 'Hold On', 'Dust in the Corner']) await choices.filter({hasText: title}).click();
+  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  // F08: title, then key, time and capo/grip; tuning only when it differs from standard.
+  const rows = page.locator('#setlist-items .list-row');
+  await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Hold On', 'Dust in the Corner']);
+  await expect(rows.nth(0).locator('.row-metadata span')).toHaveText(['G', '4/4']);
+  await expect(rows.nth(1).locator('.row-metadata span')).toHaveText(['Am', '4/4', 'Capo 2: Gm', 'Stemming: Drop D']);
+  await expect(rows.nth(2).locator('.row-metadata span')).toHaveText(['4/4']);
+  // The same text as the rows in Sanger.
+  expect(library.toSorted()).toEqual((await rows.locator('.row-text').allTextContents()).toSorted());
+  // F04: Rediger has an H04 row menu on every row.
+  await expect(rows.locator('.row-menu')).toHaveCount(3);
+  await page.locator('#setlist-item-menu-' + (await rows.nth(1).getAttribute('data-item-id'))).click();
+  await expect(page.getByRole('menuitem')).toHaveText([/Fjern$/]);
+  await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
+  await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Dust in the Corner']);
+  // Focus moves to the row that took its place.
+  await expect(rows.nth(1).locator('.row-menu')).toBeFocused();
+  const stored = await read(page);
+  expect(stored.setlists[0].items.map(item => item.songId)).toEqual(['ola', 'dust']);
+  // F10: the song, its file and its personal layer are untouched.
+  expect(stored.songs.map(song => song.id).toSorted()).toEqual(['dust', 'hold', 'ola']);
+  expect(stored.personal.find(state => state.songId === 'hold')).toMatchObject({capo: 2, tuning: 'Drop D'});
+  // F03: Visning has no row menu.
+  await page.locator('#setlist-mode').click();
+  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Rediger');
+  await expect(rows.locator('.row-menu')).toHaveCount(0);
+  await expect(page.locator('#setlist-items button')).toHaveCount(0);
+  // The overview's song count follows Fjern.
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Øving2 sanger']);
+  // The removed song is offered again, and the last row can be removed too.
+  await page.locator('#setlist-list .row-choice').click();
+  await page.locator('#setlist-mode').click();
+  await page.locator('#setlist-items .row-menu').nth(1).click();
+  await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
+  await expect(rows.locator('.row-title')).toHaveText(['Ola']);
+  await expect(rows.nth(0).locator('.row-menu')).toBeFocused();
+  await rows.nth(0).locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator('#add-setlist-item')).toBeFocused();
+  await expect(page.locator('#setlist-status')).toHaveText(
+    'Setlisten er tom. Bruk plussknappen for å legge til sanger.',
+  );
+  const again = await openAddSongs(page);
+  await expect(again.getByRole('listbox', {name: 'Sanger'}).getByRole('option')).toHaveText([
+    'Dust in the Corner',
+    'Hold On',
+    'Ola',
+  ]);
+  await again.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Øving0 sanger']);
 });
 
 for (const width of [390, 1024])

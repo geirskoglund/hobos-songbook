@@ -67,6 +67,10 @@ export function setlistName(value: string) {
   return name;
 }
 
+/** #119 F10: Fjern tar bare elementet ut av setlisten; sangen og filen berøres ikke. */
+export const removeItem = (items: readonly SetlistItem[], id: string): SetlistItem[] =>
+  items.filter(item => item.id !== id);
+
 /**
  * #119 F38: en setliste uten gyldig sangbok får første bok alfabetisk. Svarer undefined når det
  * ikke finnes noen sangbok.
