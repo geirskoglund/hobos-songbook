@@ -183,7 +183,6 @@ Vedtatt ikonbibliotek for Organisk. Registeret og SVG-kildene er bindende design
 | `eksporter.svg` | Eksporter | Fil ut |
 | `publiser.svg` | Publisering | Systemdelingssymbolet i hovedmenyen for Publisering. |
 | `kilde.svg` | Kilde | Ekstern eller lokal |
-| `kilde-mangler.svg` | Kilde mangler | Behold reserve |
 | `offline.svg` | Offline | Ingen nett |
 | `ok.svg` | Fullført | Bekreftet handling |
 | `konflikt.svg` | Konflikt | Brukervalg kreves |

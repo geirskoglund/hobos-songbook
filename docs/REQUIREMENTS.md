@@ -148,6 +148,10 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 - **[IMPLEMENTERT]** I Rediger har hver rad et flyttehåndtak ytterst til venstre; Visning har det ikke. Dra i håndtaket flytter raden med en gang, uten langt trykk, med berøring, penn og mus. Raden løftes, de andre radene viser plassen den havner på, og listen ruller når raden dras mot toppen eller bunnen. Blaing utenfor håndtaket virker som vanlig. Pil opp og ned på fokusert håndtak flytter raden én plass. Ny rekkefølge lagres med en gang.
 
+### Levert del: Sang som mangler (#123)
+
+- **[IMPLEMENTERT]** Setlisten husker sist kjente tittel og toneart for hver sang. Forsvinner sangen fra biblioteket, blir raden stående med disse verdiene og kan flyttes og fjernes i Rediger. Sletting av en sang endrer ikke setlistene. Kommer sangen tilbake med samme identitet, blir raden en vanlig sangrad igjen. En sang som mangler, tilbys ikke i Legg til sanger.
+
 ### Senere innholdseditor, redigering og navigasjon
 
 - **[B]** Egen redigeringsmodus viser legg til/fjern/flytt-kontroller. Vanlig bruk/fremføring skjuler dem for å hindre utilsiktede endringer. Ingen separat «Konsertmodus» i v1: manuell synk og eksplisitte redigeringsmodi gir vernet.
@@ -167,7 +171,7 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 ### Transport, reserve og import – tre ulike situasjoner
 
 - **[B] Transport:** `.setlist` er selvforsynt JSON med setliste, referanser og full tekst for alle sanger, delbar via e-post, Messenger, Dropbox osv. Publisert fil er et øyeblikksbilde av sangtekst ved publisering.
-- **[B] Senere synk/manglende kilde:** bibliotekets/kildens nyeste tilgjengelige sangversjon er autoritativ. Innebygd tekst låser ikke til gammel versjon; den er reserve når kilde mangler. Ved slettet/utilgjengelig kilde beholdes reservekopien i aktuell setliste, merket «Kilde mangler», uten automatisk lokal sang i biblioteket. Brukeren kan velge lokal gjenoppretting/import. Ingen automatisk sletting av private data.
+- **[B] Senere synk/manglende kilde:** bibliotekets/kildens nyeste tilgjengelige sangversjon er autoritativ. Innebygd tekst låser ikke til gammel versjon; den er reserve når kilde mangler. Ved slettet/utilgjengelig kilde beholdes reservekopien i aktuell setliste, uten automatisk lokal sang i biblioteket. Raden vises som en sang som mangler, uten egen merking. Brukeren kan velge lokal gjenoppretting/import. Ingen automatisk sletting av private data.
 - **[B] Førstegangsimport:** gjenbruk sangoppføringer når mulig. Tilgjengelig, men ennå ikke synkronisert kilde gir tilbud om kildekobling/synk. Utilgjengelig kilde gir lokal import av sanginnhold uten kildesynk; dette kan eksporteres som fil. Appen antar ikke automatisk hvorfor en sang mangler. Denne importregelen er ikke samme situasjon som senere mistet kilde ovenfor.
 - **[TEKNISK/TEST]** Setlister tilhører ikke nødvendigvis en kilde. ID-/innholdskonflikter, publiseringsfeil og referanseintegritet klargjøres senere etter disse reglene. Reell systemdeling fra iPad/Android må prøves før v1.
 
