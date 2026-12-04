@@ -140,11 +140,15 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 - **[IMPLEMENTERT]** Sangrader i setlisten viser det samme som sangradene i Sanger: tittel, og under den faktisk toneart, takt, personlig capo med grepstoneart og alternativ stemming ved avvik fra standard. Rediger har H04-radmeny på hver rad med Fjern; Visning har ingen radmeny. Fjern tar bare raden ut av setlisten, og sangen, filen og det personlige laget beholdes. Oversiktens sangantall følger endringen.
 
+### Levert del: Pause og påminnelse (#121)
+
+- **[IMPLEMENTERT]** Rediger legger til pauser og påminnelser nederst i setlisten. En pause har valgfri varighet i hele minutter, opptil 120; en påminnelse må ha tekst. Radene har eget ikon foran teksten og dempet stil, og pauserader viser varigheten etter teksten når den er satt. Radmenyen har Endre og Fjern; Endre åpner samme dialog med gjeldende verdier. Oversikten teller bare sanger.
+
 ### Senere innholdseditor, redigering og navigasjon
 
 - **[B]** Egen redigeringsmodus viser legg til/fjern/flytt-kontroller, med langt trykk/dra for rekkefølge. Vanlig bruk/fremføring skjuler dem for å hindre utilsiktede endringer. Ingen separat «Konsertmodus» i v1: manuell synk og eksplisitte redigeringsmodi gir vernet.
 - **[B]** Hele setlisten slettes fra oversikten etter eksplisitt bekreftelse, aldri med sletting av refererte sanger.
-- **[B]** Pauser og fritekstpåminnelser har egne visuelt ulike rader og flyttes som sanger. Pauser kan ha valgfri varighet, eksempelvis 15 minutter; varighet er ikke obligatorisk.
+- **[B]** Pauser og påminnelser flyttes som sanger.
 - **[B]** Trykk åpner detalj-/fremføringsvisning; sidesveip følger neste/forrige element i setlisterekkefølge, også pauser/påminnelser. Sangvisning starter alltid øverst ved valg/sveip, også tilbake til tidligere åpnet sang. Scrollposisjon gjenopprettes ikke ved slik navigasjon. Ved en appoppdatering beholdes derimot den aktive appvisningen og posisjonen; det er ikke et nytt sangvalg.
 - **[B]** Vanlig tilbake-navigasjon returnerer til setlisteoversikten med sist viste sang/element markert. Listen er ferdig posisjonert før visning uten synlig scrollanimasjon; elementet plasseres så nær vertikal midtstilling som naturlige listegrenser tillater. Ingen kunstig luft/overscroll for å sentrere første/siste rad. Ingen særskilt tilbake-til-setliste-knapp kreves.
 - **[B]** Oversikten har nyeste setliste først og tillater manuell omorganisering. Automatisk gjenåpning av sist brukte setliste er ikke prioritert/krevd i v1; brukeren velger fra oversikten.

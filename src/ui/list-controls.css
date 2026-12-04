@@ -70,6 +70,18 @@
   content: '·';
   padding: 0 8px;
 }
+/* #119 F09: pauses and reminders in a setlist, muted and with their icon before the text. */
+.note-row .row-choice > .icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--muted);
+}
+.note-row .row-title {
+  font-weight: 400;
+  font-style: italic;
+  color: var(--muted);
+}
 /* H04 at the far right, as tall as the row without setting its height. */
 .row-menu {
   display: grid;
@@ -114,6 +126,13 @@
   padding: 16px 18px;
   background: var(--panel);
   font: 400 18px/1.3 var(--font-ui);
+}
+.note-duration {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 17px;
 }
 .name-dialog > .dialog-footer {
   margin-top: 24px;
