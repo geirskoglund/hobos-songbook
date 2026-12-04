@@ -135,7 +135,7 @@
 .floating-action {
   position: fixed;
   z-index: var(--layer-tools);
-  right: max(24px, var(--safe-right));
+  right: calc(var(--frame-offset) + max(24px, var(--safe-right)));
   bottom: max(24px, var(--safe-bottom));
   width: 62px;
   height: 62px;

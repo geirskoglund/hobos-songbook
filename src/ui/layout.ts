@@ -105,7 +105,14 @@ export function placeOverlay(
     topGap = Math.max(gap, unit('--safe-top')),
     bottomGap = Math.max(gap, unit('--safe-bottom'));
   if (options.fullscreen) {
-    Object.assign(box.style, {left: `${v.x}px`, top: `${v.y}px`, width: `${v.width}px`, height: `${v.height}px`});
+    // E01 covers the app frame: its width, centred like #app, and the full height.
+    const width = Math.min(v.width, unit('--frame-width', v.width));
+    Object.assign(box.style, {
+      left: `${v.x + (v.width - width) / 2}px`,
+      top: `${v.y}px`,
+      width: `${width}px`,
+      height: `${v.height}px`,
+    });
     return;
   }
   box.style.maxWidth = `${v.width - leftGap - rightGap}px`;
