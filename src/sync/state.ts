@@ -162,6 +162,11 @@ export interface SyncState {
   /** The last read import state file, and each import's fetch status on this device (#101 F15). */
   /** Setlistefilene i Dropbox, etter setlistens ID (#125). */
   setlists?: Record<string, SetlistRecord>;
+  /**
+   * Setlistefiler som er lest og ikke tatt inn: ugyldige filer og andre filer med samme setliste-ID
+   * (#147). Fil-ID til rev; filen leses på nytt når rev endres.
+   */
+  ignoredSetlistFiles?: Record<string, string>;
   sharedImports?: {
     file?: {id: string; rev: string; value: ImportStateFile};
     status: Record<string, {synced?: string; failed?: boolean}>;

@@ -307,3 +307,51 @@ test('#147: at first connection a different version of the same setlist keeps bo
   assert.equal(b.data.setlists.length, 1);
   assert.equal(b.data.setlists[0].name, 'Lokal');
 });
+
+test('#147: a copy of the file with the same setlist ID does not stop changes from reaching this device', async () => {
+  const {a, b} = await twoDevices();
+  await syncOn(b, a);
+  const original = await a.files.read('/Songbooks/Standard/Private/Øving.setlist');
+  await a.files.write('/Songbooks/Standard/Private/Øving (1).setlist', original.text, null);
+  a.change(d => (d.setlists[0].name = 'Konsert'));
+  await a.run(false);
+  await syncOn(b, a);
+  assert.equal(b.data.setlists.length, 1);
+  assert.equal(b.data.setlists[0].name, 'Konsert');
+  // The copy is read once and then left alone.
+  a.calls.length = 0;
+  await syncOn(b, a);
+  assert.ok(!a.calls.some(([name, path]) => name === 'read' && String(path).includes('setlist')));
+});
+
+test('#147: a file that is not a setlist is read once, not on every Synkroniser', async () => {
+  const {a, b} = await twoDevices();
+  await a.files.write('/Songbooks/Standard/Private/Rot.setlist', 'ikke json', null);
+  await syncOn(b, a);
+  assert.equal(b.data.setlists.length, 1);
+  const rot = [...a.entries.values()].find(entry => entry.path.endsWith('Rot.setlist'));
+  a.calls.length = 0;
+  const state = await syncOn(b, a);
+  assert.ok(!a.calls.some(([name, path]) => name === 'read' && [rot.id, rot.path].includes(path)));
+  assert.equal(state.pending, false);
+});
+
+test('#147: a setlist in a songbook that is new to this device is fetched into that songbook', async () => {
+  const a = await connected();
+  a.change(d => {
+    d.songbooks.push({id: 'band', name: 'Band'});
+    d.setlists.push({...setlist(), songbookId: 'band'});
+  });
+  await a.run();
+  await a.run(false);
+  const b = fixture();
+  b.change(d => {
+    d.songs = [song('b-one')];
+    d.personal = [{songId: 'b-one', version: 3, chorus: {}, capo: 2}];
+  });
+  await syncOn(b, a);
+  const book = b.data.songbooks.find(book => book.name === 'Band');
+  assert.ok(book);
+  assert.equal(b.data.setlists[0].songbookId, book.id);
+  assert.equal(b.data.setlists[0].items[0].songId, 'b-one');
+});

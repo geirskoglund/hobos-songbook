@@ -244,22 +244,29 @@ function bookOf(s: SyncSession, merged: Manifest, path: string) {
 /** Setlistefilene i sangbøkenes Private-mapper som er nye eller endret siden enheten sist kjente dem. */
 function unknownFiles(s: SyncSession) {
   const known = new Map(Object.values(s.state.setlists ?? {}).flatMap(r => (r.fileId ? [[r.fileId, r.rev]] : [])));
+  const ignored = s.state.ignoredSetlistFiles ?? {};
   return Object.values(s.state.remote?.entries ?? {}).filter(
     entry =>
       !entry.folder &&
       entry.id &&
       entry.rev &&
       /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i.test(entry.path) &&
-      known.get(entry.id) !== entry.rev,
+      known.get(entry.id) !== entry.rev &&
+      ignored[entry.id] !== entry.rev,
   );
 }
 
 /** Dropbox har setlistefiler som ikke er hentet. Også filer som fantes før henting kom med (#147). */
 export const setlistsIncoming = (s: SyncSession) => unknownFiles(s).length > 0;
 
+/** Husker at filen er lest og ikke tatt inn, til den endres. */
+function ignore(s: SyncSession, fileId: string, rev: string) {
+  (s.state.ignoredSetlistFiles ??= {})[fileId] = rev;
+}
+
 /**
- * Leser setlistefilene som er nye eller endret. Har flere filer samme setliste-ID, gjelder den
- * første etter sti.
+ * Leser setlistefilene som er nye eller endret. Har flere filer samme setliste-ID, gjelder filen
+ * setlisten er koblet til, ellers den første etter sti. De andre tas ikke inn.
  */
 async function readRemote(s: SyncSession, merged: Manifest) {
   const files = unknownFiles(s)
@@ -272,13 +279,25 @@ async function readRemote(s: SyncSession, merged: Manifest) {
   await s.parallel(files, async file => {
     read.set(file.fileId, await s.step(() => s.files.read(file.fileId)));
   });
+  // Files no longer in Dropbox are forgotten.
+  for (const fileId of Object.keys(s.state.ignoredSetlistFiles ?? {}))
+    if (!s.index.find(fileId)) delete s.state.ignoredSetlistFiles![fileId];
   const found = new Map<string, RemoteSetlist>();
   for (const {fileId, songbookId} of files) {
-    const value = read.get(fileId),
-      file = value && readFile(value.text);
-    if (!value || !file || found.has(file.id)) continue;
-    const {version: _, ...setlist} = file;
-    found.set(file.id, {fileId: value.id, path: value.path, rev: value.rev, setlist: {...setlist, songbookId}});
+    const value = read.get(fileId);
+    if (!value) continue;
+    const file = readFile(value.text);
+    if (!file) {
+      ignore(s, value.id, value.rev);
+      continue;
+    }
+    const {version: _, ...setlist} = file,
+      remote = {fileId: value.id, path: value.path, rev: value.rev, setlist: {...setlist, songbookId}},
+      first = found.get(file.id);
+    if (!first || (s.state.setlists?.[file.id]?.fileId === remote.fileId && first.fileId !== remote.fileId)) {
+      if (first) ignore(s, first.fileId, first.rev);
+      found.set(file.id, remote);
+    } else ignore(s, remote.fileId, remote.rev);
   }
   return [...found.values()];
 }
@@ -298,7 +317,10 @@ export async function fetchSetlists(s: SyncSession, merged: Manifest) {
       record = records[setlist.id],
       linked = {path: remote.path, fileId: remote.fileId, rev: remote.rev, base: setlistContent(setlist)};
     // Another file with this setlist's ID is not ours; the setlist keeps its own file.
-    if (record?.fileId && record.fileId !== remote.fileId) continue;
+    if (record?.fileId && record.fileId !== remote.fileId) {
+      ignore(s, remote.fileId, remote.rev);
+      continue;
+    }
     const index = s.snapshot.setlists.findIndex(local => local.id === setlist.id),
       local = s.snapshot.setlists[index];
     if (!local) {
