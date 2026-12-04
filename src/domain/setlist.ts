@@ -80,6 +80,25 @@ export function addSongs(
   return [...items, ...added];
 }
 
+/**
+ * #119 F23: tittel og toneart på sangene som finnes i biblioteket, oppdateres til sist kjente
+ * verdier. Sanger som mangler, beholder det setlisten husket. Svarer samme liste når ingenting
+ * endres.
+ */
+export function rememberSongs(
+  items: readonly SetlistItem[],
+  known: ReadonlyMap<string, {title: string; key: string | null}>,
+): readonly SetlistItem[] {
+  let changed = false;
+  const next = items.map(item => {
+    const song = item.type === 'song' ? known.get(item.songId) : undefined;
+    if (!song || item.type !== 'song' || (item.title === song.title && item.key === song.key)) return item;
+    changed = true;
+    return {...item, title: song.title, key: song.key};
+  });
+  return changed ? next : items;
+}
+
 export function setlistName(value: string) {
   const name = value.trim();
   if (!name) throw new Error('Skriv inn et navn på setlisten.');

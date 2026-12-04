@@ -12,6 +12,7 @@ import {
   readSetlist,
   moveItem,
   removeItem,
+  rememberSongs,
   setlistSongCount,
 } from '../src/domain/setlist.ts';
 
@@ -131,4 +132,16 @@ test('#122: moveItem places the element at the new position and keeps the rest i
   assert.equal(order(moveItem(items, 'c', -3)), 'cabd');
   assert.equal(order(items), 'abcd');
   assert.throws(() => moveItem(items, 'x', 0), /finnes ikke/);
+});
+
+test('#123 F23: song rows remember the last known title and key; missing songs keep theirs', () => {
+  const items = [
+    {id: 'a', type: 'song', songId: 's1', title: 'Gammel', key: 'C'},
+    {id: 'p', type: 'pause', minutes: null},
+    {id: 'b', type: 'song', songId: 'borte', title: 'Borte', key: 'G'},
+  ];
+  const next = rememberSongs(items, new Map([['s1', {title: 'Ny', key: 'D'}]]));
+  assert.deepEqual(next, [{id: 'a', type: 'song', songId: 's1', title: 'Ny', key: 'D'}, items[1], items[2]]);
+  assert.equal(rememberSongs(next, new Map([['s1', {title: 'Ny', key: 'D'}]])), next);
+  assert.equal(rememberSongs(items, new Map()), items);
 });

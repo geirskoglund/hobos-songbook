@@ -126,7 +126,7 @@ export function setlistPage(
     const song = songs.get(item.songId);
     return {
       title: song?.title ?? item.title,
-      // En sang som mangler i biblioteket, viser den lagrede tonearten (F23 kommer senere).
+      // F23: en sang som mangler i biblioteket, viser tittelen og den sist kjente tonearten.
       details: song ? options.details(song) : item.key ? [item.key] : [],
     };
   }
@@ -345,6 +345,12 @@ export function setlistPage(
       setEditing(edit);
     },
     editing: () => editing,
+    /** Tegner setlisten på nytt med lagret innhold og bibliotekets gjeldende sanger. */
+    update(setlist: Setlist) {
+      if (current?.id !== setlist.id) return;
+      current = setlist;
+      draw();
+    },
     close() {
       current = undefined;
       setPageTitle('setlist', undefined);

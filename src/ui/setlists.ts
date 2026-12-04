@@ -1,5 +1,6 @@
 import type {songStorage} from '../storage/songs.ts';
 import type {Song} from '../core/song.ts';
+import {parseChordPro} from '../domain/chordpro.ts';
 import {setlistName, setlistSongCount, type Setlist} from '../domain/setlist.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
@@ -150,6 +151,21 @@ export function startSetlists(
   retry.addEventListener('click', () => {
     void refresh();
   });
+  let remembering: Promise<unknown> = Promise.resolve();
+  /**
+   * #119 F23–F24: biblioteket er lest på nytt. Setlistene husker sangenes sist kjente tittel og
+   * toneart, og åpen setliste tegnes på nytt, så en sang som mangler eller kommer tilbake vises riktig.
+   */
+  async function songsChanged(songs: readonly Song[]) {
+    const known = new Map(
+      songs.map(song => [song.id, {title: song.title, key: parseChordPro(song.original, song.title).key}]),
+    );
+    const run = remembering.then(() => storage.rememberSetlistSongs(known)).catch(() => false);
+    remembering = run;
+    if ((await run) && loaded && !(await refresh())) return;
+    const shown = items.find(item => item.id === selected);
+    if (shown) detail.update(shown);
+  }
 
   function edit(opener: HTMLElement, item?: Setlist, songbookId?: string) {
     const id = item?.id ?? crypto.randomUUID();
@@ -252,6 +268,7 @@ export function startSetlists(
     modeButton: detail.modeButton,
     draw,
     refresh,
+    songsChanged,
     dirty: () => Boolean(nameEditor?.dirty() || writing || detail.dirty()),
     context: (): SetlistView => ({
       setlistId: selected,

@@ -1,7 +1,14 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import {cleanPersonal, reconcilePersonal} from '../domain/annotations.ts';
 import {standardSongbook, songbookName, MissingSongbookError, type Songbook} from '../domain/songbook.ts';
-import {placeSetlists, readSetlist, setlistName, type Setlist, type SetlistItem} from '../domain/setlist.ts';
+import {
+  placeSetlists,
+  readSetlist,
+  rememberSongs,
+  setlistName,
+  type Setlist,
+  type SetlistItem,
+} from '../domain/setlist.ts';
 import {trackLocal} from './journal.ts';
 import {importedSong} from '../domain/song.ts';
 import {readOnlyImport} from '../domain/edit-session.ts';
@@ -360,6 +367,47 @@ export function songStorage(namespace: string) {
       }
     });
   }
+  /**
+   * #119 F23: setlistene husker tittel og toneart slik sangene sist var i biblioteket. Bare setlister
+   * med elementer og endrede verdier skrives. Svarer om noen setliste ble endret.
+   */
+  async function rememberSetlistSongs(
+    known: ReadonlyMap<string, {title: string; key: string | null}>,
+  ): Promise<boolean> {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      let changed = false;
+      const problem = new Error('Kunne ikke oppdatere sangene i setlistene.');
+      try {
+        const tx = db.transaction('setlists', 'readwrite'),
+          store = tx.objectStore('setlists'),
+          request = store.getAll();
+        request.onsuccess = () => {
+          for (const stored of request.result as StoredSetlist[]) {
+            // Eldre setlister med bare `songIds` skrives ikke om før de endres.
+            if (!stored.items) continue;
+            const current = readSetlist(stored),
+              items = rememberSongs(current.items, known);
+            if (items === current.items) continue;
+            store.put({...current, items});
+            changed = true;
+          }
+        };
+        tx.oncomplete = () => {
+          db.close();
+          resolve(changed);
+        };
+        tx.onabort = tx.onerror = () => {
+          db.close();
+          reject(problem);
+        };
+      } catch {
+        db.close();
+        reject(problem);
+      }
+    });
+  }
+
   async function writeSongbook(id: string, name: string, create: boolean): Promise<Songbook> {
     const db = await open();
     return new Promise((resolve, reject) => {
@@ -522,6 +570,7 @@ export function songStorage(namespace: string) {
     renameSetlist: (id: string, name: string) => writeSetlist(id, name),
     deleteSetlist: (id: string) => writeSetlist(id),
     changeSetlistItems,
+    rememberSetlistSongs,
     updatePersonal,
     async library(): Promise<LibrarySnapshot> {
       const db = await open();

@@ -1259,3 +1259,75 @@ test('#122: a taller song row can be dragged past a lower pause or reminder at e
   await drag('k', -600);
   await expect.poll(order).toBe('kpro');
 });
+
+/** Changes the stored songs directly, as a sync or import does, and reads the library again. */
+async function replaceSongs(page, put, remove = []) {
+  await page.evaluate(
+    ({put, remove}) =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const db = request.result,
+            tx = db.transaction('songs', 'readwrite');
+          for (const song of put) tx.objectStore('songs').put(song);
+          for (const id of remove) tx.objectStore('songs').delete(id);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+    {put, remove},
+  );
+  await page.reload();
+  await expect(page.locator('#add-song')).toBeEnabled();
+}
+
+test('#123: a missing song keeps its row with the last known title and key, and comes back', async ({page}) => {
+  const hold = seededSong('hold', 'Hold On', 'standard', 'Am');
+  await seedSongs(page, [seededSong('ola', 'Ola', 'standard', 'G'), hold], []);
+  await goSetlists(page);
+  await chooseBook(page, 'Standard');
+  await page.getByLabel('Navn', {exact: true}).fill('Øving');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const dialog = await openAddSongs(page);
+  const choices = dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option');
+  for (const title of ['Hold On', 'Ola']) await choices.filter({hasText: title}).click();
+  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  // The song changes title and key before it disappears; the setlist remembers the last values.
+  const changed = seededSong('hold', 'Hold On Tight', 'standard', 'Bm');
+  await replaceSongs(page, [changed]);
+  await expect
+    .poll(async () => (await read(page)).setlists[0].items.find(item => item.songId === 'hold'))
+    .toMatchObject({title: 'Hold On Tight', key: 'Bm'});
+  const before = (await read(page)).setlists[0];
+  await replaceSongs(page, [], ['hold']);
+  // Deleting the song does not change the setlist.
+  expect((await read(page)).setlists[0]).toEqual(before);
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').click();
+  const rows = page.locator('#setlist-items .list-row');
+  await expect(rows.locator('.row-title')).toHaveText(['Hold On Tight', 'Ola']);
+  await expect(rows.nth(0).locator('.row-metadata span')).toHaveText(['Bm']);
+  // Rediger: the row can be moved and has Fjern.
+  await page.locator('#setlist-mode').click();
+  await expect(rows.nth(0).locator('.row-handle')).toBeVisible();
+  await rows.nth(0).locator('.row-menu').click();
+  await expect(page.getByRole('menuitem')).toHaveText([/Fjern$/]);
+  await page.keyboard.press('Escape');
+  await rows.nth(0).locator('.row-handle').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Hold On Tight']);
+  // Legg til sanger still does not offer the missing song.
+  const again = await openAddSongs(page);
+  await expect(again.getByRole('listbox', {name: 'Sanger'}).getByRole('option')).toHaveCount(0);
+  await expect(again.locator('.add-songs-empty')).toHaveText('Alle sangene står allerede i setlisten.');
+  await again.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  // F24: the song comes back with the same identity and is an ordinary song row again.
+  await replaceSongs(page, [changed]);
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').click();
+  await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Hold On Tight']);
+  await expect(rows.nth(1).locator('.row-metadata span')).toHaveText(['Bm', '4/4']);
+});

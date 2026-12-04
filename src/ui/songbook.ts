@@ -35,6 +35,7 @@ export function startSongbook() {
       cloudPage.drawImports();
       // A sync may have removed or renamed a book; setlists in a removed book get a new one on reading.
       if (currentPage() === 'setlists') void setlists.refresh();
+      void setlists.songsChanged(snapshot.songs);
     },
     filterChanged: () => {
       publication.render();

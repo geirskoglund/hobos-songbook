@@ -148,6 +148,10 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 - **[IMPLEMENTERT]** I Rediger har hver rad et flyttehåndtak ytterst til venstre; Visning har det ikke. Dra i håndtaket flytter raden med en gang, uten langt trykk, med berøring, penn og mus. Raden løftes, de andre radene viser plassen den havner på, og listen ruller når raden dras mot toppen eller bunnen. Blaing utenfor håndtaket virker som vanlig. Pil opp og ned på fokusert håndtak flytter raden én plass. Ny rekkefølge lagres med en gang.
 
+### Levert del: Sang som mangler (#123)
+
+- **[IMPLEMENTERT]** Setlisten husker sist kjente tittel og toneart for hver sang. Forsvinner sangen fra biblioteket, blir raden stående med disse verdiene og kan flyttes og fjernes i Rediger. Sletting av en sang endrer ikke setlistene. Kommer sangen tilbake med samme identitet, blir raden en vanlig sangrad igjen. En sang som mangler, tilbys ikke i Legg til sanger.
+
 ### Senere innholdseditor, redigering og navigasjon
 
 - **[B]** Egen redigeringsmodus viser legg til/fjern/flytt-kontroller. Vanlig bruk/fremføring skjuler dem for å hindre utilsiktede endringer. Ingen separat «Konsertmodus» i v1: manuell synk og eksplisitte redigeringsmodi gir vernet.
