@@ -231,6 +231,49 @@ button[data-syncing] > .icon,
   font-size: clamp(28px, 1.15em, 32px);
   margin-bottom: 0.15em;
 }
+/*
+ * #119 F26: vannrette sveip i setlistens elementer går til neste eller forrige element. Nettleseren
+ * skal da ikke bla sidelengs eller gå tilbake i historikken; loddrett blaing og zoom virker som vanlig.
+ */
+html[data-setlist-play] {
+  overscroll-behavior-x: none;
+}
+html[data-setlist-play] body:not(.editing-active) #reader,
+html[data-setlist-play] #setlist-entry {
+  touch-action: pan-y pinch-zoom;
+}
+/*
+ * #124: elementsiden i en setliste. Pauser og påminnelser har stort ikon i Sekundærtekst over teksten;
+ * en sang som mangler viser tittelen og sist kjente toneart. Innholdet står midt i flaten under headeren.
+ */
+.setlist-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  min-height: calc(100dvh - var(--header-height, 0px) - var(--safe-bottom) - var(--space-8) * 2);
+  padding: var(--space-8) 0;
+  text-align: center;
+}
+.setlist-entry > .icon {
+  width: 96px;
+  height: 96px;
+  color: var(--muted);
+}
+.setlist-entry h1 {
+  font-size: clamp(32px, 8vw, 48px);
+  font-weight: 500;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.setlist-entry h1:focus {
+  outline: none;
+}
+.setlist-entry-detail {
+  font-size: clamp(24px, 6vw, 32px);
+  color: var(--muted);
+}
 .song-line {
   min-height: 1.2em;
   font-family: var(--font-song);

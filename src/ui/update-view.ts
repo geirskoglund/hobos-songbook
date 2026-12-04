@@ -8,6 +8,8 @@ export interface UpdateView {
   setlistsReturn?: UpdateView;
   /** Setlisten var åpen i Rediger. */
   setlistEditing?: boolean;
+  /** Elementet i setlisten som vises i sangvisningen eller på elementsiden (#124). */
+  setlistItemId?: string;
   editor?: {
     from: 'reader' | 'library';
     returnView?: UpdateView;
@@ -32,7 +34,7 @@ const rows = (songId: string | null, page?: Page) => [
           : '#song-list .row-choice',
   ),
 ];
-export type SetlistView = Pick<UpdateView, 'setlistId' | 'setlistsReturn' | 'setlistEditing'>;
+export type SetlistView = Pick<UpdateView, 'setlistId' | 'setlistsReturn' | 'setlistEditing' | 'setlistItemId'>;
 export function captureView(
   songId: string | null,
   focusId: string | null,
@@ -105,6 +107,7 @@ function valid(view: UpdateView, depth = 0): boolean {
     return false;
   if (view.page !== undefined && !pages.includes(view.page)) return false;
   if (view.setlistId !== undefined && typeof view.setlistId !== 'string') return false;
+  if (view.setlistItemId !== undefined && typeof view.setlistItemId !== 'string') return false;
   if (view.editor && (!['reader', 'library'].includes(view.editor.from) || view.editor.returnView?.editor))
     return false;
   const a = view.editor?.annotation;

@@ -20,6 +20,9 @@ import {startSongLibrary} from './song-library.ts';
 import {startSongImport} from './song-import.ts';
 import {startSongPage} from './song-page.ts';
 import {startDisplaySettings} from './display-settings.ts';
+import {setlistEntryPage} from './setlist-entry.ts';
+import {setlistSwipe} from './setlist-swipe.ts';
+import type {SetlistItem} from '../domain/setlist.ts';
 
 /**
  * Starter appen: setter sammen sidene og synkroniseringen, eier navigasjonen mellom sidene
@@ -66,7 +69,36 @@ export function startSongbook() {
     suggested: () => bookManager.suggested(library.selected()),
     refreshBooks: library.refresh,
     chooseTarget: bookManager.chooseTarget,
+    show: item => showEntry(item),
   });
+  const entryPage = setlistEntryPage();
+  /**
+   * #119 F25: en sang i setlisten åpnes i sangvisningen, øverst. Pauser, påminnelser og sanger som
+   * mangler i biblioteket, vises på elementsiden.
+   */
+  async function showEntry(item: SetlistItem) {
+    const song = item.type === 'song' ? library.find(item.songId) : undefined;
+    entryPage.clear();
+    if (song) await songPage.open(song);
+    else entryPage.show(item);
+  }
+  const showingFromSetlist = () =>
+    setlists.playing() !== undefined &&
+    (currentPage() === 'setlist-entry' || (currentPage() === 'reader' && !songPage.editing()));
+  /**
+   * #119 F26–F27: neste eller forrige element, bare når setlistens element vises i Visning. Steg tas
+   * etter hverandre, så raske sveip og tastetrykk alle teller.
+   */
+  let stepping = Promise.resolve();
+  function step(direction: 1 | -1) {
+    stepping = stepping
+      .then(async () => {
+        const next = showingFromSetlist() ? setlists.neighbour(direction) : undefined;
+        if (next && !songPage.switching()) await songPage.close(() => setlists.play(next));
+      })
+      .catch(reportError);
+  }
+  setlistSwipe({active: showingFromSetlist, step});
   let pendingUpdateView = takeUpdateView(__APP_ENV__.namespace);
   const restoredSongId = pendingUpdateView?.songId ?? null;
   const originalScrollRestoration = history.scrollRestoration;
@@ -170,6 +202,7 @@ export function startSongbook() {
     const left = await songPage.close(
       async () => {
         setlists.reset();
+        entryPage.clear();
         showPage(page);
         if (page === 'library') void library.refresh();
         if (page === 'setlists') void setlists.refresh();
@@ -197,6 +230,11 @@ export function startSongbook() {
       if (!(await library.refresh())) return;
       if (resume?.songId) {
         const song = library.find(resume.songId);
+        // #124: en sang som vises fra setlisten, beholder setlisten bak seg.
+        if (song && resume.setlistItemId && (!(await setlists.restore(resume)) || !setlists.playing())) {
+          setlists.reset();
+          delete resume.setlistItemId;
+        }
         if (song) await songPage.open(song, resume);
       } else if (resume) {
         if (!cloud.account()) {
@@ -211,7 +249,7 @@ export function startSongbook() {
           }
         }
         if (
-          ['setlists', 'setlist'].includes(resume.page ?? '') ||
+          ['setlists', 'setlist', 'setlist-entry'].includes(resume.page ?? '') ||
           resume.setlistId ||
           resume.settingsReturn?.page === 'setlists'
         ) {
@@ -220,6 +258,13 @@ export function startSongbook() {
             return;
           }
         }
+        // #124: elementsiden vises igjen med elementet som ble vist før oppdateringen.
+        for (const view of [resume, resume.settingsReturn])
+          if (view?.page === 'setlist-entry') {
+            const item = setlists.playing();
+            if (item) entryPage.show(item);
+            else view.page = resume.setlistId ? 'setlist' : 'setlists';
+          }
         await restoreUpdateView(resume, () => songPage.activeId() === null);
       }
     } catch (error) {
@@ -248,6 +293,14 @@ export function startSongbook() {
       return;
     }
     if (songPage.switching()) return;
+    // #119 F28: fra et element i setlisten går Tilbake til setlisten.
+    if (setlists.playing() !== undefined) {
+      await songPage.close(() => {
+        entryPage.clear();
+        setlists.returnToList();
+      });
+      return;
+    }
     await songPage.close(async () => {
       showPage('library');
       await library.refresh();
