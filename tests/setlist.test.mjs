@@ -10,6 +10,7 @@ import {
   fallbackSongbook,
   placeSetlists,
   readSetlist,
+  moveItem,
   removeItem,
   setlistSongCount,
 } from '../src/domain/setlist.ts';
@@ -118,4 +119,16 @@ test('#121: pause and reminder rows show the duration and the text', () => {
   assert.equal(noteTitle({type: 'pause', minutes: null}), 'Pause');
   assert.equal(noteTitle({type: 'pause', minutes: 15}), 'Pause · 15 min');
   assert.equal(noteTitle({type: 'reminder', text: 'Bytt til capo 3'}), 'Bytt til capo 3');
+});
+
+test('#122: moveItem places the element at the new position and keeps the rest in order', () => {
+  const items = ['a', 'b', 'c', 'd'].map(id => ({id, type: 'reminder', text: id}));
+  const order = list => list.map(item => item.id).join('');
+  assert.equal(order(moveItem(items, 'a', 2)), 'bcad');
+  assert.equal(order(moveItem(items, 'd', 0)), 'dabc');
+  assert.equal(order(moveItem(items, 'b', 1)), 'abcd');
+  assert.equal(order(moveItem(items, 'b', 99)), 'acdb');
+  assert.equal(order(moveItem(items, 'c', -3)), 'cabd');
+  assert.equal(order(items), 'abcd');
+  assert.throws(() => moveItem(items, 'x', 0), /finnes ikke/);
 });

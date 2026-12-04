@@ -167,17 +167,17 @@ test('feedback F65: interrupted first coordination and all-Dropbox choices prese
   await page.reload();
   await syncPage(page);
   await page.locator('#dropbox-sync').click();
-  let choices = 0;
   const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
-  while (true) {
-    await expect
-      .poll(async () => (await dialog.isVisible()) || (await page.locator('#dropbox-sync').isEnabled()))
-      .toBe(true);
-    if (!(await dialog.isVisible())) break;
-    expect(++choices).toBeLessThan(10);
+  // This setup always gives four conflicts. The test waits for each dialog instead of reading the
+  // Synkroniser button, which is briefly enabled between a finished sync and the next dialog.
+  for (let choice = 0; choice < 4; choice++) {
+    await expect(dialog).toBeVisible();
+    const shown = await dialog.elementHandle();
     await dialog.getByRole('button', {name: 'Dropbox', exact: true}).click();
+    await page.waitForFunction(node => !node.isConnected || !node.open, shown);
   }
-  expect(choices).toBeGreaterThan(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(dialog).toHaveCount(0);
   await sync(page);
   await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
   const data = await state(page);

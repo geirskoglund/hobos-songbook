@@ -135,6 +135,18 @@ export const removeItem = (items: readonly SetlistItem[], id: string): SetlistIt
   items.filter(item => item.id !== id);
 
 /**
+ * #119 F21–F22: flytter elementet til plass `to` i den nye rekkefølgen. Plassen begrenses til
+ * listen; et element som ikke finnes, gir feil.
+ */
+export function moveItem(items: readonly SetlistItem[], id: string, to: number): SetlistItem[] {
+  const from = items.findIndex(item => item.id === id);
+  if (from < 0) throw new Error('Elementet finnes ikke lenger i setlisten.');
+  const rest = items.filter(item => item.id !== id);
+  const place = Math.max(0, Math.min(rest.length, Math.trunc(to)));
+  return [...rest.slice(0, place), items[from], ...rest.slice(place)];
+}
+
+/**
  * #119 F38: en setliste uten gyldig sangbok får første bok alfabetisk. Svarer undefined når det
  * ikke finnes noen sangbok.
  */

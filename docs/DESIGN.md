@@ -106,7 +106,7 @@ Vedtatt ikonbibliotek for Organisk. Registeret og SVG-kildene er bindende design
 - Felles/originalt innhold er sangdata fra originalfilen (eventuelt endret i privat arbeidskopi), ikke en påstand om at data er publisert eller endret i Dropbox.
 - Samme akkordskjemaikon brukes for personlig og originalt skjema; konkret kontekst/tekst viser hvilket som redigeres.
 - Personlig notat = post-it. Kommentar i original = samme rene, sirkulære informasjonssymbol som appinformasjon.
-- Langtrykk og dra for å flytte setlisteelementer. Ingen permanent flytteknapp.
+- Setlisteelementer flyttes med flyttehåndtaket `flytt.svg` ytterst til venstre på raden, bare i Rediger. Dra starter med en gang, uten langt trykk.
 - Lagre = diskett. Synkroniser = sirkelpil. Publiser = systemdeling. Eksporter = fil med nedoverpil.
 - Flytende pluss er en komponent med transparent glassflate og subtil kant; selve ikonformen er et vanlig pluss.
 - Sticky bruker pin-on for aktiv og pin-off for frigjort tilstand. Knappen er synlig og betjenbar i begge tilstander og veksler sticky av/på. Den dempede pinnen betyr ikke at knappen er deaktivert.
@@ -163,6 +163,7 @@ Vedtatt ikonbibliotek for Organisk. Registeret og SVG-kildene er bindende design
 | `gjenta.svg` | Gjør om | Felles historikk |
 | `viskelaer.svg` | Viskelær | Fjern formatering |
 | `fjern.svg` | Fjern fra liste | Fjerner bare referansen |
+| [flytt.svg](../assets/ui-icons/flytt.svg) | Flytt | Pil opp og ned med to streker; flyttehåndtak på setlisterader i Rediger. Godkjent av produktansvarlig 4. desember 2026. |
 | `slett.svg` | Slett | Faktisk sletting |
 | `dupliser.svg` | Dupliser | To ark med pil ↗ |
 | [kopier.svg](../assets/ui-icons/kopier.svg) | Kopier | To overlappende, avlange rektangler uten dokumentbrett eller pil. Godkjent av produktansvarlig 16. november 2026; Kopier feillogg bruker samme SVG i runtime. |
