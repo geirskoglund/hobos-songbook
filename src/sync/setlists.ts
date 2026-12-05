@@ -100,7 +100,7 @@ export function setlistsChanged(s: SyncSession) {
     s.snapshot.setlists.some(
       setlist =>
         !s.state.manifest.books[setlist.songbookId]?.deleted &&
-        !same(s.state.setlists?.[setlist.id]?.base, setlistContent(setlist)),
+        (!s.state.setlists?.[setlist.id]?.fileId || !same(s.state.setlists[setlist.id].base, setlistContent(setlist))),
     )
   );
 }
@@ -171,7 +171,9 @@ async function ownFile(
  */
 async function createFile(s: SyncSession, setlist: Setlist, folder: string): Promise<SetlistRecord | undefined> {
   const records = (s.state.setlists ??= {});
-  let reserved: string | undefined = records[setlist.id]?.path;
+  const record = records[setlist.id];
+  // A record that only keeps the last upload (#154) reserves no path.
+  let reserved = record && !record.base ? record.path : undefined;
   // A reservation in another folder is dropped while no file exists there.
   if (reserved && pathKey(parent(reserved)) !== pathKey(folder)) {
     if (s.index.find(reserved)) return undefined;
@@ -221,7 +223,7 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest) {
   for (const setlist of s.snapshot.setlists) {
     const content = setlistContent(setlist);
     let record: SetlistRecord | undefined = records[setlist.id];
-    if (same(record?.base, content)) continue;
+    if (record?.fileId && same(record.base, content)) continue;
     const folder = privateFolder(s, merged, setlist.songbookId);
     if (!folder) {
       complete = false;
@@ -264,13 +266,14 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest) {
       complete = false;
       continue;
     }
-    let file = await ownFile(s, record),
-      value = file && file !== 'changed' ? await attempt(s, file.path, fileText(setlist), file.rev) : null;
+    const inFolder = (file: Awaited<ReturnType<typeof ownFile>>) =>
+      file && file !== 'changed' && pathKey(parent(file.path)) === pathKey(folder) ? file : undefined;
+    let file = inFolder(await ownFile(s, record)),
+      value = file ? await attempt(s, file.path, fileText(setlist), file.rev) : null;
     // Dropbox may know a newer rev than the index, as after this run's own move of the file.
-    if (!value && file && file !== 'changed') {
-      file = await ownFile(s, record, true);
-      if (file && file !== 'changed' && pathKey(parent(file.path)) === pathKey(folder))
-        value = await attempt(s, file.path, fileText(setlist), file.rev);
+    if (!value && file) {
+      file = inFolder(await ownFile(s, record, true));
+      if (file) value = await attempt(s, file.path, fileText(setlist), file.rev);
     }
     if (!value) {
       complete = false;
@@ -419,18 +422,17 @@ export async function fetchSetlists(s: SyncSession, merged: Manifest) {
     }
     // A file at the path reserved for our first upload is our own write whose answer was lost.
     const ownWrite = !record?.fileId && record?.path && pathKey(record.path) === pathKey(remote.path);
-    if (record?.fileId ? same(content, record.base) : ownWrite) {
+    if (record?.base ? same(content, record.base) : ownWrite) {
       records[setlist.id] = linked;
       if (ownWrite) continue;
       fetched.push(setlist);
       s.snapshot.setlists[index] = setlist;
       continue;
     }
-    // The file has only moved since the last upload; the local change is uploaded (#154).
+    // The file holds the last upload: it has only moved, or it is a new file for a setlist whose
+    // old file was moved out of Private (#154). The local change is uploaded.
     if (record?.base && sameAsBase(setlist, record.base)) {
-      record.path = remote.path;
-      record.rev = remote.rev;
-      delete record.changed;
+      records[setlist.id] = linked;
       continue;
     }
     // Changed on both sides. Without a known revision the local change is held back too.
@@ -446,7 +448,7 @@ export async function fetchSetlists(s: SyncSession, merged: Manifest) {
  * Sletter filene til setlister som er slettet på enheten (#148). Er filen endret i Dropbox siden
  * siste opplasting, står den: endringen går foran slettingen, og Synkroniser henter setlisten igjen.
  */
-export async function removeSetlists(s: SyncSession) {
+export async function removeSetlists(s: SyncSession, merged: Manifest) {
   const records = s.state.setlists ?? {},
     local = new Set(s.snapshot.setlists.map(setlist => setlist.id));
   for (const [id, record] of Object.entries(records)) {
@@ -454,8 +456,9 @@ export async function removeSetlists(s: SyncSession) {
     let file: {path: string; rev: string} | undefined;
     if (record.fileId) {
       const own = await ownFile(s, record);
-      if (own !== 'changed') file = own;
-    } else {
+      // A file moved out of the songbooks' Private folders is no longer the setlist's (#154).
+      if (own && own !== 'changed' && (bookOf(s, merged, own.path) || awaitsMove(s, merged, own.path))) file = own;
+    } else if (!record.base) {
       // A reserved path holds our file only when the answer to the first upload was lost.
       const existing = await s.step(() => (s.files.inspectFile ?? s.files.read)(record.path));
       if (existing && readFile(existing.text)?.id === id) file = existing;
@@ -574,7 +577,8 @@ export function followSetlists(s: SyncSession, merged: Manifest, targets: Map<st
         const book = bookOf(s, merged, current.path);
         // A file moved out of the songbooks' Private folders is no longer the setlist's. It is left
         // alone, and the setlist is uploaded as a new file in its own songbook (#154).
-        if (!book && !awaitsMove(s, merged, current.path)) delete records[setlist.id];
+        if (!book && !awaitsMove(s, merged, current.path))
+          records[setlist.id] = record.base ? {path: current.path, base: record.base} : {path: current.path};
         else if (
           record.base &&
           book &&

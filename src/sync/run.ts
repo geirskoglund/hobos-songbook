@@ -102,7 +102,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     complete = (await relocateSetlists(s, merged, targets)) && complete;
     if (manual) await applyLibrary(s, merged, local, followSetlists(s, merged, targets));
     if (manual) complete = (await fetchSetlists(s, merged)) && complete;
-    await removeSetlists(s);
+    await removeSetlists(s, merged);
     complete = (await uploadSetlists(s, merged)) && complete;
     complete = (await settleNamespace(s, merged)) && complete;
     await clearReceipts(s, merged);

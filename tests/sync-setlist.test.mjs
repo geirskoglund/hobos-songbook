@@ -671,3 +671,33 @@ for (const deleted of [false, true])
     if (!deleted) assert.equal(JSON.parse(named(a, 'Øving').text).name, 'Ny');
     assert.equal(state.pending, false);
   });
+
+for (const manual of [false, true])
+  test(`#154 punkt 8: deleting a setlist whose file was moved out of Private leaves that file${manual ? ' (Synkroniser)' : ''}`, async () => {
+    const {a} = await twoDevices();
+    const original = named(a, 'Øving');
+    await a.files.folder('/Songbooks/Standard/Originals');
+    await a.files.move(original.path, '/Songbooks/Standard/Originals/Øving.setlist');
+    deleteSetlist(a);
+    const state = await syncOn(a, a, manual);
+    const outside = [...a.entries.values()].find(entry => entry.path === '/Songbooks/Standard/Originals/Øving.setlist');
+    assert.equal(outside?.text, original.text);
+    assert.equal(state.setlists.sl, undefined);
+    assert.equal(setlistFiles(a).length, 1);
+  });
+
+test('#154 punkt 8: a local change on B goes into the new file A uploaded after the old one was moved out', async () => {
+  const {a, b} = await twoDevices();
+  await syncOn(b, a);
+  const original = named(a, 'Øving');
+  await a.files.folder('/Songbooks/Standard/Originals');
+  await a.files.move(original.path, '/Songbooks/Standard/Originals/Øving.setlist');
+  b.change(d => (d.setlists[0].name = 'Fra B'));
+  await a.run();
+  const state = await syncOn(b, a);
+  const inPrivate = setlistFiles(a).filter(entry => entry.path.startsWith('/Songbooks/Standard/Private/'));
+  assert.equal(inPrivate.length, 1);
+  assert.equal(JSON.parse(inPrivate[0].text).name, 'Fra B');
+  assert.equal(b.data.setlists[0].name, 'Fra B');
+  assert.equal(state.pending, false);
+});
