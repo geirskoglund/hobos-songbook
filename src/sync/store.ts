@@ -113,6 +113,8 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
       books?: Songbook[];
       /** Setlister hentet fra Dropbox (#147). */
       setlists?: Setlist[];
+      /** Setlister slettet på en annen enhet (#148). */
+      deleteSetlists?: string[];
       deleteBooks?: string[];
       deleteSongs?: string[];
       recoveryComplete?: boolean;
@@ -141,6 +143,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
         for (const personal of changes.personal ?? []) tx.objectStore('personal').put(personal);
         for (const book of changes.books ?? []) tx.objectStore('songbooks').put(book);
         for (const setlist of changes.setlists ?? []) tx.objectStore('setlists').put(setlist);
+        for (const id of changes.deleteSetlists ?? []) tx.objectStore('setlists').delete(id);
         for (const id of changes.deleteBooks ?? []) tx.objectStore('songbooks').delete(id);
         for (const id of changes.deleteSongs ?? []) {
           tx.objectStore('songs').delete(id);

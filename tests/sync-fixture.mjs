@@ -260,6 +260,8 @@ export function fixture() {
           if (i < 0) data[field].push(structuredClone(item));
           else data[field][i] = structuredClone(item);
         }
+      if (changes.deleteSetlists)
+        data.setlists = (data.setlists ?? []).filter(s => !changes.deleteSetlists.includes(s.id));
       data.songbooks = data.songbooks.filter(b => !changes.deleteBooks?.includes(b.id));
       data.songs = data.songs.filter(s => !changes.deleteSongs?.includes(s.id));
       data.personal = data.personal.filter(p => !changes.deleteSongs?.includes(p.songId));

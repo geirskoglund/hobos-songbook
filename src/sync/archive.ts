@@ -77,6 +77,14 @@ export async function archiveBooks(
       )
     )
       throw new RetrySync();
+    // #148: setlist files follow the songs to the target book first.
+    const setlists = pathKey(actual.path + '/Private') + '/';
+    if (
+      Object.values(state.remote?.entries ?? {}).some(
+        entry => !entry.folder && /\.setlist$/i.test(entry.path) && pathKey(entry.path).startsWith(setlists),
+      )
+    )
+      throw new RetrySync();
     if (
       Object.values(state.uploads ?? {}).some(
         job => job.creation?.book?.id === book.id && job.status !== 'done' && !job.creation.discarded,
