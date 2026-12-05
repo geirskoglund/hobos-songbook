@@ -33,8 +33,13 @@ type Hooks = {
   freshList: RemoteFiles['list'];
   find(path: string): RemoteEntry | undefined;
   removed(entry: DeleteEntry): void;
-  moved(entry: MoveEntry, value: {id: string; path: string}): void;
+  /** `rev` only from Dropbox's own answer to the move, never from a later lookup. */
+  moved(entry: MoveEntry, value: {id: string; path: string; rev?: string}): void;
+  /** The setlist still exists on this device. Without it no setlist file is deleted. */
+  localSetlist?(id: string): boolean;
 };
+const setlistFile = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;
+const parentPath = (path: string) => path.slice(0, path.lastIndexOf('/'));
 class MissingCreatedFolder extends Error {}
 const publicationJob = (job: NamespaceJob) =>
   job.kind === 'move' && job.entries.some(item => Boolean((item as MoveEntry).publication));
@@ -76,6 +81,17 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
       'Ugyldig fullmakt i batchjournalen.',
     );
   const knownBooks = () => ({...state.manifest.books, ...state.folders, ...state.library?.value.books});
+  /** Drops a job that Dropbox has made pointless; the next run plans again from a fresh listing. */
+  async function drop() {
+    delete state.namespaceJob;
+    await hooks.save();
+    return new RetrySync();
+  }
+  /** The ID of the songbook folder whose Private folder holds the file directly. */
+  const privateOwner = async (path: string) => {
+    const folder = await inspect(parentPath(path));
+    return folder?.folder && /\/Private$/i.test(folder.path) ? (await inspect(parentPath(folder.path)))?.id : undefined;
+  };
   async function publicationTarget(entry: MoveEntry) {
     const target = songLocation(entry.to)!,
       parent = await inspect(entry.toReference!.split('/')[0]);
@@ -182,6 +198,34 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             await hooks.save();
             throw new RetrySync();
           }
+        } else if (entry.category === 'setlist') {
+          // #155: only the own file of a setlist deleted on this device, directly in a songbook's Private.
+          // The setlist ID comes from the setlist file, so its form is not checked; the record must exist.
+          const id = entry.key.startsWith('setlist:') ? entry.key.slice('setlist:'.length) : undefined;
+          if (
+            !id ||
+            entry.folder ||
+            !entry.rev ||
+            entry.path !== entry.fileId ||
+            typeof entry.sourcePath !== 'string' ||
+            !setlistFile.test(entry.sourcePath) ||
+            !Object.hasOwn(state.setlists ?? {}, id) ||
+            state.setlists![id].fileId !== entry.fileId ||
+            !hooks.localSetlist
+          )
+            throw invalid();
+          // A setlist that exists on this device again keeps its file.
+          if (hooks.localSetlist(id)) throw await drop();
+          const actual = await inspect(entry.fileId),
+            owner = actual && (await privateOwner(actual.path));
+          // A file moved since the deletion was planned is left; the next run plans again.
+          if (
+            actual &&
+            (actual.folder ||
+              pathKey(actual.path) !== pathKey(entry.sourcePath) ||
+              !Object.values(books).some(book => book.folderId && book.folderId === owner))
+          )
+            throw await drop();
         } else throw invalid();
       } else if (job.kind === 'move') {
         const entry = item as MoveEntry;
@@ -215,7 +259,57 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             throw invalid();
           continue;
         }
-        if (entry.archive) {
+        if (entry.setlist) {
+          // #155: only a setlist file directly in the Private folder of a deleted songbook, to the
+          // Private folder of an active songbook.
+          const setlist = entry.setlist,
+            source = manifest?.books[setlist.bookId],
+            target = books[setlist.targetBookId],
+            name = entry.to.split('/').at(-1)!,
+            reference = entry.toReference?.split('/');
+          if (
+            entry.folder ||
+            entry.link ||
+            entry.book ||
+            entry.archive ||
+            entry.sourceBookFolderId ||
+            typeof setlist.rev !== 'string' ||
+            !setlist.rev ||
+            typeof setlist.sourcePath !== 'string' ||
+            !setlistFile.test(setlist.sourcePath) ||
+            !setlistFile.test(entry.to) ||
+            !source?.deleted ||
+            !source.folderId ||
+            !target?.folderId ||
+            reference?.length !== 2 ||
+            !reference[0].startsWith('id:') ||
+            reference[1] !== name
+          )
+            throw invalid();
+          const parent = await inspect(reference[0]);
+          const actual = await inspect(entry.fileId),
+            file = actual && !actual.folder ? actual : undefined,
+            atSource =
+              file &&
+              file.rev === setlist.rev &&
+              pathKey(file.path) === pathKey(setlist.sourcePath) &&
+              (await privateOwner(file.path)) === source.folderId,
+            atTarget =
+              file && parent?.folder && job.submitted && pathKey(parentPath(file.path)) === pathKey(parent.path);
+          // A target book deleted or a target folder moved since, or a file moved or changed since
+          // the move was planned: the file is left, and the next run plans again from a fresh
+          // listing. So is a sent move without receipt whose file is still unmoved: a move by ID
+          // never copies, so planning it again can neither lose nor double a setlist.
+          if (
+            target.deleted ||
+            !parent?.folder ||
+            !/\/Private$/i.test(parent.path) ||
+            (await inspect(parentPath(parent.path)))?.id !== target.folderId ||
+            (!atSource && !atTarget) ||
+            (atSource && job.submitted && !job.jobId && !job.reply)
+          )
+            throw await drop();
+        } else if (entry.archive) {
           const archive = entry.archive,
             book = manifest?.books[archive.bookId],
             intent = book?.archive,
@@ -441,7 +535,11 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           continue;
         }
         const path = actual.path;
-        hooks.moved(move, {id: move.fileId, path});
+        hooks.moved(move, {
+          id: move.fileId,
+          path,
+          ...('value' in result && result.value.rev ? {rev: result.value.rev} : {}),
+        });
         if (pathKey(path) !== pathKey(move.to))
           failure = {failure: {code: failureCodes.changed, stage: stage(job.kind)}};
         continue;
@@ -549,7 +647,15 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             {code: failureCodes.changed, stage: 'sync.namespace', action: 'check-move'},
             'Flyttingen er fortsatt uavklart.',
           );
-        entries.push({value: {id: entry.fileId, path: actual.path, folder: actual.folder, rev: actual.rev}});
+        // A rev seen afterwards is no proof of the move: the file may have been written since.
+        entries.push({
+          value: {
+            id: entry.fileId,
+            path: actual.path,
+            folder: actual.folder,
+            ...(entry.setlist ? {} : {rev: actual.rev}),
+          },
+        });
       } else if (job.kind === 'delete') {
         const entry = item as DeleteEntry,
           reference = entry.category === 'staging' ? entry.path : entry.fileId;
