@@ -91,6 +91,8 @@ export interface SetlistRecord {
   rev?: string;
   /** Sist opplastede innhold. */
   base?: SetlistContent;
+  /** Rev-en til filen slik den sist ble lest, når innholdet var endret siden siste opplasting. */
+  changed?: string;
 }
 /** One file in an import's shared folder and the song it was fetched to (#101 F13). */
 export interface ImportSourceFile {
