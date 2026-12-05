@@ -31,6 +31,6 @@ test('#156 punkt 6: a target book without a folder gives an error message, and n
   assert.deepEqual([...result.waiting], ['band']);
   assert.deepEqual(moves, []);
   assert.equal(s.state.failure.code, failureCodes.bookChanges);
-  assert.equal(s.state.failure.action, 'folder-layout');
+  assert.equal(s.state.failure.action, undefined);
   assert.equal(failures.length, 1);
 });

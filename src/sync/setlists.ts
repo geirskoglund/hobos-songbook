@@ -607,7 +607,7 @@ export async function relocateSetlists(s: SyncSession, merged: Manifest, targets
   }
   if (waiting.size) {
     const error = new SyncFailure(
-      {code: failureCodes.bookChanges, stage: 'sync.setlists', action: 'folder-layout'},
+      {code: failureCodes.bookChanges, stage: 'sync.setlists'},
       'En setlistefil i en slettet sangbok kan ikke flyttes til målboken.',
     );
     // An earlier failure in the same run is not hidden.

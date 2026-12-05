@@ -962,7 +962,8 @@ test('#156 punkt 6: a setlist file that cannot move gives an error message, not 
   }).run(true);
   assert.equal(state.pending, true);
   assert.equal(state.failure?.code, failureCodes.bookChanges);
-  assert.equal(state.failure?.action, 'folder-layout');
+  // Only the error code: no guidance text.
+  assert.equal(state.failure?.action, undefined);
   assert.equal(failures.length, 1);
   // The other file has moved, the one that cannot waits in Band, and Band is not archived.
   assert.ok(named(a, 'Øving').path.startsWith('/Songbooks/Standard/Private/'));
