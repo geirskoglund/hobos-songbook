@@ -199,6 +199,11 @@ export function fixture() {
           entries.delete(key);
           e.path = to + e.path.slice(prefix.length);
           entries.set(e.path.toLowerCase(), e);
+          // Dropbox gives a moved file a new rev; folders have none.
+          if (!e.folder) {
+            e.rev = String(++rev);
+            history.set(e.rev, structuredClone(e));
+          }
         }
       return structuredClone(value);
     },
