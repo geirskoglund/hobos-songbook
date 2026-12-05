@@ -1,6 +1,6 @@
 import {fallbackSongbook, type Setlist} from '../domain/setlist.ts';
-import type {FileValue, MoveEntry} from '../core/sync-model.ts';
-import {failureCodes, SyncFailure} from '../core/failure.ts';
+import type {FileValue, MoveEntry, RemoteEntry} from '../core/sync-model.ts';
+import {failureCodes, failureInfo, SyncFailure} from '../core/failure.ts';
 import {same} from './model.ts';
 import {pathKey} from './remote.ts';
 import {isBookPath} from '../core/paths.ts';
@@ -485,49 +485,103 @@ const active = (merged: Manifest, id: string | undefined) =>
 
 /**
  * Målboken for hver slettet sangbok: boken sangene og setlistene fra den er flyttet til. Uten noe å
- * gå etter gjelder #119 F38. Må leses før biblioteket bekreftes lokalt.
+ * gå etter gjelder #119 F38. Må leses før biblioteket bekreftes lokalt. Målboken journalføres i
+ * synktilstanden (#156), så den overlever et avbrudd før setlistefilene er flyttet; kalleren lagrer
+ * tilstanden før biblioteket skrives. Svarer også om journalen er endret.
  */
 export function deletedBookTargets(s: SyncSession, merged: Manifest) {
   const targets = new Map<string, string>(),
+    journal = s.state.setlistTargets ?? {},
+    next: NonNullable<typeof s.state.setlistTargets> = {},
+    found = new Map<string, string>(),
     note = (from: string | undefined, to: string | undefined) => {
-      if (from && to && from !== to && merged.books[from]?.deleted && active(merged, to) && !targets.has(from))
-        targets.set(from, to);
+      if (from && to && from !== to && merged.books[from]?.deleted && active(merged, to) && !found.has(from))
+        found.set(from, to);
     };
   for (const setlist of s.snapshot.setlists) note(s.state.setlists?.[setlist.id]?.base?.songbookId, setlist.songbookId);
   for (const link of Object.values(s.state.manifest.songs)) note(link.songbookId, merged.songs[link.id]?.songbookId);
   for (const song of s.snapshot.songs) note(song.songbookId, merged.songs[song.id]?.songbookId);
+  // The files already moved show where the others from the same book belong.
+  for (const record of Object.values(s.state.setlists ?? {})) {
+    const current = record.fileId && record.base ? s.index.find(record.fileId) : undefined;
+    if (current) note(record.base!.songbookId, bookOf(s, merged, current.path));
+  }
   const fallback = fallbackSongbook(Object.values(merged.books).filter(book => !book.deleted));
-  for (const book of Object.values(merged.books))
-    if (book.deleted && fallback && !targets.has(book.id)) targets.set(book.id, fallback);
-  return targets;
+  for (const book of Object.values(merged.books)) {
+    if (!book.deleted) continue;
+    const saved = journal[book.id];
+    let entry: (typeof next)[string] | undefined;
+    if (saved && !saved.fallback && active(merged, saved.bookId)) entry = saved;
+    else if (found.has(book.id)) entry = {bookId: found.get(book.id)!};
+    else if (saved?.fallback && active(merged, saved.bookId)) entry = saved;
+    else if (fallback) entry = {bookId: fallback, fallback: true};
+    if (!entry) continue;
+    targets.set(book.id, entry.bookId);
+    if (journaled(s, book)) next[book.id] = entry;
+  }
+  const changed = !same(journal, next);
+  if (Object.keys(next).length) s.state.setlistTargets = next;
+  else delete s.state.setlistTargets;
+  return {targets, changed};
+}
+
+/** Målboken journalføres mens boken har filer å flytte, eller setlister på enheten som skal følge dem. */
+const journaled = (s: SyncSession, book: Manifest['books'][string]) =>
+  s.snapshot.setlists.some(setlist => setlist.songbookId === book.id) ||
+  Boolean(book.folderId && !book.archive?.done && isBookPath(s.index.find(book.folderId)?.path ?? ''));
+
+/** Fjerner målbøkene som ikke lenger trengs, når bokmappen er arkivert og setlistene har fulgt filene. */
+export function clearSetlistTargets(s: SyncSession, merged: Manifest) {
+  const journal = s.state.setlistTargets;
+  if (!journal) return;
+  for (const id of Object.keys(journal))
+    if (!merged.books[id]?.deleted || !journaled(s, merged.books[id])) delete journal[id];
+  if (!Object.keys(journal).length) delete s.state.setlistTargets;
+}
+
+/** Setlistefilene direkte i bokmappens Private. Bare de flyttes til målboken, og bare de holder arkiveringen tilbake. */
+export function privateSetlistFiles(entries: Iterable<RemoteEntry>, bookFolderPath: string) {
+  const source = pathKey(`${bookFolderPath}/Private`);
+  return [...entries].filter(
+    entry => !entry.folder && /\.setlist$/i.test(entry.path) && pathKey(parent(entry.path)) === source,
+  );
 }
 
 /**
  * Flytter setlistefilene i slettede sangbøker til målbokens Private-mappe, før bokmappen arkiveres
  * (#119 F37). Alle filene flyttes, også de enheten ikke har hentet. Flyttingen går gjennom køen med
  * Dropbox-ID og mål relativt til mappens ID (#155), og postene følger filene. Svarer false når en fil
- * må vente.
+ * må vente. En fil som ikke kan flyttes før noe endres i Dropbox (målboken har ingen mappe, eller alle
+ * navnene er brukt), gir en feilmelding, og boken står i `waiting`: den arkiveres ikke, og synken
+ * prøver ikke på nytt av seg selv (#156).
  */
 export async function relocateSetlists(s: SyncSession, merged: Manifest, targets: Map<string, string>) {
   let complete = true;
   const moves: MoveEntry[] = [],
-    planned = new Set<string>();
+    planned = new Set<string>(),
+    waiting = new Set<string>(),
+    stuck = (id: string) => {
+      complete = false;
+      waiting.add(id);
+    };
   for (const [id, target] of targets) {
     const book = merged.books[id],
       folder = book?.folderId && !book.archive?.done ? s.index.find(book.folderId) : undefined;
     if (!folder?.folder || !isBookPath(folder.path)) continue;
-    const source = pathKey(`${folder.path}/Private`),
-      files = Object.values(s.state.remote?.entries ?? {}).filter(
-        entry => !entry.folder && entry.id && /\.setlist$/i.test(entry.path) && pathKey(parent(entry.path)) === source,
-      );
+    const files = privateSetlistFiles(Object.values(s.state.remote?.entries ?? {}), folder.path);
     if (!files.length) continue;
     const destination = privateFolder(s, merged, target);
     if (!destination) {
-      complete = false;
+      stuck(id);
       continue;
     }
     const folderId = s.index.find(destination)?.id ?? (await s.folder(destination)).id;
     for (const file of files) {
+      // A file without a known ID or rev waits for a fresh listing; the queue moves only a known version.
+      if (!file.id || !file.rev) {
+        complete = false;
+        continue;
+      }
       const taken = new Set(Object.values(s.state.setlists ?? {}).map(record => pathKey(record.path)));
       const first = `${destination}/${file.path.split('/').at(-1)}`;
       let path: string | undefined;
@@ -536,25 +590,33 @@ export async function relocateSetlists(s: SyncSession, merged: Manifest, targets
         if (!s.index.find(candidate) && !taken.has(pathKey(candidate)) && !planned.has(pathKey(candidate)))
           path = candidate;
       }
-      // A file without a known rev waits for a fresh listing; the queue moves only a known version.
-      if (!path || !file.rev) {
-        complete = false;
+      if (!path) {
+        stuck(id);
         continue;
       }
       planned.add(pathKey(path));
       moves.push({
         key: 'setlist:' + file.id,
-        from: file.id!,
-        fileId: file.id!,
+        from: file.id,
+        fileId: file.id,
         to: path,
         toReference: `${folderId}/${path.split('/').at(-1)}`,
-        setlist: {bookId: id, targetBookId: target, sourcePath: file.path, rev: file.rev!},
+        setlist: {bookId: id, targetBookId: target, sourcePath: file.path, rev: file.rev},
       });
     }
   }
+  if (waiting.size) {
+    const error = new SyncFailure(
+      {code: failureCodes.bookChanges, stage: 'sync.setlists', action: 'folder-layout'},
+      'En setlistefil i en slettet sangbok kan ikke flyttes til målboken.',
+    );
+    // An earlier failure in the same run is not hidden.
+    s.state.failure ??= failureInfo(error);
+    s.hooks.failed?.(error);
+  }
   // The records follow their files through the queue's receipt (session `moved`).
   if (moves.length) await s.namespace.move(moves);
-  return complete;
+  return {complete, waiting};
 }
 
 /**

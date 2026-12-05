@@ -261,7 +261,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         }
         if (entry.setlist) {
           // #155: only a setlist file directly in the Private folder of a deleted songbook, to the
-          // Private folder of an active songbook.
+          // Private folder of the active songbook journaled as its target (#156).
           const setlist = entry.setlist,
             source = manifest?.books[setlist.bookId],
             target = books[setlist.targetBookId],
@@ -273,6 +273,8 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             entry.book ||
             entry.archive ||
             entry.sourceBookFolderId ||
+            typeof setlist.bookId !== 'string' ||
+            typeof setlist.targetBookId !== 'string' ||
             typeof setlist.rev !== 'string' ||
             !setlist.rev ||
             typeof setlist.sourcePath !== 'string' ||
@@ -300,7 +302,10 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           // the move was planned: the file is left, and the next run plans again from a fresh
           // listing. So is a sent move without receipt whose file is still unmoved: a move by ID
           // never copies, so planning it again can neither lose nor double a setlist.
+          // The target book must be the one journaled for the deleted book (#156). Another target is
+          // left to a new plan from the journal.
           if (
+            state.setlistTargets?.[setlist.bookId]?.bookId !== setlist.targetBookId ||
             target.deleted ||
             !parent?.folder ||
             !/\/Private$/i.test(parent.path) ||

@@ -132,6 +132,7 @@ const stages = new Set([
   'sync.storage',
   'sync.upload-index',
   'sync.namespace',
+  'sync.setlists',
   'app.start',
   'app.connect',
   'app.disconnect',

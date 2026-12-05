@@ -17,6 +17,8 @@ function world() {
     folder('id:std-private', '/Songbooks/Standard/Private'),
     folder('id:std-shared', '/Songbooks/Standard/Shared'),
     folder('id:std-originals', '/Songbooks/Standard/Originals'),
+    folder('id:alfa', '/Songbooks/Alfa'),
+    folder('id:alfa-private', '/Songbooks/Alfa/Private'),
     {id: 'id:moving', path: '/Songbooks/Band/Private/Øving.setlist', rev: 'r1'},
     {id: 'id:song', path: '/Songbooks/Band/Private/Sang.cho', rev: 'r2'},
     {id: 'id:deep', path: '/Songbooks/Band/Private/gammelt/Gammel.setlist', rev: 'r3'},
@@ -27,6 +29,7 @@ function world() {
   const books = {
     band: {id: 'band', name: 'Band', path: '/Songbooks/Band', folderId: 'id:band', deleted: true},
     standard: {id: 'standard', name: 'Standard', path: '/Songbooks/Standard', folderId: 'id:std'},
+    alfa: {id: 'alfa', name: 'Alfa', path: '/Songbooks/Alfa', folderId: 'id:alfa'},
   };
   const manifest = {books, songs: {}};
   const state = {
@@ -34,6 +37,7 @@ function world() {
     library: {value: manifest},
     folders: {},
     reservations: {},
+    setlistTargets: {band: {bookId: 'standard'}},
     setlists: {
       sl: {path: '/Songbooks/Standard/Private/Konsert.setlist', fileId: 'id:sl', rev: 'r4'},
       local: {path: '/Songbooks/Standard/Private/Lokal.setlist', fileId: 'id:own-song', rev: 'r5'},
@@ -129,6 +133,11 @@ test('#155: the setlist move check refuses anything but a setlist file from a de
         delete w.books.band.deleted;
         return move(w.byId('id:moving'));
       },
+    ],
+    [
+      // An array would name the book 'standard' as an object key.
+      'a target book ID that is not a string',
+      w => move(w.byId('id:moving'), {setlist: {...move(w.byId('id:moving')).setlist, targetBookId: ['standard']}}),
     ],
     [
       'a source outside Private',
@@ -244,3 +253,28 @@ for (const [name, change] of [
     assert.deepEqual(w.sent, []);
     assert.equal(w.state.namespaceJob, undefined);
   });
+
+test('#156: a setlist move to another book than the journaled target is left, and the job dropped', async () => {
+  for (const change of [
+    w => delete w.state.setlistTargets,
+    w => (w.state.setlistTargets.band = {bookId: 'alfa', fallback: true}),
+  ]) {
+    const w = world(),
+      entry = move(w.byId('id:moving'));
+    change(w);
+    await assert.rejects(w.queue.move([entry]), RetrySync);
+    assert.deepEqual(w.sent, []);
+    assert.equal(w.state.namespaceJob, undefined);
+  }
+  // A move to Alfa while the journal names Standard.
+  const w = world(),
+    file = w.byId('id:moving');
+  const entry = {
+    ...move(file),
+    to: '/Songbooks/Alfa/Private/Øving.setlist',
+    toReference: 'id:alfa-private/Øving.setlist',
+    setlist: {...move(file).setlist, targetBookId: 'alfa'},
+  };
+  await assert.rejects(w.queue.move([entry]), RetrySync);
+  assert.deepEqual(w.sent, []);
+});
