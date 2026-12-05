@@ -164,6 +164,10 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 - **[IMPLEMENTERT]** Synkroniser henter nye og endrede setlister fra sangbøkenes `Private`-mapper, med navn, sangbok og elementer. Automatisk opplasting henter ingenting. Sangene peker på de samme sangene som på enheten som lagde setlisten; en sang som ikke finnes på enheten, vises som sang som mangler. Første tilkobling kobler en lokal setliste og en fil med samme setliste uansett filnavn, så alle beholdes uten dubletter. En lokal endring som ikke er lastet opp, overskrives aldri: er setlisten endret begge steder, beholdes den lokale versjonen på enheten og den andre i Dropbox til konflikten kan løses.
 
+### Levert del: Sletting og sangbok som slettes (#148)
+
+- **[IMPLEMENTERT]** En slettet setliste slettes i Dropbox ved neste opplasting, og Synkroniser sletter den på andre enheter. En endring går foran en sletting: er setlisten endret på én enhet og slettet på en annen, beholdes den endrede og kommer tilbake på alle enheter. Slettes en sangbok, flyttes setlistefilene til målbokens `Private` før bokmappen arkiveres, også filer enheten ikke har hentet. Andre enheter flytter setlistene til samme bok ved Synkroniser. Kan målboken ikke finnes, gjelder regelen for setlister uten sangbok.
+
 ### Senere innholdseditor, redigering og navigasjon
 
 - **[B]** Egen redigeringsmodus viser legg til/fjern/flytt-kontroller. Vanlig bruk/fremføring skjuler dem for å hindre utilsiktede endringer. Ingen separat «Konsertmodus» i v1: manuell synk og eksplisitte redigeringsmodi gir vernet.

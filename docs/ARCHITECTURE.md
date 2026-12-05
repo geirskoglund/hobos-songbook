@@ -113,6 +113,8 @@ Begge Dropbox-appene er App Folder med `account_info.read`, `files.metadata.read
 
 - Sangens ID og personlige lag skrives aldri inn i `.cho`-filen.
 - En setlistefil skrives under skrivevernet, ny fil uten overskriving og endret fil med forventet rev. Filnavnet settes når filen lages; navnet i filen gjelder. Stien journalføres før første skriving, og en fil med samme setliste-ID på stien er vår. Manuell Synkroniser leser setlistefiler med ukjent rev før opplastingen og kobler dem til lokal setliste etter setliste-ID; sangbøkene er da tatt inn lokalt.
+- En setlistefil slettes bare med forventet rev. Avviker rev-en i Dropbox fra postens, leses filen og sammenlignes med sist opplastede innhold, som for sanger; likt innhold gir posten filens rev, ulikt innhold er en endring i Dropbox. En kjent setlistefil som mangler i Dropbox, sletter setlisten lokalt bare når den ikke er endret lokalt. En setlistefil som ikke lenger ligger direkte i en aktiv sangboks `Private`, røres ikke; setlisten beholdes og får ny fil i sin egen sangbok.
+- Setlistefilene som ligger direkte i `Private` i en slettet sangbok, flyttes til målbokens `Private` (regel 5). Målboken er boken sangene, setlistene på enheten eller setlistefilene som alt er flyttet fra den slettede boken, har gått til. Finnes ingen slik bok, brukes første bok alfabetisk til en av dem finnes. Kan en fil ikke flyttes, for eksempel fordi målboken mangler mappe, venter boken med feilmelding og uten nye forsøk.
 - `imports.json` skrives alene med forventet rev, uten skrivevernet, og leses på nytt etter hver fullført manuell Synkroniser. Feltreglene sjekkes mot den ferskeste listen før skriving.
 - Nye filnavn kommer fra importert filnavn eller sangtittel. Kollisjoner (uavhengig av store/små bokstaver og NFC) får `(2)`, `(3)` osv. Ingen fil overskrives.
 - Manuell Synkroniser oppdager nye `.cho`-filer i Private og nye mapper under `/Songbooks/`. En omdøpt kjent mappe følges via Dropbox-ID og blir navneendring på samme bok. Andre mapper skannes ikke.
@@ -120,7 +122,7 @@ Begge Dropbox-appene er App Folder med `account_info.read`, `files.metadata.read
 
 ### Lokal synktilstand
 
-Lageret `sync` har `private-local-v1` (generasjon, slettemarkører, aktive økter), `private-account-v1:<konto-ID>` (felles basis, rev-er, metadataindeks, reservasjoner, konfliktvalg, journal) og `imports-v1:<konto-ID>` (sist leste importliste, vist uten nett). Kontotilstanden har også `sharedImports`: sist leste `import-state.json` og hver imports hentestatus på denne enheten. Konto-ID er kontogrensen; e-post er bare visningstekst. `bindings` oversetter mellom lokale ID-er og sky-ID-er, slik at lokale poster og setlister beholder sine referanser.
+Lageret `sync` har `private-local-v1` (generasjon, slettemarkører, aktive økter), `private-account-v1:<konto-ID>` (felles basis, rev-er, metadataindeks, reservasjoner, konfliktvalg, journal) og `imports-v1:<konto-ID>` (sist leste importliste, vist uten nett). Kontotilstanden har også `sharedImports`: sist leste `import-state.json` og hver imports hentestatus på denne enheten. Konto-ID er kontogrensen; e-post er bare visningstekst. `bindings` oversetter mellom lokale ID-er og sky-ID-er, slik at lokale poster og setlister beholder sine referanser. `setlistTargets` holder målboken for setlistene i hver slettet sangbok, merket når den er valgt med reserveregelen. Den lagres før biblioteket bekreftes, så et avbrudd ikke sender filene til en annen bok, og fjernes når bokmappen er arkivert og ingen setliste på enheten står i boken.
 
 ### Regler synk-motoren må holde
 
@@ -132,7 +134,7 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 2. Fravær er ikke slettingsbevis. Tilgangsfeil, ufullstendig paginering, store filer og manglende manifestoppføring sletter aldri lokale data.
 3. Bekreftet fysisk sletting av en kjent sangfil eller bokmappe fjerner sangen og dens personlige lag lokalt, med mindre samme sang-ID er bekreftet i en aktiv bok.
 4. Flytting mellom Private og Shared beholder identiteten. Flytting til Originals tar sangen ut av appen, men filen beholdes.
-5. En slettet bokmappe arkiveres i `/Deleted/` først når alle sangoverføringer er bekreftet i manifestet.
+5. En slettet bokmappe arkiveres i `/Deleted/` først når alle sangoverføringer er bekreftet i manifestet og ingen setlistefil ligger direkte i bokens `Private`.
 
 **Skriving**
 
@@ -140,7 +142,7 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 7. Muterende synk tar skrivevernet i `/.app/mutation.json` før den leser fersk basis, og slipper det først etter manifestkvittering. Andre enheter venter. Vernet virker bare mellom klienter som følger protokollen.
 8. Rekkefølgen er sangfil, så personlig sidefil, så manifest. Manifestet kvitterer bare ferdig filarbeid.
 9. Nye filer lastes først opp til en unik sti i `/.app/uploads/`, registreres i `upload-index.json`, og flyttes så til målmappen med `autorename:false`. Andre enheter tolker dermed ikke en halvferdig fil som en ny sang.
-10. Flytting og mappeoppretting skjer med Dropbox-ID og mappe-ID-relative mål, slik at omdøping underveis ikke flytter feil.
+10. Flytting og mappeoppretting skjer med Dropbox-ID og mappe-ID-relative mål, slik at omdøping underveis ikke flytter feil. Sangfiler, setlistefiler og mapper flyttes og slettes gjennom navneromskøen. Køen godtar bare oppføringstyper den kjenner, og kontrollerer hver oppføring mot journalen og fersk plassering før kallet; en setlistefil flyttes bare til målboken som er journalført for den slettede boken.
 
 **Avbrudd og nye forsøk**
 

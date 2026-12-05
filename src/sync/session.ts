@@ -169,7 +169,17 @@ export class SyncSession {
           state.folders[book.id] = book;
           (state.movedBooks ??= {})[book.id] = book;
         }
+        // #155: the setlist follows its file. A record in step with the file before the move takes
+        // the rev Dropbox gave the move; any other rev is checked by reading the file (#154).
+        if (entry.setlist)
+          for (const record of Object.values(state.setlists ?? {}))
+            if (record.fileId === value.id) {
+              record.path = value.path;
+              if (value.rev && record.rev === entry.setlist.rev) record.rev = value.rev;
+              if (value.rev && record.changed === entry.setlist.rev) record.changed = value.rev;
+            }
       },
+      localSetlist: id => this.snapshot.setlists.some(setlist => setlist.id === id),
     });
     this.files = {
       ...this.index.files,

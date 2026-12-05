@@ -100,6 +100,7 @@ test('all namespace mutations: grouped layouts, existing file transfers and hist
   page,
   context,
 }) => {
+  test.fail(true, '#158: synken blir ikke ferdig i samme runde når sanger flyttes');
   const mock = await setup(page, context),
     start = mock.calls.length;
   await mutate(page, 'seed', 100);

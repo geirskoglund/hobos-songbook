@@ -84,6 +84,9 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
     });
   };
   const key = path => path.toLowerCase();
+  // Like Dropbox, the result header escapes non-ASCII: browsers read header bytes as Latin-1.
+  const headerJson = value =>
+    JSON.stringify(value).replace(/[^\u0000-\u007f]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   const reference = path => {
     if (!path.startsWith('id:') || !path.includes('/')) return path;
     const slash = path.indexOf('/'),
@@ -96,6 +99,23 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
       : path.startsWith('rev:')
         ? history.get(path.slice(4))
         : entries.get(key(reference(path)));
+  // One counter per backend, so mocks that share it never hand out the same rev.
+  const revision = () => (backend ? backend.revision() : String(++sequence));
+  /** Moves an entry and everything under it; Dropbox gives each moved file a new rev. */
+  function relocate(value, to) {
+    const prefix = value.path_display;
+    for (const [name, item] of [...entries])
+      if (item.path_display === prefix || (value['.tag'] === 'folder' && item.path_display.startsWith(prefix + '/'))) {
+        entries.delete(name);
+        item.path_display = to + item.path_display.slice(prefix.length);
+        item.path_lower = key(item.path_display);
+        entries.set(item.path_lower, item);
+        if (item['.tag'] === 'file') {
+          item.rev = revision();
+          history.set(item.rev, {...item});
+        }
+      }
+  }
   function put(path, text, folder = false) {
     if (backend) return backend.put(path, text, folder);
     const old = find(path),
@@ -104,7 +124,7 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
         id: old?.id ?? `id:${++sequence}`,
         path_display: path,
         path_lower: key(path),
-        rev: String(++sequence),
+        rev: revision(),
         text,
         ...(!folder ? {size: Buffer.byteLength(text)} : {}),
       };
@@ -129,14 +149,7 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
     if (!value) return failure({'.tag': 'from_lookup', from_lookup: {'.tag': 'not_found'}});
     if (to.startsWith('id:')) return failure({'.tag': 'to', to: {'.tag': 'not_found'}});
     if (find(to)) return failure({'.tag': 'to', to: {'.tag': 'conflict', conflict: {'.tag': 'file'}}});
-    const prefix = value.path_display;
-    for (const [name, item] of [...entries])
-      if (item.path_display === prefix || (value['.tag'] === 'folder' && item.path_display.startsWith(prefix + '/'))) {
-        entries.delete(name);
-        item.path_display = to + item.path_display.slice(prefix.length);
-        item.path_lower = key(item.path_display);
-        entries.set(item.path_lower, item);
-      }
+    relocate(value, to);
     return {'.tag': 'success', success: metadata(value)};
   };
   const moveResult = job =>
@@ -290,7 +303,7 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
           contentType: 'application/octet-stream',
           headers: {
             'Access-Control-Expose-Headers': 'Dropbox-API-Result',
-            'Dropbox-API-Result': JSON.stringify({
+            'Dropbox-API-Result': headerJson({
               '.tag': 'file',
               id: file.id,
               name: file.path.split('/').at(-1),
@@ -396,7 +409,7 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
         return route.fulfill({
           status: 200,
           contentType: 'application/octet-stream',
-          headers: {'Access-Control-Expose-Headers': 'Dropbox-API-Result', 'Dropbox-API-Result': JSON.stringify(meta)},
+          headers: {'Access-Control-Expose-Headers': 'Dropbox-API-Result', 'Dropbox-API-Result': headerJson(meta)},
           body: Buffer.from(value.text),
         });
       }
@@ -530,14 +543,7 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
         const value = find(args.from_path);
         if (!value) return missing();
         if (find(args.to_path)) return route.fulfill({status: 409, json: {error_summary: 'to/conflict/'}});
-        const prefix = value.path_display;
-        for (const [k, e] of [...entries])
-          if (e.path_display === prefix || e.path_display.startsWith(prefix + '/')) {
-            entries.delete(k);
-            e.path_display = args.to_path + e.path_display.slice(prefix.length);
-            e.path_lower = key(e.path_display);
-            entries.set(e.path_lower, e);
-          }
+        relocate(value, args.to_path);
         return ok({metadata: metadata(value)});
       }
       if (endpoint.endsWith('/delete_v2')) {
@@ -594,6 +600,7 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
     },
     find,
     put,
+    revision,
     /** Changes a file in a foreign link with `files`; null removes it. */
     sharePut(url, path, text) {
       const shared = foreign.get(url),
@@ -648,15 +655,7 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
       cursors.clear();
     },
     rename(from, to) {
-      const value = find(from);
-      const prefix = value.path_display;
-      for (const [k, e] of [...entries])
-        if (e.path_display === prefix || e.path_display.startsWith(prefix + '/')) {
-          entries.delete(k);
-          e.path_display = to + e.path_display.slice(prefix.length);
-          e.path_lower = key(e.path_display);
-          entries.set(e.path_lower, e);
-        }
+      relocate(find(from), to);
     },
     fault(endpoint, status, skip = 0, {repeat = 1, retryAfter = 0, reason = 'too_many_write_operations', path} = {}) {
       fault = {endpoint, status, skip, remaining: repeat, retryAfter, reason, path};

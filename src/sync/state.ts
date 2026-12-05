@@ -91,6 +91,8 @@ export interface SetlistRecord {
   rev?: string;
   /** Sist opplastede innhold. */
   base?: SetlistContent;
+  /** Rev-en til filen slik den sist ble lest, når innholdet var endret siden siste opplasting. */
+  changed?: string;
 }
 /** One file in an import's shared folder and the song it was fetched to (#101 F13). */
 export interface ImportSourceFile {
@@ -167,6 +169,12 @@ export interface SyncState {
    * (#147). Fil-ID til rev; filen leses på nytt når rev endres.
    */
   ignoredSetlistFiles?: Record<string, string>;
+  /**
+   * Målboken for setlistene i hver slettet sangbok som ennå har noe å flytte eller følge (#156).
+   * Lagres før biblioteket bekreftes. `fallback`: valgt med reserveregelen, og byttes ut når
+   * enheten finner boken sangene eller setlistefilene er flyttet til.
+   */
+  setlistTargets?: Record<string, {bookId: string; fallback?: true}>;
   sharedImports?: {
     file?: {id: string; rev: string; value: ImportStateFile};
     status: Record<string, {synced?: string; failed?: boolean}>;

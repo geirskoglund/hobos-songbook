@@ -1660,3 +1660,17 @@ test('#147: Synkroniser fetches a setlist made on another device', async ({page,
   await expect(page.locator('#setlist')).toContainText('Pause · 10 min');
   await expect(page.locator('#setlist')).toContainText('Stem gitaren');
 });
+
+test('#148: deleting a setlist removes its file in Dropbox', async ({page, context}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const path = '/Songbooks/Standard/Private/Øving.setlist';
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await expect.poll(() => Boolean(mock.find(path))).toBe(true);
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+  await page.getByRole('button', {name: 'Slett', exact: true}).click();
+  await expect.poll(() => Boolean(mock.find(path))).toBe(false);
+});

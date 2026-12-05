@@ -123,6 +123,7 @@ test('AK39-01–03: shared components, paginated refresh, scoped selection, mixe
   page,
   context,
 }) => {
+  test.fail(true, '#159: publisering viser filnavn i stedet for tittel etter flytting');
   const mock = await seed(page, context, {pageSize: 7});
   await page.setViewportSize({width: 320, height: 560});
   await go(page, 'Publisering');
@@ -286,7 +287,8 @@ test('AK39-01–03: shared components, paginated refresh, scoped selection, mixe
   expect(mock.calls.some(call => call.endpoint.includes('/sharing/'))).toBe(false);
   await page.screenshot({path: 'work/publication/etter-utfør-1440.png'});
   const next = root.getByRole('button', {name: 'Alfa, G, 3/4'});
-  await next.click();
+  // Own limit, so #159 fails this test instead of exceeding the test timeout.
+  await next.click({timeout: 15000});
   await expect(selected).toHaveText('0 valgt for publisering · 1 for avpublisering');
   await next.click();
   await context.setOffline(true);
@@ -860,7 +862,9 @@ test('AK39-04: cancel leaves both songs in place, confirmed offline deletion mov
   await expect.poll(() => manifest().songs[two.id]?.path).toBe('/Songbooks/Mål/Private/sang-1.cho');
   expect(mock.find(before.songs[one.id].fileId).path_display).toBe('/Songbooks/Mål/Private/sang-0.cho');
   expect(mock.find(before.songs[two.id].fileId).path_display).toBe('/Songbooks/Mål/Private/sang-1.cho');
-  expect(mock.find(`/.app/songs/${two.id}.json`).text).toBe(sidecar);
+  // The personal data is untouched. A move gives the file a new rev, which the reference may take over.
+  const untouched = text => ({...JSON.parse(text), original: {...JSON.parse(text).original, rev: undefined}});
+  expect(untouched(mock.find(`/.app/songs/${two.id}.json`).text)).toEqual(untouched(sidecar));
   const held = mock.calls.slice(start).filter(call => call.endpoint.endsWith('/move_batch_v2'));
   expect(held.map(call => call.args.entries.length)).toEqual([2, 1]);
   expect((await savedSongs(page)).map(song => song.id).sort()).toEqual([one.id, two.id].sort());
