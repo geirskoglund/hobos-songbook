@@ -1,5 +1,13 @@
 import {test, expect} from './fixtures.mjs';
-import {openMenu, openSettings, closeSettings, importAndOpenSong, savedSongs, goSongs} from './song-helpers.mjs';
+import {
+  openMenu,
+  openSettings,
+  closeSettings,
+  importAndOpenSong,
+  savedSongs,
+  goSongs,
+  importListChecked,
+} from './song-helpers.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 const url = '/hobos-songbook/test/';
 test.beforeEach(async ({request}) => {
@@ -1619,4 +1627,36 @@ test('#125: a setlist is uploaded when the user leaves it or Rediger after a cha
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   await expect.poll(() => file()?.name).toBe('Konsert');
   expect([...mock.entries.values()].filter(entry => entry.path_display?.endsWith('.setlist')).length).toBe(1);
+});
+
+test('#147: Synkroniser fetches a setlist made on another device', async ({page, context}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  mock.put(
+    '/Songbooks/Standard/Private/Konsert.setlist',
+    JSON.stringify({
+      version: 1,
+      id: 'fra-annen-enhet',
+      name: 'Konsert',
+      createdAt: Date.now(),
+      items: [
+        {id: 'i1', type: 'song', songId: 'finnes-ikke', title: 'Borte', key: 'Dm'},
+        {id: 'i2', type: 'pause', minutes: 10},
+        {id: 'i3', type: 'reminder', text: 'Stem gitaren'},
+      ],
+    }),
+  );
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice', {hasText: 'Konsert'}).click();
+  await expect(page.locator('#page-title')).toHaveText('Konsert');
+  await expect(page.locator('#setlist')).toContainText('Borte');
+  await expect(page.locator('#setlist')).toContainText('Pause · 10 min');
+  await expect(page.locator('#setlist')).toContainText('Stem gitaren');
 });

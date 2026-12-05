@@ -111,6 +111,8 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
       songs?: Song[];
       personal?: SongPersonal[];
       books?: Songbook[];
+      /** Setlister hentet fra Dropbox (#147). */
+      setlists?: Setlist[];
       deleteBooks?: string[];
       deleteSongs?: string[];
       recoveryComplete?: boolean;
@@ -119,7 +121,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
   ) {
     const db = await database();
     return new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(['songs', 'songbooks', 'personal', 'sync'], 'readwrite'),
+      const tx = db.transaction(['songs', 'songbooks', 'personal', 'setlists', 'sync'], 'readwrite'),
         store = tx.objectStore('sync'),
         read = store.get(journalKey);
       let deferred = false;
@@ -138,6 +140,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
         for (const song of changes.songs ?? []) tx.objectStore('songs').put(song);
         for (const personal of changes.personal ?? []) tx.objectStore('personal').put(personal);
         for (const book of changes.books ?? []) tx.objectStore('songbooks').put(book);
+        for (const setlist of changes.setlists ?? []) tx.objectStore('setlists').put(setlist);
         for (const id of changes.deleteBooks ?? []) tx.objectStore('songbooks').delete(id);
         for (const id of changes.deleteSongs ?? []) {
           tx.objectStore('songs').delete(id);

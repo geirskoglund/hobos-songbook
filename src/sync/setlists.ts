@@ -8,9 +8,12 @@ import type {Manifest, SetlistContent, SetlistRecord} from './state.ts';
 import type {SyncSession} from './session.ts';
 
 /**
- * Opplasting av setlister til sangbokens Private-mappe (#125). Hver setliste er én fil,
- * `<navn>.setlist`, med sangene referert med sky-ID. Filnavnet settes når filen lages; navnet inne
- * i filen gjelder. En fil som er endret i Dropbox siden siste opplasting, overskrives aldri.
+ * Setlister i sangbokens Private-mappe. Hver setliste er én fil, `<navn>.setlist`, med sangene
+ * referert med sky-ID. Filnavnet settes når filen lages; navnet inne i filen gjelder.
+ *
+ * Opplasting (#125): en fil som er endret i Dropbox siden siste opplasting, overskrives aldri.
+ * Henting (#147), bare ved Synkroniser: nye og endrede filer tas inn lokalt. En lokal endring som
+ * ikke er lastet opp, overskrives aldri; begge versjoner står til konflikten løses (#134).
  */
 
 interface SetlistFile {
@@ -46,13 +49,40 @@ const fileText = (setlist: Setlist) =>
     items: setlist.items,
   } satisfies SetlistFile);
 
-/** Setlisten i en fil, eller undefined når filen ikke er en setlistefil. */
+const isText = (value: unknown): value is string => typeof value === 'string';
+/** Elementet slik det står i filen, eller undefined når det ikke er et gyldig element. */
+function readItem(value: unknown): Setlist['items'][number] | undefined {
+  const item = value as Record<string, unknown> | null;
+  if (!item || !isText(item.id)) return undefined;
+  if (item.type === 'song' && isText(item.songId))
+    return {
+      id: item.id,
+      type: 'song',
+      songId: item.songId,
+      title: isText(item.title) ? item.title : '',
+      key: isText(item.key) ? item.key : null,
+    };
+  if (item.type === 'pause' && (item.minutes === null || typeof item.minutes === 'number'))
+    return {id: item.id, type: 'pause', minutes: item.minutes};
+  if (item.type === 'reminder' && isText(item.text)) return {id: item.id, type: 'reminder', text: item.text};
+  return undefined;
+}
+
+/** Setlisten i en fil, eller undefined når filen ikke er en gyldig setlistefil. */
 function readFile(text: string): SetlistFile | undefined {
   try {
     const value = JSON.parse(text) as Partial<SetlistFile>;
-    return value?.version === 1 && typeof value.id === 'string' && Array.isArray(value.items)
-      ? (value as SetlistFile)
-      : undefined;
+    if (value?.version !== 1 || !isText(value.id) || !isText(value.name) || !Array.isArray(value.items))
+      return undefined;
+    const items = value.items.map(readItem);
+    if (items.some(item => !item)) return undefined;
+    return {
+      version: 1,
+      id: value.id,
+      name: value.name,
+      createdAt: typeof value.createdAt === 'number' ? value.createdAt : 0,
+      items: items as Setlist['items'],
+    };
   } catch {
     return undefined;
   }
@@ -186,5 +216,138 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest) {
     records[setlist.id] = {path: value.path, fileId: value.id, rev: value.rev, base: content};
     await s.save();
   }
+  return complete;
+}
+
+/** En setlistefil i Dropbox, lest i denne kjøringen. */
+interface RemoteSetlist {
+  fileId: string;
+  path: string;
+  rev: string;
+  /** Setlisten med sky-ID-er, i sangboken filen ligger i. */
+  setlist: Setlist;
+}
+
+/** Sangboken (sky-ID) som eier Private-mappen filen ligger direkte i. */
+function bookOf(s: SyncSession, merged: Manifest, path: string) {
+  const folder = parent(path);
+  if (!/\/Private$/i.test(folder)) return undefined;
+  const bookPath = parent(folder);
+  return Object.values(merged.books).find(
+    book =>
+      !book.deleted &&
+      book.folderId &&
+      pathKey(s.index.find(book.folderId)?.path ?? book.path ?? '') === pathKey(bookPath),
+  )?.id;
+}
+
+/** Setlistefilene i sangbøkenes Private-mapper som er nye eller endret siden enheten sist kjente dem. */
+function unknownFiles(s: SyncSession) {
+  const known = new Map(Object.values(s.state.setlists ?? {}).flatMap(r => (r.fileId ? [[r.fileId, r.rev]] : [])));
+  const ignored = s.state.ignoredSetlistFiles ?? {};
+  return Object.values(s.state.remote?.entries ?? {}).filter(
+    entry =>
+      !entry.folder &&
+      entry.id &&
+      entry.rev &&
+      /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i.test(entry.path) &&
+      known.get(entry.id) !== entry.rev &&
+      ignored[entry.id] !== entry.rev,
+  );
+}
+
+/** Dropbox har setlistefiler som ikke er hentet. Også filer som fantes før henting kom med (#147). */
+export const setlistsIncoming = (s: SyncSession) => unknownFiles(s).length > 0;
+
+/** Husker at filen er lest og ikke tatt inn, til den endres. */
+function ignore(s: SyncSession, fileId: string, rev: string) {
+  (s.state.ignoredSetlistFiles ??= {})[fileId] = rev;
+}
+
+/**
+ * Leser setlistefilene som er nye eller endret. Har flere filer samme setliste-ID, gjelder filen
+ * setlisten er koblet til, ellers den første etter sti. De andre tas ikke inn.
+ */
+async function readRemote(s: SyncSession, merged: Manifest) {
+  const files = unknownFiles(s)
+    .flatMap(entry => {
+      const songbookId = bookOf(s, merged, entry.path);
+      return songbookId ? [{fileId: entry.id!, path: entry.path, songbookId}] : [];
+    })
+    .sort((a, b) => (pathKey(a.path) < pathKey(b.path) ? -1 : 1));
+  const read = new Map<string, FileValue | null>();
+  await s.parallel(files, async file => {
+    read.set(file.fileId, await s.step(() => s.files.read(file.fileId)));
+  });
+  // Files no longer in Dropbox are forgotten.
+  for (const fileId of Object.keys(s.state.ignoredSetlistFiles ?? {}))
+    if (!s.index.find(fileId)) delete s.state.ignoredSetlistFiles![fileId];
+  const found = new Map<string, RemoteSetlist>();
+  for (const {fileId, songbookId} of files) {
+    const value = read.get(fileId);
+    if (!value) continue;
+    const file = readFile(value.text);
+    if (!file) {
+      ignore(s, value.id, value.rev);
+      continue;
+    }
+    const {version: _, ...setlist} = file,
+      remote = {fileId: value.id, path: value.path, rev: value.rev, setlist: {...setlist, songbookId}},
+      first = found.get(file.id);
+    if (!first || (s.state.setlists?.[file.id]?.fileId === remote.fileId && first.fileId !== remote.fileId)) {
+      if (first) ignore(s, first.fileId, first.rev);
+      found.set(file.id, remote);
+    } else ignore(s, remote.fileId, remote.rev);
+  }
+  return [...found.values()];
+}
+
+/**
+ * Henter nye og endrede setlister fra Dropbox. Kjøres bare ved Synkroniser, før opplastingen, så en
+ * setliste som finnes både lokalt og i Dropbox, får én fil. Svarer false når en setliste i Dropbox
+ * er endret samtidig med en lokal endring som ikke er lastet opp; begge versjoner beholdes (#134).
+ * En setliste som er slettet lokalt, hentes ikke på nytt; sletting hører til #148.
+ */
+export async function fetchSetlists(s: SyncSession, merged: Manifest) {
+  let complete = true;
+  const records = (s.state.setlists ??= {});
+  const fetched: Setlist[] = [];
+  for (const remote of await readRemote(s, merged)) {
+    const {setlist} = remote,
+      record = records[setlist.id],
+      linked = {path: remote.path, fileId: remote.fileId, rev: remote.rev, base: setlistContent(setlist)};
+    // Another file with this setlist's ID is not ours; the setlist keeps its own file.
+    if (record?.fileId && record.fileId !== remote.fileId) {
+      ignore(s, remote.fileId, remote.rev);
+      continue;
+    }
+    const index = s.snapshot.setlists.findIndex(local => local.id === setlist.id),
+      local = s.snapshot.setlists[index];
+    if (!local) {
+      if (record) continue;
+      records[setlist.id] = linked;
+      fetched.push(setlist);
+      s.snapshot.setlists.push(setlist);
+      continue;
+    }
+    const content = setlistContent(local);
+    if (same(content, linked.base)) {
+      records[setlist.id] = linked;
+      continue;
+    }
+    // A file at the path reserved for our first upload is our own write whose answer was lost.
+    const ownWrite = !record?.fileId && record?.path && pathKey(record.path) === pathKey(remote.path);
+    if (record?.fileId ? same(content, record.base) : ownWrite) {
+      records[setlist.id] = linked;
+      if (ownWrite) continue;
+      fetched.push(setlist);
+      s.snapshot.setlists[index] = setlist;
+      continue;
+    }
+    // Changed on both sides. Without a known revision the local change is held back too.
+    if (!record?.fileId) records[setlist.id] = {path: remote.path, fileId: remote.fileId};
+    complete = false;
+  }
+  await s.save(fetched.length ? {setlists: fetched} : {});
   return complete;
 }

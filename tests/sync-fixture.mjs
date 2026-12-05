@@ -253,6 +253,7 @@ export function fixture() {
         ['songs', changes.songs, 'id'],
         ['songbooks', changes.books, 'id'],
         ['personal', changes.personal, 'songId'],
+        ['setlists', changes.setlists, 'id'],
       ])
         for (const item of items ?? []) {
           const i = data[field].findIndex(x => x[key] === item[key]);
