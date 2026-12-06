@@ -23,6 +23,7 @@ import {finishContent, prepareSong, songDestination, type SongPlan} from './song
 import {
   clearSetlistTargets,
   deletedBookTargets,
+  followStoredTargets,
   fetchSetlists,
   followSetlists,
   relocateSetlists,
@@ -89,6 +90,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       return s.state;
     const {manifestFile, remote, base, publishedIds} = await readRemoteLibrary(s, manual);
     holdFirstJoinMatches(s);
+    await followStoredTargets(s, remote);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
     await reservePaths(s, merged);
     const songs = await syncSongs(s, remote, merged, publishedIds, manual, resolution);

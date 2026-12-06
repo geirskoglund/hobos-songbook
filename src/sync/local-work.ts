@@ -11,7 +11,7 @@ export function localManifest(s: SyncSession): Manifest {
   const local = emptyManifest();
   for (const book of s.snapshot.songbooks)
     local.books[book.id] = {...s.state.manifest.books[book.id], ...s.state.folders[book.id], ...book};
-  for (const [id, book] of Object.entries(s.snapshot.journal.deletedBooks))
+  for (const [id, {moved: _, ...book}] of Object.entries(s.snapshot.journal.deletedBooks))
     local.books[id] = {...s.state.manifest.books[id], ...s.state.folders[id], ...book};
   for (const song of s.snapshot.songs.filter(ownSong)) {
     const previous = s.state.manifest.songs[song.id] ?? s.state.reservations[song.id];

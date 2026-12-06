@@ -370,7 +370,16 @@ test('deletion transfers only membership, keeps references and personal data, an
       id: 'private-local-v1',
       version: 1,
       generation: 1,
-      deletedBooks: {standard: {id: 'standard', name: 'Standard', deleted: true}},
+      // #161: the chosen target is stored with the deletion, with what it moved there.
+      deletedBooks: {
+        standard: {
+          id: 'standard',
+          name: 'Standard',
+          deleted: true,
+          target: 'band',
+          moved: {songs: before.songs.filter(s => s.songbookId === 'standard').map(s => s.id), setlists: []},
+        },
+      },
       sessions: {},
     },
   ]);
@@ -388,6 +397,8 @@ test('deletion transfers only membership, keeps references and personal data, an
   await expect(dialog(page, 'Slett sangbok').getByRole('button', {name: /^Sangbok:/})).toBeHidden();
   await button(dialog(page, 'Slett sangbok'), 'Slett').click();
   await expect(dialog(page, 'Slett sangbok')).toHaveCount(0);
+  // An empty book has no target to store.
+  expect((await snapshot(page)).sync[0].deletedBooks.empty).toEqual({id: 'empty', name: 'Tom bok', deleted: true});
   await rowMenu(page, 'band', 'Slett');
   await expect(dialog(page, 'Slett sangbok')).toContainText('siste sangboken');
   await expect(button(dialog(page, 'Slett sangbok'), 'Slett')).toBeDisabled();

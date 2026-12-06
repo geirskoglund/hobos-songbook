@@ -70,7 +70,15 @@ export function syncIdentities(source: SyncSnapshot) {
     snapshot.journal.deletedBooks = Object.fromEntries(
       Object.values(snapshot.journal.deletedBooks).map(book => {
         const id = wireId('books', book.id);
-        return [id, {...book, id}];
+        return [
+          id,
+          {
+            ...book,
+            id,
+            ...(book.target ? {target: wireId('books', book.target)} : {}),
+            ...(book.moved ? {moved: {...book.moved, songs: book.moved.songs.map(song => wireId('songs', song))}} : {}),
+          },
+        ];
       }),
     );
     return snapshot;

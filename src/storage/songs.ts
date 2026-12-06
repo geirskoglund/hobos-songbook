@@ -531,7 +531,19 @@ export function songStorage(namespace: string) {
             books.delete(id);
             trackLocal(tx, journal => {
               const book = currentBooks.find(book => book.id === id)!;
-              journal.deletedBooks[id] = {id, name: book.name, deleted: true};
+              // #161: målboken lagres med slettingen, så alle enheter bruker den.
+              const target = targetId && targetId !== id && currentBooks.some(b => b.id === targetId);
+              journal.deletedBooks[id] = {
+                id,
+                name: book.name,
+                deleted: true,
+                ...(target
+                  ? {
+                      target: targetId,
+                      moved: {songs: affected.map(song => song.id), setlists: lists.map(setlist => setlist.id)},
+                    }
+                  : {}),
+              };
             });
           } catch (error) {
             if (error instanceof Error && !(error instanceof DOMException)) problem = error;

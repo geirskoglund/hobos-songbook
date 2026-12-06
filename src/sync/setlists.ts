@@ -484,8 +484,54 @@ const active = (merged: Manifest, id: string | undefined) =>
   Boolean(id && merged.books[id] && !merged.books[id].deleted);
 
 /**
- * Målboken for hver slettet sangbok: boken sangene og setlistene fra den er flyttet til. Uten noe å
- * gå etter gjelder #119 F38. Må leses før biblioteket bekreftes lokalt. Målboken journalføres i
+ * Målboken som er lagret med slettingen av boken i biblioteket (#161). Er den også slettet, følges
+ * dens lagrede mål videre. Svarer undefined når kjeden ikke ender i en aktiv bok.
+ */
+function storedTarget(library: Manifest, id: string) {
+  const seen = new Set<string>();
+  let book = library.books[id];
+  while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
+    seen.add(book.id);
+    if (active(library, book.target)) return book.target;
+    book = library.books[book.target];
+  }
+  return undefined;
+}
+
+/**
+ * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). Sangene og
+ * setlistene enhetens egen sletting flyttet, og som ennå står i enhetens eget mål, flyttes dit,
+ * også de som aldri er lastet opp. Annet innhold i boken røres ikke.
+ */
+export async function followStoredTargets(s: SyncSession, library: Manifest) {
+  // Item ID → the book this device's deletion moved it to, and the target stored first.
+  const moves = new Map<string, {from: string; to: string}>();
+  for (const [id, book] of Object.entries(s.snapshot.journal.deletedBooks)) {
+    const to = library.books[id]?.deleted ? storedTarget(library, id) : undefined;
+    if (!book.target || !book.moved || !to || to === book.target) continue;
+    for (const itemId of [...book.moved.songs, ...book.moved.setlists]) moves.set(itemId, {from: book.target, to});
+  }
+  const follow = <T extends {id: string; songbookId: string}>(items: T[]) =>
+    items.flatMap(item => {
+      const move = moves.get(item.id);
+      return move && item.songbookId === move.from ? [{...item, songbookId: move.to}] : [];
+    });
+  const songs = follow(s.snapshot.songs),
+    setlists = follow(s.snapshot.setlists);
+  if (!songs.length && !setlists.length) return;
+  const replace = <T extends {id: string}>(items: T[], changed: T[]) =>
+    items.map(item => changed.find(other => other.id === item.id) ?? item);
+  s.snapshot.songs = replace(s.snapshot.songs, songs);
+  s.snapshot.setlists = replace(s.snapshot.setlists, setlists);
+  await s.save({...(songs.length ? {songs} : {}), ...(setlists.length ? {setlists} : {})});
+}
+
+/**
+ * Målboken for hver slettet sangbok. Målboken som er lagret med slettingen i biblioteket, gjelder
+ * (#161). Et lagret mål som ikke er en bok i biblioteket, fjernes før biblioteket skrives, så det
+ * ikke blir gyldig senere. Uten lagret mål (bok slettet før #161 eller av en eldre appversjon):
+ * boken sangene og setlistene fra den er flyttet til, og uten noe å gå etter gjelder #119 F38.
+ * Må leses før biblioteket bekreftes lokalt. Målboken journalføres i
  * synktilstanden (#156), så den overlever et avbrudd før setlistefilene er flyttet; kalleren lagrer
  * tilstanden før biblioteket skrives. Svarer også om journalen er endret.
  */
@@ -509,9 +555,15 @@ export function deletedBookTargets(s: SyncSession, merged: Manifest) {
   const fallback = fallbackSongbook(Object.values(merged.books).filter(book => !book.deleted));
   for (const book of Object.values(merged.books)) {
     if (!book.deleted) continue;
-    const saved = journal[book.id];
+    if ('target' in book && (typeof book.target !== 'string' || !merged.books[book.target])) {
+      const {target: _, ...kept} = book;
+      merged.books[book.id] = kept;
+    }
+    const stored = storedTarget(merged, book.id),
+      saved = journal[book.id];
     let entry: (typeof next)[string] | undefined;
-    if (saved && !saved.fallback && active(merged, saved.bookId)) entry = saved;
+    if (stored) entry = {bookId: stored};
+    else if (saved && !saved.fallback && active(merged, saved.bookId)) entry = saved;
     else if (found.has(book.id)) entry = {bookId: found.get(book.id)!};
     else if (saved?.fallback && active(merged, saved.bookId)) entry = saved;
     else if (fallback) entry = {bookId: fallback, fallback: true};

@@ -14,9 +14,19 @@ export interface BookLink {
   id: string;
   name: string;
   deleted?: boolean;
+  /**
+   * Målboken brukeren valgte da boken ble slettet (#161), som sky-ID. Lagres med slettingen; en
+   * eldre appversjon leser og bevarer feltet uten å bruke det.
+   */
+  target?: string;
   folderId?: string;
   path?: string;
   archive?: BookArchive;
+}
+/** En sangbok slettet på enheten. */
+interface DeletedBook extends BookLink {
+  /** Sangene og setlistene slettingen flyttet til målboken (#161). Bare lokalt; skrives ikke til biblioteket. */
+  moved?: {songs: string[]; setlists: string[]};
 }
 export interface SongLink {
   id: string;
@@ -177,7 +187,7 @@ export interface LocalJournal {
   version: 1;
   generation: number;
   recoveryRequired?: boolean;
-  deletedBooks: Record<string, BookLink>;
+  deletedBooks: Record<string, DeletedBook>;
   sessions: Record<string, {songId: string; edited: boolean}>;
 }
 export const emptyJournal = (): LocalJournal => ({
