@@ -1203,3 +1203,65 @@ test('#161: the target stored in the library goes before a target this device jo
   assert.equal(targets.get('band'), 'standard');
   assert.deepEqual(s.state.setlistTargets, {band: {bookId: 'standard'}});
 });
+
+test('#161: deleting the target book later moves its content once, and the sync completes', async () => {
+  const {a, b} = await bandDevices({gamma: true});
+  deleteBook(a, 'Gamma');
+  deleteBook(b, 'Alfa');
+  await settle(a);
+  await settle(a);
+  await settle(b, a);
+  await settle(b, a);
+  // Later B deletes Gamma, where everything ended up, with Alfa as target.
+  deleteBook(b, 'Alfa', {name: 'Gamma'});
+  await settle(b, a);
+  const state = await settle(b, a);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  const alfa = bookId(b, 'Alfa');
+  assert.deepEqual(b.data.setlists.map(x => [x.id, x.songbookId]).sort(), [
+    ['other', alfa],
+    ['sl', alfa],
+  ]);
+  assert.equal(b.data.songs.find(x => x.id === 'one').songbookId, alfa);
+});
+
+test('#161: a song the user moves after the deletion has settled stays where the user put it', async () => {
+  const {a, b} = await bandDevices();
+  deleteBook(a, 'Standard');
+  deleteBook(b, 'Alfa');
+  await settle(a);
+  await settle(a);
+  await settle(b, a);
+  await settle(b, a);
+  b.change(d => (d.songs.find(x => x.id === 'one').songbookId = bookId(b, 'Alfa')));
+  await settle(b, a);
+  const state = await settle(b, a);
+  assert.equal(state.failure, undefined);
+  assert.equal(b.data.songs.find(x => x.id === 'one').songbookId, bookId(b, 'Alfa'));
+});
+
+test('#161: a target book new to this device is followed at Synkroniser, also after an automatic run', async () => {
+  const {a, b} = await bandDevices();
+  a.change(d => d.songbooks.push({id: 'mid', name: 'Mid'}));
+  await settle(a);
+  await settle(b, a);
+  a.change(d => d.songbooks.push({id: 'zeta', name: 'Zeta'}));
+  deleteBook(a, 'Zeta');
+  deleteBook(b, 'Mid');
+  await settle(a);
+  await settle(a);
+  const automatic = await settle(b, a, false);
+  assert.equal(automatic.failure, undefined);
+  // The app places a setlist whose book it does not have in the first book by name.
+  const known = new Set(b.data.songbooks.map(book => book.id));
+  assert.ok(b.data.setlists.every(x => known.has(x.songbookId)));
+  await settle(b, a);
+  const state = await settle(b, a);
+  assert.equal(state.pending, false);
+  const zeta = bookId(b, 'Zeta');
+  assert.deepEqual(b.data.setlists.map(x => [x.id, x.songbookId]).sort(), [
+    ['other', zeta],
+    ['sl', zeta],
+  ]);
+});

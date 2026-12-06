@@ -90,7 +90,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       return s.state;
     const {manifestFile, remote, base, publishedIds} = await readRemoteLibrary(s, manual);
     holdFirstJoinMatches(s);
-    await followStoredTargets(s, remote);
+    await followStoredTargets(s, remote, manual);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
     await reservePaths(s, merged);
     const songs = await syncSongs(s, remote, merged, publishedIds, manual, resolution);

@@ -175,6 +175,11 @@ export interface SyncState {
    * enheten finner boken sangene eller setlistefilene er flyttet til.
    */
   setlistTargets?: Record<string, {bookId: string; fallback?: true}>;
+  /**
+   * Slettede sangbøker der innholdet enhetens egen sletting flyttet, har fulgt målboken som først
+   * ble lagret i biblioteket (#161). Det skjer én gang; senere flyttinger er brukerens egne.
+   */
+  followedDeletions?: string[];
   sharedImports?: {
     file?: {id: string; rev: string; value: ImportStateFile};
     status: Record<string, {synced?: string; failed?: boolean}>;
