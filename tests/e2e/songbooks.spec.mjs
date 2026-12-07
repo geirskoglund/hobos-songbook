@@ -651,6 +651,45 @@ test('stale empty-book deletion rereads songs and requires a target; filter pers
   await other.close();
 });
 
+test('#161: a book emptied while its deletion dialog is open stores no target that has vanished since', async ({
+  page,
+}) => {
+  await seed(page);
+  await goBooks(page);
+  await rowMenu(page, 'standard', 'Slett');
+  const box = dialog(page, 'Slett sangbok');
+  await choose(page, 'Tom bok', box);
+  // Another tab moves the songs to Band and deletes Tom bok; the open dialog does not see it.
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const db = request.result,
+            tx = db.transaction(['songs', 'songbooks'], 'readwrite'),
+            songs = tx.objectStore('songs'),
+            read = songs.getAll();
+          read.onsuccess = () => {
+            for (const item of read.result) songs.put({...item, songbookId: 'band'});
+          };
+          tx.objectStore('songbooks').delete('empty');
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+  );
+  await button(box, 'Slett').click();
+  await expect(box).toHaveCount(0);
+  expect((await snapshot(page)).sync[0].deletedBooks.standard).toEqual({
+    id: 'standard',
+    name: 'Standard',
+    deleted: true,
+  });
+});
+
 for (const width of [320, 768, 1440])
   test(`shared list and D10 fit ${width}px with long names, keyboard and offline CRUD`, async ({page, context}) => {
     await page.setViewportSize({width, height: 700});

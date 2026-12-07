@@ -299,3 +299,58 @@ test('#168 funn 4: a setlist file no longer directly in Private of its source bo
     assert.equal(w.state.namespaceJob, undefined, name);
   }
 });
+
+test('#167 2: a move to Deleted is refused with a link, with a source book folder, and with another name by folder ID than by path', async () => {
+  const cases = [
+    [
+      'an entry with a link',
+      w => {
+        const file = w.byId('id:sl');
+        return trash(file, {link: {id: 'sl', songbookId: 'standard', fileId: file.id, path: file.path}});
+      },
+    ],
+    ['an entry with a source book folder', w => trash(w.byId('id:sl'), {sourceBookFolderId: 'id:std'})],
+    [
+      'another name by folder ID than by path',
+      w => ({...trash(w.byId('id:sl')), toReference: 'id:std-deleted/Annet.setlist'}),
+    ],
+  ];
+  for (const [name, entry] of cases) {
+    const w = world();
+    await assert.rejects(w.queue.move([entry(w)]), invalid, name);
+    assert.deepEqual(w.sent, [], name);
+  }
+});
+
+test('#168 1: the song move check refuses an entry link with another songbook than the library, and another name by folder ID than by path', async () => {
+  const cases = [
+    [
+      'an entry link with another songbook than the library, to Private in that songbook',
+      w =>
+        linkMove(
+          w.byId('id:moving'),
+          {...linked(w), songbookId: 'alfa'},
+          {parent: 'id:alfa-private', folderPath: '/Songbooks/Alfa/Private'},
+        ),
+    ],
+    [
+      'a setlist file with another name by folder ID than by path',
+      w => ({...linkMove(w.byId('id:moving'), linked(w)), toReference: 'id:std-private/Annet.setlist'}),
+    ],
+    [
+      'a song file with another name by folder ID than by path',
+      w => {
+        const file = w.byId('id:song'),
+          link = {id: 'song', songbookId: 'standard', origin: {kind: 'local'}, fileId: file.id, path: file.path};
+        w.state.manifest.songs.song = link;
+        w.state.library.value.songs.song = link;
+        return {...linkMove(file, link, {source: null}), toReference: 'id:std-private/Annet.cho'};
+      },
+    ],
+  ];
+  for (const [name, entry] of cases) {
+    const w = world();
+    await assert.rejects(w.queue.move([entry(w)]), invalid, name);
+    assert.deepEqual(w.sent, [], name);
+  }
+});

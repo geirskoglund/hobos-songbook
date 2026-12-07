@@ -1703,3 +1703,84 @@ test('#170 8: the post for a deleted songbook stays behind a song conflict at ev
     assert.equal(offeredConflict(state.conflicts, true).kind, 'content');
   }
 });
+
+/** A session for trashFiles over the given Dropbox entries, and the moves it sends. */
+function trashSession(entries) {
+  const moves = [];
+  const s = {
+    state: {},
+    snapshot: {setlists: []},
+    index: {find: key => entries.find(entry => entry.id === key || entry.path === key)},
+    folder: async path => ({id: 'id:deleted', path}),
+    namespace: {move: async batch => moves.push(...batch)},
+    save: async () => {},
+  };
+  return {s, moves};
+}
+
+test('#167 7: two files with the same name moved to Deleted in one run get the next numbered name', async () => {
+  const {s, moves} = trashSession([
+    {id: 'id:band', path: '/Songbooks/Band', folder: true},
+    {id: 'id:private', path: '/Songbooks/Band/Private/to.cho', rev: '1'},
+    {id: 'id:shared', path: '/Songbooks/Band/Shared/to.cho', rev: '1'},
+  ]);
+  const merged = emptyManifest();
+  merged.books.band = {id: 'band', name: 'Band', path: '/Songbooks/Band', folderId: 'id:band', deleted: true};
+  merged.deletedSongs = {
+    two: {id: 'two', fileId: 'id:private', songbookId: 'band'},
+    three: {id: 'three', fileId: 'id:shared', songbookId: 'band'},
+  };
+  await trashFiles(s, merged);
+  assert.deepEqual(
+    moves.map(move => [move.fileId, move.to]),
+    [
+      ['id:private', '/Songbooks/Band/Deleted/to.cho'],
+      ['id:shared', '/Songbooks/Band/Deleted/to (2).cho'],
+    ],
+  );
+});
+
+test('#170 8: a setlist file the library links to a living setlist is not moved to Deleted by an old deletion mark', async () => {
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    entries = [
+      {id: 'id:std', path: '/Songbooks/Standard', folder: true},
+      {id: 'id:sl', path, rev: '1'},
+    ];
+  const merged = emptyManifest();
+  merged.books.standard = {id: 'standard', name: 'Standard', path: '/Songbooks/Standard', folderId: 'id:std'};
+  merged.deletedSetlists = {sl: {id: 'sl', fileId: 'id:sl', songbookId: 'standard'}};
+  merged.setlists = {back: {id: 'back', songbookId: 'standard', fileId: 'id:sl', path}};
+  const linked = trashSession(entries);
+  await trashFiles(linked.s, merged);
+  assert.deepEqual(linked.moves, []);
+  // Without the link, the mark moves the file.
+  delete merged.setlists;
+  const free = trashSession(entries);
+  await trashFiles(free.s, merged);
+  assert.deepEqual(
+    free.moves.map(move => [move.fileId, move.to]),
+    [['id:sl', '/Songbooks/Standard/Deleted/Øving.setlist']],
+  );
+});
+
+test('#170 8: the post for a deleted songbook stays behind a setlist conflict at every Synkroniser, which offers the setlist conflict', async () => {
+  const {a, b} = await devices();
+  a.change(d => d.setlists.push({id: 'sl', name: 'Øving', createdAt: 1, songbookId: 'standard', items: []}));
+  await settle(a);
+  await settle(b, a);
+  deleteBandOn(a, false);
+  await settle(a);
+  // B adds a song in Band, which A has deleted without a target, and both change the setlist.
+  b.change(d => d.songs.push(newSong(bookOf(b, 'Band'))));
+  a.change(d => (d.setlists[0].name = 'Fra A'));
+  await settle(a);
+  b.change(d => (d.setlists.find(x => x.id === 'sl').name = 'Fra B'));
+  for (let i = 0; i < 3; i++) {
+    const state = await settle(b, a);
+    assert.deepEqual(
+      state.conflicts.map(conflict => conflict.kind),
+      ['setlist', 'deleted-book'],
+    );
+    assert.equal(offeredConflict(state.conflicts, true).kind, 'setlist');
+  }
+});

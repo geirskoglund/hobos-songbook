@@ -532,7 +532,7 @@ export function songStorage(namespace: string) {
             trackLocal(tx, journal => {
               const book = currentBooks.find(book => book.id === id)!;
               // #161: målboken lagres med slettingen, så alle enheter bruker den.
-              const target = targetId && targetId !== id && currentBooks.some(b => b.id === targetId);
+              const target = targetId && currentBooks.some(b => b.id === targetId);
               journal.deletedBooks[id] = {
                 id,
                 name: book.name,

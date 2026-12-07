@@ -180,7 +180,7 @@ function setlistUnprocessed(s: SyncSession, id: string) {
   const record = s.state.setlists?.[id],
     current = record?.fileId ? s.index.find(record.fileId) : undefined;
   if (!record?.fileId) return false;
-  return !current || (current.rev !== record.rev && s.state.ignoredSetlistFiles?.[record.fileId] !== current.rev);
+  return !current || current.rev !== record.rev;
 }
 
 /** Dropbox har endringer som ikke er tatt inn lokalt. */

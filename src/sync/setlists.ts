@@ -570,10 +570,7 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
     let record: SetlistRecord | undefined = records[setlist.id];
     // Unchanged here, and the file has the revision of the last upload: nothing to do. Another
     // revision is read and compared below.
-    if (record?.fileId && same(record.base, content) && s.index.find(record.fileId)?.rev === record.rev) {
-      if (dropConflict(s, setlist.id)) await s.save();
-      continue;
-    }
+    if (record?.fileId && same(record.base, content) && s.index.find(record.fileId)?.rev === record.rev) continue;
     // A setlist in a songbook deleted elsewhere gets its file in the current target, as a song (#169).
     const target = storedTarget(merged, setlist.songbookId),
       folder = privateFolder(s, merged, target ?? setlist.songbookId);
@@ -593,8 +590,6 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
         complete = false;
         continue;
       }
-      // A new file has nothing to be in conflict with.
-      dropConflict(s, setlist.id);
       record = records[setlist.id] = created;
       // Synkroniser: the setlist follows its new file to the target at once, as a song does (#170 2).
       if (manual && target) {
@@ -696,13 +691,7 @@ export function newFiles(s: SyncSession, library: Manifest) {
     marked = new Set(
       Object.values(library.deletedSetlists ?? {}).flatMap(mark => (mark.fileId && !mark.trashed ? [mark.fileId] : [])),
     ),
-    local = new Set(s.snapshot.setlists.map(setlist => setlist.id)),
-    // The path reserved for the first upload of a setlist deleted here: markDeletedSetlists looks at it.
-    reserved = new Set(
-      Object.entries(records).flatMap(([id, record]) =>
-        !record.fileId && !local.has(id) ? [pathKey(record.path)] : [],
-      ),
-    );
+    local = new Set(s.snapshot.setlists.map(setlist => setlist.id));
   return Object.values(s.state.remote?.entries ?? {}).flatMap((entry): {entry: RemoteEntry; id?: string}[] => {
     if (
       entry.folder ||
@@ -716,7 +705,7 @@ export function newFiles(s: SyncSession, library: Manifest) {
     )
       return [];
     const id = linked.get(entry.id);
-    if (id === undefined) return reserved.has(pathKey(entry.path)) ? [] : [{entry, id}];
+    if (id === undefined) return [{entry, id}];
     // A linked setlist with a record here is deleted here, or has its own file, unless it waits for one.
     const record = records[id];
     return !record || (local.has(id) && !record.fileId) ? [{entry, id}] : [];
@@ -734,7 +723,7 @@ export async function adoptSetlistIds(s: SyncSession, library: Manifest) {
     deleteSetlists: string[] = [];
   let changed = false;
   for (const [id, record] of Object.entries(records)) {
-    if (!record.fileId || s.state.manifest.setlists?.[id]) continue;
+    if (s.state.manifest.setlists?.[id]) continue;
     const winner = Object.values(library.setlists ?? {}).find(link => link.fileId === record.fileId && link.id !== id);
     if (!winner || records[winner.id] || s.snapshot.setlists.some(setlist => setlist.id === winner.id)) continue;
     records[winner.id] = record;
@@ -777,10 +766,7 @@ export async function discoverSetlists(s: SyncSession, merged: Manifest) {
   for (const fileId of Object.keys(s.state.ignoredSetlistFiles ?? {}))
     if (!s.index.find(fileId)) delete s.state.ignoredSetlistFiles![fileId];
   const taken = (id: string) =>
-    !validId(id) ||
-    Boolean(
-      merged.setlists?.[id] || merged.deletedSetlists?.[id] || (records[id] && (records[id].fileId || !local(id))),
-    );
+    !validId(id) || Boolean(merged.setlists?.[id] || merged.deletedSetlists?.[id] || records[id]?.fileId);
   const fetched: Setlist[] = [];
   for (const {entry, id: linked} of files) {
     const value = read.get(entry.id!),
