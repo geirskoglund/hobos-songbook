@@ -497,6 +497,34 @@ export const setlistsIncoming = (s: SyncSession, library: Manifest) =>
     return Boolean(record.base && book !== record.base.songbookId);
   });
 
+/**
+ * Som for sanger: har biblioteket alt koblet filen til en annen setliste-ID enn den enheten ga den, og
+ * er enhetens ID ikke skrevet til biblioteket ennå (en avbrutt kjøring), tar setlisten bibliotekets ID.
+ * Har enheten alt en setliste med den ID-en, står posten, og flettingen stopper som før.
+ */
+export async function adoptSetlistIds(s: SyncSession, library: Manifest) {
+  const records = s.state.setlists ?? {},
+    renamed: Setlist[] = [],
+    deleteSetlists: string[] = [];
+  let changed = false;
+  for (const [id, record] of Object.entries(records)) {
+    if (!record.fileId || s.state.manifest.setlists?.[id]) continue;
+    const winner = Object.values(library.setlists ?? {}).find(link => link.fileId === record.fileId && link.id !== id);
+    if (!winner || records[winner.id] || s.snapshot.setlists.some(setlist => setlist.id === winner.id)) continue;
+    records[winner.id] = record;
+    delete records[id];
+    dropConflict(s, id);
+    changed = true;
+    const local = s.snapshot.setlists.find(setlist => setlist.id === id);
+    if (!local) continue;
+    const setlist = {...local, id: winner.id};
+    s.snapshot.setlists = s.snapshot.setlists.map(other => (other.id === id ? setlist : other));
+    renamed.push(setlist);
+    deleteSetlists.push(id);
+  }
+  if (changed) await s.save(renamed.length ? {setlists: renamed, deleteSetlists} : {});
+}
+
 /** Husker at filen er lest og ikke tatt inn, til den endres. */
 function ignore(s: SyncSession, fileId: string, rev: string) {
   (s.state.ignoredSetlistFiles ??= {})[fileId] = rev;

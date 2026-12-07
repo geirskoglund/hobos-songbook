@@ -684,6 +684,31 @@ test('#166 4: a copy of a setlist file is a setlist of its own, and changes to t
   assert.equal((await a.files.read(copy.path)).rev, copy.rev);
 });
 
+test('#166 4: a copy another device linked first, while this device was interrupted, takes the ID in the library', async () => {
+  const {a, b} = await twoDevices();
+  await syncOn(b, a);
+  const original = await a.files.read(uploadedPath);
+  const copy = await a.files.write('/Songbooks/Standard/Private/Kopi.setlist', original.text, null);
+  // B takes in the copy with a new ID, and the run stops before the link is written.
+  b.change(d => d.setlists.push({...setlist('mine', 'Min'), items: []}));
+  a.fail('/Songbooks/Standard/Private/Min.setlist');
+  await assert.rejects(syncOn(b, a));
+  const own = Object.keys(b.data.state.setlists).find(id => b.data.state.setlists[id].fileId === copy.id);
+  assert.ok(own);
+  // A links the copy first, with an ID of its own.
+  await a.run(true);
+  const linked = Object.values((await library(a)).setlists).find(link => link.fileId === copy.id).id;
+  assert.notEqual(linked, own);
+  const state = await syncOn(b, a);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(b.data.setlists.map(x => x.id).sort(), ['mine', 'sl', linked].sort());
+  assert.equal(state.setlists[linked].fileId, copy.id);
+  assert.equal(state.setlists[own], undefined);
+  const links = (await library(a)).setlists;
+  assert.deepEqual(Object.keys(links).sort(), ['mine', 'sl', linked].sort());
+  assert.equal(state.pending, false);
+});
+
 test('#147: a file that is not a setlist is read once, not on every Synkroniser', async () => {
   const {a, b} = await twoDevices();
   await a.files.write('/Songbooks/Standard/Private/Rot.setlist', 'ikke json', null);

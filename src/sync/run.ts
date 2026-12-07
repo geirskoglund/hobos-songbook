@@ -21,6 +21,7 @@ import {inspectRemovals, removedChanges} from './removals.ts';
 import {discover, ensureBooks, finishBookNames, refreshBookNames} from './books.ts';
 import {finishContent, prepareSong, songDestination, type SongPlan} from './song-plan.ts';
 import {
+  adoptSetlistIds,
   clearSetlistTargets,
   deletedBookTargets,
   discoverSetlists,
@@ -91,6 +92,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       return s.state;
     const {manifestFile, remote, base, publishedIds} = await readRemoteLibrary(s, manual);
     holdFirstJoinMatches(s);
+    await adoptSetlistIds(s, remote);
     await followStoredTargets(s, remote, manual);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
     await reservePaths(s, merged);
