@@ -70,14 +70,24 @@ export async function archiveBooks(
         'Arkivkilden er ikke en mappe.',
       );
     // Setlist links count as song links (#168): their files follow them to the target book first.
-    if (
-      [...Object.values(manifest.songs), ...Object.values(manifest.setlists ?? {})].some(
-        link =>
-          link.songbookId === book.id ||
-          pathKey(hooks.find(link.fileId ?? link.path)?.path ?? '').startsWith(pathKey(actual.path) + '/'),
+    const holds = (link: {songbookId: string; fileId?: string; path: string}) =>
+      link.songbookId === book.id ||
+      pathKey(hooks.find(link.fileId ?? link.path)?.path ?? '').startsWith(pathKey(actual.path) + '/');
+    const songs = Object.values(manifest.songs).filter(holds),
+      setlists = Object.values(manifest.setlists ?? {}).filter(holds);
+    if (songs.length || setlists.length) {
+      // Content waiting for the user's choice holds the folder back without a new attempt (#173).
+      const post = state.conflicts.find(
+        conflict => conflict.kind === 'deleted-book' && conflict.songbookId === book.id,
+      );
+      if (
+        post?.kind === 'deleted-book' &&
+        songs.every(link => post.songs.includes(link.id)) &&
+        setlists.every(link => post.setlists.includes(link.id))
       )
-    )
+        continue;
       throw new RetrySync();
+    }
     if (
       Object.values(state.uploads ?? {}).some(
         job => job.creation?.book?.id === book.id && job.status !== 'done' && !job.creation.discarded,

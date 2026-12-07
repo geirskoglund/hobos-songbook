@@ -189,7 +189,13 @@ test('staging cleanup uses metadata, never owned file bodies', async () => {
     return read(path);
   };
   await run(f);
-  assert.equal(f.data.songs.length, 0);
+  // Songs never uploaded wait for the user's choice when the book folder is deleted by hand (#173).
+  assert.equal(f.data.songs.length, 20);
+  assert.deepEqual(
+    f.data.state.conflicts.map(c => [c.kind, c.songs.length]),
+    [['deleted-book', 20]],
+  );
+  assert.deepEqual(f.data.state.uploads, {});
   assert.equal(
     [...f.entries.values()].some(e => e.path.startsWith('/.app/uploads/')),
     false,

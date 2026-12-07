@@ -331,6 +331,14 @@ test('#165 6: a setlist conflict opens no dialog before #134; a song conflict be
   assert.equal(offeredConflict(setlistFirst.filter(conflict => conflict.kind === 'setlist')), undefined);
 });
 
+test('#173 9: a post for a deleted songbook opens no dialog before #170; a song conflict behind it opens as before', async () => {
+  const {f} = await songAndSetlistConflict();
+  const post = {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: ['two'], setlists: ['sl']};
+  const conflicts = [post, ...f.data.state.conflicts];
+  assert.equal(offeredConflict(conflicts)?.kind, 'content');
+  assert.equal(offeredConflict([post]), undefined);
+});
+
 test('#165 7: a stored record with the old change mark is compared again, and the local change is uploaded', async () => {
   const f = await connected();
   f.change(d => d.setlists.push(setlist()));
@@ -1059,11 +1067,16 @@ async function bandDevices({songInBand = true, ownSetlist = true, gamma = false}
   await settle(b, a);
   return {a, b};
 }
-function deleteBand(a) {
+/**
+ * A deletes Band and moves its content to Standard, with Standard as the stored target (#161). With
+ * `stored` false, the deletion has no target (the form before #161), and content A does not have
+ * waits in a post (#173).
+ */
+function deleteBand(a, {stored = true} = {}) {
   a.change(d => {
     d.songbooks = d.songbooks.filter(book => book.id !== 'band');
     for (const item of [...d.songs, ...d.setlists]) if (item.songbookId === 'band') item.songbookId = 'standard';
-    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true};
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true, ...(stored ? {target: 'standard'} : {})};
   });
 }
 const archived = f => [...f.entries.values()].filter(entry => entry.path.startsWith('/Deleted/'));
@@ -1544,6 +1557,27 @@ test("#168 10: a setlist the deleting device does not have gets the target in it
   assert.ok(!a.entries.has('/songbooks/band'));
 });
 
+test('#173 10: without a stored target, the setlist the deleting device does not have waits in a post, and its file stays', async () => {
+  const {a} = await bandDevices();
+  const file = structuredClone(named(a, 'Annen'));
+  deleteBand(a, {stored: false});
+  const state = await syncOn(a, a);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(state.conflicts, [
+    {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: [], setlists: ['other']},
+  ]);
+  const library = await libraryOf(a);
+  assert.equal(library.books.band.deleted, true);
+  assert.deepEqual(library.setlists.other, {
+    id: 'other',
+    songbookId: 'band',
+    fileId: file.id,
+    path: '/Songbooks/Band/Private/Annen.setlist',
+  });
+  assert.equal(named(a, 'Annen').path, '/Songbooks/Band/Private/Annen.setlist');
+  assert.equal(archived(a).length, 0);
+});
+
 // #162 funn 5: sangboken slettes i en automatisk kjøring; kvitteringen gir posten filens nye rev.
 async function bandDeletedAutomatically() {
   const devices = await bandDevices({songInBand: false});
@@ -1759,29 +1793,36 @@ async function deletedOnB(stored = true, chain = false) {
   return {a, b};
 }
 
-for (const stored of [true, false])
-  test(
-    stored
-      ? '#161: the target chosen at deletion is stored in the library and used on another device'
-      : '#161: a songbook deleted without a stored target gets the target as before',
-    async () => {
-      const {a, b} = await deletedOnB(stored);
-      const library = await libraryOf(a),
-        band = libraryBook(library, 'Band');
-      assert.ok(band.deleted);
-      // Gamma has its own local ID on B; the library names the book's cloud ID.
-      if (stored) assert.equal(band.target, 'gamma');
-      else assert.equal(band.target, undefined);
-      // Without a stored target, the book B moved its own setlist to is the target, as before.
-      const expected = 'Gamma';
-      assert.equal(library.setlists.offline.songbookId, 'gamma');
-      const state = await settle(a);
-      assert.equal(a.data.setlists.find(x => x.id === 'offline').songbookId, bookId(a, expected));
-      assert.ok(setlistFiles(a).some(entry => entry.path === `/Songbooks/${expected}/Private/Uten nett.setlist`));
-      assert.equal(state.pending, false);
-      void b;
-    },
-  );
+test('#161: the target chosen at deletion is stored in the library and used on another device', async () => {
+  const {a} = await deletedOnB();
+  const library = await libraryOf(a),
+    band = libraryBook(library, 'Band');
+  assert.ok(band.deleted);
+  // Gamma has its own local ID on B; the library names the book's cloud ID.
+  assert.equal(band.target, 'gamma');
+  assert.equal(library.setlists.offline.songbookId, 'gamma');
+  const state = await settle(a);
+  assert.equal(a.data.setlists.find(x => x.id === 'offline').songbookId, bookId(a, 'Gamma'));
+  assert.ok(setlistFiles(a).some(entry => entry.path === '/Songbooks/Gamma/Private/Uten nett.setlist'));
+  assert.equal(state.pending, false);
+});
+
+// #173 10: uten lagret målbok gjettes ingen målbok; setlisten venter i en post.
+test('#173 10: a songbook deleted without a stored target gets no guessed target; the setlist waits in a post', async () => {
+  const {a} = await deletedOnB(false);
+  const library = await libraryOf(a),
+    band = libraryBook(library, 'Band');
+  assert.ok(band.deleted);
+  assert.equal(band.target, undefined);
+  assert.equal(library.setlists.offline.songbookId, 'band');
+  const state = await settle(a);
+  assert.equal(a.data.setlists.find(x => x.id === 'offline').songbookId, bookId(a, 'Band'));
+  assert.ok(setlistFiles(a).some(entry => entry.path === '/Songbooks/Band/Private/Uten nett.setlist'));
+  assert.deepEqual(state.conflicts, [
+    {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: [], setlists: ['offline']},
+  ]);
+  assert.equal(state.pending, true);
+});
 
 test('#161 funn 1: two devices delete the same songbook with different targets; the first stored target applies', async () => {
   const {a, b} = await bandDevices();
@@ -1817,23 +1858,52 @@ test('#161 funn 1: two devices delete the same songbook with different targets; 
   assert.equal((await settle(b, a)).pending, false);
 });
 
-test('#161: an unusable stored target gives the fallback book, and the sync does not stop', async () => {
-  // Band is deleted in the library with a target that is not a book, by a device that moved nothing.
-  // A's setlist in Band has nothing that shows where Band went.
-  const {a} = await bandDevices({songInBand: false, ownSetlist: false});
-  a.change(d => d.setlists.push({...setlist('offline', 'Uten nett'), songbookId: 'band', items: []}));
-  await settle(a, a, false);
-  const library = await libraryOf(a);
-  Object.assign(libraryBook(library, 'Band'), {deleted: true, target: 'finnes-ikke'});
-  const file = await a.files.read('/.app/library.json');
-  await a.files.write('/.app/library.json', JSON.stringify(library), file.rev);
-  const state = await settle(a);
-  assert.equal(state.failure, undefined);
-  assert.equal(a.data.setlists.find(x => x.id === 'offline').songbookId, bookId(a, 'Alfa'));
-  assert.ok(setlistFiles(a).some(entry => entry.path === '/Songbooks/Alfa/Private/Uten nett.setlist'));
-  // The unusable target is removed, so it can never apply later.
-  assert.equal(libraryBook(await libraryOf(a), 'Band').target, undefined);
-});
+// #173 2: en kjede uten ende, eller et mål som ikke er en bok, gir samme utfall som uten målbok.
+for (const [name, journal] of [
+  [
+    'is itself deleted without a target',
+    {
+      band: {id: 'band', name: 'Band', deleted: true, target: 'gamma'},
+      gamma: {id: 'gamma', name: 'Gamma', deleted: true},
+    },
+  ],
+  ['is not a book in the library', {band: {id: 'band', name: 'Band', deleted: true, target: 'finnes-ikke'}}],
+])
+  test(`#173 2: content in Band waits in one post when the stored target ${name}`, async () => {
+    const {a, b} = await devices({gamma: true});
+    addSetlistOn(b);
+    b.change(d =>
+      d.songs.push({
+        ...song('b-two', bookId(b, 'Band'), '{t: To}\n[C]To'),
+        origin: {kind: 'local', filename: 'to.txt', importedAt: '2026-01-02'},
+      }),
+    );
+    await settle(b, a, false);
+    const before = await libraryOf(a);
+    a.change(d => {
+      d.songbooks = d.songbooks.filter(x => !journal[x.id]);
+      Object.assign(d.journal.deletedBooks, structuredClone(journal));
+    });
+    for (let i = 0; i < 3; i++) {
+      // No RetrySync reaches out of the run.
+      const state = await syncOn(a, a);
+      assert.equal(state.failure, undefined);
+      assert.equal(state.pending, true);
+      const library = await libraryOf(a);
+      assert.equal(library.books.band.deleted, true);
+      assert.deepEqual(library.songs['b-two'], before.songs['b-two']);
+      assert.deepEqual(library.setlists['b-list'], before.setlists['b-list']);
+      assert.equal(library.deletedSongs?.['b-two'], undefined);
+      assert.equal(library.deletedSetlists?.['b-list'], undefined);
+      assert.deepEqual(state.conflicts, [
+        {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: ['b-two'], setlists: ['b-list']},
+      ]);
+      const file = id => [...a.entries.values()].find(entry => entry.id === id)?.path;
+      assert.equal(file(before.songs['b-two'].fileId), before.songs['b-two'].path);
+      assert.equal(file(before.setlists['b-list'].fileId), '/Songbooks/Band/Private/Fra B.setlist');
+      assert.equal(a.entries.get('/songbooks/band')?.folder, true);
+    }
+  });
 
 test('#161 funn 3: a song that went to another book before the deletion does not decide the target', async () => {
   const {a} = await bandDevices({ownSetlist: false});

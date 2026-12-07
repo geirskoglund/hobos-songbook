@@ -1,6 +1,6 @@
-import {songLocation, storedTarget} from './model.ts';
+import {awaitsChoice, songLocation} from './model.ts';
 import type {BookLink, SongLink} from '../core/sync-model.ts';
-import type {Manifest} from './state.ts';
+import type {DeletedBookConflict, Manifest} from './state.ts';
 import {pathKey} from './remote.ts';
 import type {SyncSession} from './session.ts';
 import {isBookPath} from '../core/paths.ts';
@@ -39,7 +39,6 @@ export function deleteSong(remote: Manifest, link: SongLink) {
 }
 export async function inspectRemovals(s: SyncSession, remote: Manifest) {
   s.state.held = {};
-  const activeFiles = new Set<string>();
   const knownBooks = {...s.state.manifest.books, ...s.state.folders, ...remote.books};
   for (const book of Object.values(knownBooks)) {
     if (remote.books[book.id]?.deleted || book.deleted) {
@@ -66,9 +65,6 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
   const books = Object.values(knownBooks).map(book =>
     remote.books[book.id]?.deleted ? {...book, deleted: true} : book,
   );
-  // A songbook deleted without a current target takes the songs on the device along (#37 F57). With a
-  // target, they follow it: the merge gives them the target, and the songs' mover moves the file (#169).
-  const gone = (id: string) => Boolean(remote.books[id]?.deleted) && !storedTarget(remote, id);
   for (const link of Object.values(knownSongs)) {
     if (remote.deletedSongs?.[link.id]) {
       delete remote.songs[link.id];
@@ -83,35 +79,62 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
       const place = filePlacement(entry.path, books);
       // A song file renamed to another kind of file by hand is no song placement.
       if (place.kind === 'active' && songLocation(entry.path)) {
-        if (link.fileId === entry.id) activeFiles.add(link.id);
         // A manually relocated initial upload is still waiting for its
         // private first-upload receipt and sidecar. It has no active link yet.
         if (place.area === 'Shared' && !s.state.manifest.songs[link.id] && !s.state.library?.value.songs[link.id])
           s.state.held[link.id] = true;
         else remote.songs[link.id] = {...link, songbookId: place.book.id, path: entry.path};
-      } else if (remote.books[link.songbookId]?.deleted) deleteSong(remote, link);
+      }
+      // A file in a deleted songbook keeps its link: it follows the target, or waits (#173).
+      else if (place.kind === 'deleted' && songLocation(entry.path))
+        remote.songs[link.id] = {...link, songbookId: place.book.id, path: entry.path};
       else if (place.kind === 'removed') deleteSong(remote, link);
       else s.state.held[link.id] = true;
     } else if (remote.books[link.songbookId]?.deleted) deleteSong(remote, link);
   }
-  for (const link of Object.values(remote.songs)) if (remote.books[link.songbookId]?.deleted) deleteSong(remote, link);
-  // F57 covers membership, including offline imports never present in a manifest.
-  for (const song of s.snapshot.songs)
-    if (gone(song.songbookId) && !activeFiles.has(song.id)) {
-      deleteSong(remote, {
-        ...s.state.reservations[song.id],
-        id: song.id,
-        songbookId: song.songbookId,
-        origin: song.origin,
-        path: '',
-      });
-    }
+  // Songs on the device in a deleted songbook follow its current target, or wait for the user's choice
+  // (#169, #173): the deletion of a songbook never deletes them.
+  // A song waiting for the user's choice stays on the device, and its upload intents are dropped (#173).
+  const waiting = new Set(
+    s.snapshot.songs
+      .filter(song => awaitsChoice(remote, remote.songs[song.id]?.songbookId ?? song.songbookId))
+      .map(song => song.id),
+  );
+  const dropped = (id: string) => Boolean(remote.deletedSongs?.[id]) || waiting.has(id);
   const discarded = Object.values(s.state.uploads ?? {})
-    .filter(job => job.creation && remote.deletedSongs?.[job.songId])
+    .filter(job => job.creation && dropped(job.songId))
     .map(job => job.songId);
   if (discarded.length) await s.uploads.discardMany([...new Set(discarded)]);
-  for (const [key, job] of Object.entries(s.state.uploads ?? {}))
-    if (remote.deletedSongs?.[job.songId]) delete s.state.uploads![key];
+  for (const [key, job] of Object.entries(s.state.uploads ?? {})) if (dropped(job.songId)) delete s.state.uploads![key];
+}
+/**
+ * Innhold i en sangbok som er slettet uten gjeldende målbok, venter på brukerens valg (#173): én post
+ * per sangbok i konfliktlisten, med sangene og setlistene i det flettede biblioteket og på enheten som
+ * står i boken. Posten følger innholdet, og går når boken får gjeldende målbok eller ikke har innhold.
+ */
+export function awaitChoices(s: SyncSession, merged: Manifest) {
+  const posts = new Map<string, DeletedBookConflict>();
+  const add = (field: 'songs' | 'setlists', id: string, bookId: string) => {
+    if (!awaitsChoice(merged, bookId)) return;
+    let post = posts.get(bookId);
+    if (!post) {
+      post = {kind: 'deleted-book', songbookId: bookId, name: merged.books[bookId].name, songs: [], setlists: []};
+      posts.set(bookId, post);
+    }
+    if (!post[field].includes(id)) post[field].push(id);
+  };
+  for (const link of Object.values(merged.songs)) add('songs', link.id, link.songbookId);
+  for (const song of s.snapshot.songs)
+    if (!merged.deletedSongs?.[song.id]) add('songs', song.id, merged.songs[song.id]?.songbookId ?? song.songbookId);
+  for (const link of Object.values(merged.setlists ?? {})) add('setlists', link.id, link.songbookId);
+  for (const setlist of s.snapshot.setlists)
+    if (!merged.deletedSetlists?.[setlist.id])
+      add('setlists', setlist.id, merged.setlists?.[setlist.id]?.songbookId ?? setlist.songbookId);
+  for (const post of posts.values()) {
+    post.songs.sort();
+    post.setlists.sort();
+  }
+  s.state.conflicts = [...s.state.conflicts.filter(conflict => conflict.kind !== 'deleted-book'), ...posts.values()];
 }
 export function removedChanges(s: SyncSession, remote: Manifest) {
   const removed = Object.keys(remote.deletedSongs ?? {}),
@@ -127,6 +150,6 @@ export function removedChanges(s: SyncSession, remote: Manifest) {
     delete s.state.decisions[`${id}:content`];
     delete s.state.decisions[`${id}:personal`];
   }
-  s.state.conflicts = s.state.conflicts.filter(c => c.kind === 'setlist' || !removed.includes(c.songId));
+  s.state.conflicts = s.state.conflicts.filter(c => !('songId' in c) || !removed.includes(c.songId));
   return {deleteSongs: removed, deleteBooks: books};
 }

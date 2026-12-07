@@ -1,5 +1,5 @@
 import type {SyncSnapshot} from './store.ts';
-import {ownSong, personalData, same} from './model.ts';
+import {awaitsChoice, ownSong, personalData, same} from './model.ts';
 import {emptyManifest, type Manifest} from './state.ts';
 import {originalFilename} from './filenames.ts';
 import {needsArchive} from './archive.ts';
@@ -40,6 +40,16 @@ export function hasLocalWork(s: SyncSession) {
     Object.values(s.state.uploads ?? {}).some(job => job.status !== 'done') ||
     setlistsChanged(s) ||
     setlistLinksPending(s)
+  )
+    return true;
+  // Content added to a songbook deleted without a current target joins its post (#173).
+  const posts = s.state.conflicts.flatMap(conflict => (conflict.kind === 'deleted-book' ? [conflict] : []));
+  const unlisted = (field: 'songs' | 'setlists', item: {id: string; songbookId: string}) =>
+    awaitsChoice(s.state.manifest, item.songbookId) &&
+    !posts.some(post => post.songbookId === item.songbookId && post[field].includes(item.id));
+  if (
+    s.snapshot.songs.some(song => unlisted('songs', song)) ||
+    s.snapshot.setlists.some(setlist => unlisted('setlists', setlist))
   )
     return true;
   for (const book of s.snapshot.songbooks) {

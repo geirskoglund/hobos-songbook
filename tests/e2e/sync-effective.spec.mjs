@@ -644,7 +644,8 @@ test('first explicit OAuth coordination counts as a successful manual synchroniz
   expect(page.url()).not.toContain('code=');
 });
 
-test('review F57: an offline new song is removed with its confirmed deleted book in real IndexedDB', async ({
+// #173 8 (PS-9): a song never uploaded waits for the user's choice with its book.
+test('review F57: an offline new song waits with its book when the folder is deleted by hand, in real IndexedDB', async ({
   page,
   context,
 }) => {
@@ -658,14 +659,14 @@ test('review F57: an offline new song is removed with its confirmed deleted book
   await context.setOffline(false);
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   await synchronize(page);
-  await expect.poll(async () => (await state(page)).songs.length).toBe(0);
+  await expect.poll(async () => (await state(page)).songs.length).toBe(1);
   const data = await state(page);
-  expect(data.songbooks).toHaveLength(0);
-  expect(data.personal).toHaveLength(0);
-  expect(account(data).uploads ?? {}).toEqual({});
+  expect(data.songbooks.map(b => b.id)).toEqual(['standard']);
+  expect(account(data).manifest.books.standard.deleted).toBe(true);
+  expect(account(data).conflicts.filter(c => c.kind === 'deleted-book')).toHaveLength(1);
   await page.reload();
   await syncPage(page);
-  expect(await savedSongs(page)).toHaveLength(0);
+  expect(await savedSongs(page)).toHaveLength(1);
   expect(mock.find(book.path)).toBeUndefined();
 });
 

@@ -227,16 +227,20 @@ export function storedTarget(library: Manifest, id: string) {
   }
   return undefined;
 }
+/** Sangboken er slettet uten gjeldende målbok: innholdet i den venter på brukerens valg (#173). */
+export const awaitsChoice = (library: Manifest, id: string) =>
+  Boolean(library.books[id]?.deleted) && !storedTarget(library, id);
 /**
  * En lokal sangkobling i en sangbok som er slettet i Dropbox, følger gjeldende målbok når Dropbox
- * ikke har koblingen (#169). Har Dropbox den, gjelder Dropbox-koblingen; står den selv i den slettede
- * boken, gir kontrollen etter flettingen målboken. Ellers svarer den undefined, og koblingen tas ikke
- * med (#37 F57).
+ * ikke har koblingen (#169), og står i den slettede boken uten målbok: innholdet venter på brukerens
+ * valg (#173). Har Dropbox koblingen, svarer den undefined, og Dropbox-koblingen gjelder; står den
+ * selv i den slettede boken, gir kontrollen etter flettingen målboken.
  */
 function followTarget(remote: Manifest, link: SongLink) {
   if (!remote.books[link.songbookId]?.deleted) return link;
-  const target = !remote.songs[link.id] && storedTarget(remote, link.songbookId);
-  return target ? {...link, songbookId: target} : undefined;
+  if (remote.songs[link.id]) return undefined;
+  const target = storedTarget(remote, link.songbookId);
+  return target ? {...link, songbookId: target} : link;
 }
 /**
  * Per-identity three-way merge; absence in a local snapshot never deletes remote identities.
@@ -288,17 +292,11 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
       );
     names.set(key, book.id);
   }
-  for (const song of Object.values(result.songs))
-    if (result.books[song.songbookId]?.deleted) {
-      // Content of a deleted songbook follows its current target (#169).
-      const target = storedTarget(result, song.songbookId);
-      if (target) song.songbookId = target;
-      else
-        throw new SyncFailure(
-          {code: failureCodes.bookChanges, stage: 'sync.book-state'},
-          'En sangkobling peker på en slettet bok.',
-        );
-    }
+  // Content of a deleted songbook follows its current target (#169). Without one, it waits (#173).
+  for (const link of [...Object.values(result.songs), ...Object.values(result.setlists ?? {})]) {
+    const target = result.books[link.songbookId]?.deleted && storedTarget(result, link.songbookId);
+    if (target) link.songbookId = target;
+  }
   const fileIds = new Set<string>();
   for (const link of [...Object.values(result.songs), ...Object.values(result.setlists ?? {})])
     if (link.fileId) {

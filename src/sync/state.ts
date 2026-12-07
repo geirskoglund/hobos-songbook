@@ -91,10 +91,25 @@ export interface SetlistConflict {
   rev: string;
   generation: number;
 }
-export type Conflict = SongConflict | SetlistConflict;
-/** Konflikten kontrolleren åpner en dialog for: den første av et slag som har dialog. Setlister får dialog i #134. */
+/**
+ * Innhold i en sangbok som er slettet uten gjeldende målbok (#173): én post per slettet sangbok, med
+ * sky-ID-ene til sangene og setlistene som venter på brukerens valg. Dialogen kommer med #170.
+ */
+export interface DeletedBookConflict {
+  kind: 'deleted-book';
+  /** Sky-ID-en til den slettede sangboken. */
+  songbookId: string;
+  name: string;
+  songs: string[];
+  setlists: string[];
+}
+export type Conflict = SongConflict | SetlistConflict | DeletedBookConflict;
+/**
+ * Konflikten kontrolleren åpner en dialog for: den første av et slag som har dialog. Setlister får
+ * dialog i #134, og innhold i en slettet sangbok i #170.
+ */
 export const offeredConflict = (conflicts: Conflict[]) =>
-  conflicts.find((conflict): conflict is SongConflict => conflict.kind !== 'setlist');
+  conflicts.find((conflict): conflict is SongConflict => conflict.kind === 'content' || conflict.kind === 'personal');
 /** Setlisten slik den sammenlignes og lastes opp: uten tittel og toneart, som bare er enhetens egen kopi. */
 export interface SetlistContent {
   name: string;

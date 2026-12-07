@@ -42,7 +42,8 @@ test('review: concurrent discovery publishes one identity for one Dropbox file, 
   assert.equal([...left.entries.values()].filter(e => e.path.endsWith('.cho')).length, 1);
 });
 
-test('review F57: confirmed book deletion removes never-uploaded songs and their personal data', async () => {
+// #173 8 (PS-9): a song never uploaded waits for the user's choice when the book folder is deleted by hand.
+test('review F57: a book folder deleted by hand removes uploaded songs; never-uploaded songs wait with their book', async () => {
   const f = fixture();
   await f.run();
   f.change(d => {
@@ -52,13 +53,25 @@ test('review F57: confirmed book deletion removes never-uploaded songs and their
   const book = f.data.state.manifest.books.standard;
   for (const [key, value] of [...f.entries])
     if (value.path === book.path || value.path.startsWith(book.path + '/')) f.entries.delete(key);
-  await f.run();
-  assert.equal(f.data.songbooks.length, 0);
-  assert.equal(f.data.songs.length, 0, 'also delete a song absent from the old manifest');
-  assert.equal(f.data.personal.length, 0);
-  await f.run();
-  assert.equal(f.data.songs.length, 0);
-  assert.equal(f.data.state.pending, false);
+  for (let i = 0; i < 2; i++) {
+    await f.run();
+    assert.deepEqual(
+      f.data.songbooks.map(b => b.id),
+      ['standard'],
+    );
+    assert.deepEqual(
+      f.data.songs.map(s => s.id),
+      ['unsent'],
+    );
+    assert.deepEqual(
+      f.data.personal.map(p => p.songId),
+      ['unsent'],
+    );
+    assert.deepEqual(f.data.state.conflicts, [
+      {kind: 'deleted-book', songbookId: 'standard', name: 'Standard', songs: ['unsent'], setlists: []},
+    ]);
+    assert.equal(f.data.state.pending, true);
+  }
 });
 
 test('review F26: an automatic conflict choice cannot import an unrelated new remote book', async () => {

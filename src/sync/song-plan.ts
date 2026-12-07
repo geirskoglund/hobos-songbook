@@ -123,7 +123,7 @@ export async function prepareSong(
     }
   if (contentDecision) contentChoice = contentDecision.choice === 'local' ? 'upload' : 'download';
   if (personDecision) personChoice = personDecision.choice === 'local' ? 'upload' : 'download';
-  s.state.conflicts = s.state.conflicts.filter(c => c.kind === 'setlist' || c.songId !== link.id);
+  s.state.conflicts = s.state.conflicts.filter(c => !('songId' in c) || c.songId !== link.id);
   const conflicts: SongConflict[] = [];
   if (local && remoteSong && content && person?.value) {
     for (const kind of ['content', 'personal'] as const)

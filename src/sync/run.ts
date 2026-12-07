@@ -1,5 +1,5 @@
 import type {Song} from '../core/song.ts';
-import {hash, mergeManifest, ownSong, parseManifest, same, songLocation} from './model.ts';
+import {awaitsChoice, hash, mergeManifest, ownSong, parseManifest, same, songLocation} from './model.ts';
 import type {FileValue, MoveEntry, PersonalFile, SetlistLink, SongLink, UploadIntent} from '../core/sync-model.ts';
 import {emptyManifest, type SongConflict, type Manifest} from './state.ts';
 import {
@@ -17,12 +17,11 @@ import {claimReady} from './bridge.ts';
 import {archiveBooks, needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
 import {hasLocalWork, hasUnconfirmedNamespaceChanges, localManifest, personalOf} from './local-work.ts';
-import {inspectRemovals, removedChanges} from './removals.ts';
+import {awaitChoices, inspectRemovals, removedChanges} from './removals.ts';
 import {discover, ensureBooks, finishBookNames, refreshBookNames} from './books.ts';
 import {finishContent, prepareSong, songDestination, type SongPlan} from './song-plan.ts';
 import {
   adoptSetlistIds,
-  deletedBookTargets,
   discoverSetlists,
   followMovedFiles,
   followStoredTargets,
@@ -50,9 +49,9 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  *    la plasseringen av setlistefilene avgjøre koblinger og slettemerker (inspectSetlists). Setlister
  *    slettet her får slettemerke (markDeletedSetlists), og en fil funnet i Deleted gir kvittering.
  * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper og reserver nye stier (mergeLibrary).
+ *    Innhold i en sangbok slettet uten gjeldende målbok venter i én post per sangbok (awaitChoices).
  * 4. Synkroniser hver sang: persondata, innhold, flytting og originaler (syncSongs).
- * 5. Setlistekoblinger i slettede sangbøker får målboken (deletedBookTargets). Skriv biblioteket og
- *    bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
+ * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
  * 6. Manuelt fjernes setlister med slettemerke (removeDeletedSetlists), nye setlistefiler tas inn
  *    (discoverSetlists), og bokvalget følger koblingen (followLinks). Flytt filene til setlister med
  *    slettemerke til sangbokens Deleted (trashSetlists), og setlistefilene i slettede sangbøker til
@@ -106,13 +105,13 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     confirmTrashed(s, remote);
     await followStoredTargets(s, remote, manual);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
+    awaitChoices(s, merged);
     await reservePaths(s, merged);
     const songs = await syncSongs(s, remote, merged, publishedIds, manual, resolution);
     const readySongs = songs.readySongs;
     let complete = songs.complete;
     merged.songs = readySongs;
     complete = settleBooks(merged, remote, readySongs, pendingNames) && complete;
-    deletedBookTargets(s, merged);
     await writeLibrary(s, manifestFile, merged);
     if (manual) await finishRemovals(s);
     acknowledgeLibrary(s, merged, local, readySongs);
@@ -484,7 +483,8 @@ async function syncSongs(
   const readySongs: Manifest['songs'] = Object.fromEntries(
     Object.entries(remote.songs).filter(([id]) => publishedIds.has(id)),
   );
-  const entries = Object.values(merged.songs);
+  // A song in a songbook deleted without a current target waits for the user's choice (#173).
+  const entries = Object.values(merged.songs).filter(link => !awaitsChoice(merged, link.songbookId));
   await seedPersonalFiles(s, batch, entries, publishedIds);
   const plans = await planSongs(s, batch, entries, {remote, merged, publishedIds, manual, resolution, readySongs});
   const contentResults = await batch.send(plans.flatMap(plan => (plan.contentIntent ? [plan.contentIntent] : [])));
@@ -768,18 +768,23 @@ async function finishSongs(
 
 /**
  * Holder igjen sangbøker som ikke kan publiseres ennå: en slettet sangbok med sanger som
- * ikke er flyttet, og en sangbok med samme navn som en annen. Svarer false hvis noe ble holdt igjen.
+ * ikke er flyttet til målboken, og en sangbok med samme navn som en annen. En sangbok slettet uten
+ * gjeldende målbok publiseres som slettet; innholdet venter i en post (#173). Svarer false hvis noe
+ * ble holdt igjen.
  */
 function settleBooks(merged: Manifest, remote: Manifest, readySongs: Manifest['songs'], pendingNames: Set<string>) {
   let complete = true;
   for (const [id, book] of Object.entries(merged.books))
-    if (book.deleted && Object.values(readySongs).some(song => song.songbookId === id)) {
+    if (book.deleted && !awaitsChoice(merged, id) && Object.values(readySongs).some(song => song.songbookId === id)) {
       if (!remote.books[id])
         throw new SyncFailure(
           {code: failureCodes.bookChanges, stage: 'sync.book-state'},
           'Flytting av sangene er ikke fullført.',
         );
       merged.books[id] = remote.books[id];
+      // The setlists in the book wait with it: the merge gave their links the target.
+      for (const link of Object.values(remote.setlists ?? {}))
+        if (link.songbookId === id && merged.setlists?.[link.id]) merged.setlists[link.id] = link;
       complete = false;
     }
   // A conflict can postpone retiring the old book. Do not publish a second
@@ -900,9 +905,13 @@ async function applyLibrary(
   });
   s.state.manifest = structuredClone(merged);
   const removed = removedChanges(s, merged);
+  // A songbook with content waiting for the user's choice stays on the device (#173).
+  const waiting = new Set(
+    s.state.conflicts.flatMap(conflict => (conflict.kind === 'deleted-book' ? [conflict.songbookId] : [])),
+  );
   await s.save({
     books,
-    deleteBooks: [...new Set([...deleted, ...removed.deleteBooks])],
+    deleteBooks: [...new Set([...deleted, ...removed.deleteBooks])].filter(id => !waiting.has(id)),
     deleteSongs: removed.deleteSongs,
     ...setlists,
   });

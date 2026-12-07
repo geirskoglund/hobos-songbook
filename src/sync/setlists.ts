@@ -1,4 +1,4 @@
-import {fallbackSongbook, type Setlist} from '../domain/setlist.ts';
+import type {Setlist} from '../domain/setlist.ts';
 import type {FileValue, MoveEntry, RemoteEntry, SetlistLink} from '../core/sync-model.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
 import {direction, same, storedTarget, validId} from './model.ts';
@@ -566,10 +566,6 @@ function owners(s: SyncSession, books: Manifest['books'], path: string) {
   );
 }
 
-/** Sangboken (sky-ID) som eier Private-mappen filen ligger direkte i. */
-const bookOf = (s: SyncSession, merged: Manifest, path: string) =>
-  owners(s, merged.books, path).find(book => !book.deleted)?.id;
-
 /**
  * Koblingene til setlistefilene enheten kjenner (#164): setlisten, sangboken filen ligger i, og
  * filen. En post uten fil-ID, eller med en fil utenfor sangbøkenes Private-mapper, gir ingen kobling.
@@ -779,43 +775,6 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, man
   if (followed.size === (s.state.followedDeletions?.length ?? 0) && !songs.length && !setlists.length) return;
   s.state.followedDeletions = [...followed];
   await s.save({...(songs.length ? {songs} : {}), ...(setlists.length ? {setlists} : {})});
-}
-
-/**
- * Bokvalget for setlistekoblinger i slettede sangbøker (#168), for setlister enheten ikke har på
- * enheten: en setliste enheten har, står i sin egen sangbok i koblingen (setlistLinks). Målboken som er
- * lagret med slettingen i biblioteket, gjelder (#161). Et lagret mål som ikke er en bok i biblioteket,
- * fjernes før biblioteket skrives, så det ikke blir gyldig senere. Uten lagret mål (bok slettet før
- * #161 eller av en eldre appversjon): boken sangene og setlistene fra den er flyttet til, og uten noe
- * å gå etter gjelder #119 F38. Lever til #173.
- */
-export function deletedBookTargets(s: SyncSession, merged: Manifest) {
-  const found = new Map<string, string>(),
-    note = (from: string | undefined, to: string | undefined) => {
-      if (from && to && from !== to && merged.books[from]?.deleted && active(merged, to) && !found.has(from))
-        found.set(from, to);
-    };
-  for (const setlist of s.snapshot.setlists) note(s.state.setlists?.[setlist.id]?.base?.songbookId, setlist.songbookId);
-  for (const link of Object.values(s.state.manifest.songs)) note(link.songbookId, merged.songs[link.id]?.songbookId);
-  for (const song of s.snapshot.songs) note(song.songbookId, merged.songs[song.id]?.songbookId);
-  // The files already moved show where the others from the same book belong.
-  for (const record of Object.values(s.state.setlists ?? {})) {
-    const current = record.fileId && record.base ? s.index.find(record.fileId) : undefined;
-    if (current) note(record.base!.songbookId, bookOf(s, merged, current.path));
-  }
-  const fallback = fallbackSongbook(Object.values(merged.books).filter(book => !book.deleted));
-  for (const book of Object.values(merged.books)) {
-    if (!book.deleted) continue;
-    if ('target' in book && (typeof book.target !== 'string' || !merged.books[book.target])) {
-      const {target: _, ...kept} = book;
-      merged.books[book.id] = kept;
-    }
-  }
-  for (const link of Object.values(merged.setlists ?? {})) {
-    if (!merged.books[link.songbookId]?.deleted) continue;
-    const target = storedTarget(merged, link.songbookId) ?? found.get(link.songbookId) ?? fallback;
-    if (target) link.songbookId = target;
-  }
 }
 
 /**
