@@ -611,8 +611,15 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
       continue;
     }
     complete =
-      (await prepareSetlist(s, merged, setlist, {...record, fileId: record.fileId!}, current, manual, resolution)) &&
-      complete;
+      (await prepareSetlist(
+        s,
+        merged,
+        setlist,
+        {...record, fileId: record.fileId!},
+        current,
+        manual,
+        resolution?.conflict.setlistId === setlist.id ? resolution : undefined,
+      )) && complete;
   }
   return complete;
 }

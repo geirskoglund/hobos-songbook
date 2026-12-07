@@ -2741,3 +2741,23 @@ test('#134 funn 3: the answer for one setlist leaves another setlist in conflict
   assert.deepEqual(state.conflicts, [other]);
   assert.deepEqual(state.decisions, {});
 });
+
+test("#134 funn 4: the answer for one setlist is not stored under another setlist whose file can't be read", async () => {
+  const {a, b} = await twoDevices();
+  a.change(d => d.setlists.push(setlist('to', 'To')));
+  await a.run(false);
+  await runOn(b, a);
+  a.change(d => d.setlists.forEach(x => (x.name = `${x.name} fra A`)));
+  await a.run(false);
+  b.change(d => d.setlists.forEach(x => (x.name = `${x.name} fra B`)));
+  let state = await runOn(b, a);
+  assert.deepEqual(state.conflicts.map(c => c.setlistId).sort(), ['sl', 'to']);
+  const conflict = structuredClone(state.conflicts.find(c => c.setlistId === 'sl'));
+  // The other setlist's file in Dropbox is no longer a setlist.
+  const otherPath = '/Songbooks/Standard/Private/To.setlist',
+    otherFile = await a.files.read(otherPath);
+  await a.files.write(otherPath, 'ikke json', otherFile.rev);
+  state = await runOn(b, a, true, {conflict, choice: 'dropbox'});
+  assert.equal(b.data.setlists.find(x => x.id === 'sl').name, 'Øving fra A');
+  assert.deepEqual(state.decisions, {});
+});
