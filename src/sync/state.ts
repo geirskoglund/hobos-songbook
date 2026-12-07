@@ -27,6 +27,16 @@ export interface Manifest {
   books: Record<string, BookLink>;
   songs: Record<string, SongLink>;
   deletedSongs?: Record<string, DeletedSong>;
+  setlists?: Record<string, SetlistLink>;
+  deletedSetlists?: Record<string, DeletedSong>;
+}
+/** Setlistens kobling i biblioteket: hvilken setliste, hvilken sangbok, hvilken fil. */
+export interface SetlistLink {
+  id: string;
+  songbookId: string;
+  fileId: string;
+  /** `.setlist`-filen direkte i sangbokens Private. */
+  path: string;
 }
 type NamespaceEntry = MoveEntry | DeleteEntry | FolderEntry;
 export interface NamespaceJob {

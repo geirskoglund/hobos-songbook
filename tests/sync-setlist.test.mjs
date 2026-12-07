@@ -4,6 +4,8 @@ import {fixture, song} from './sync-fixture.mjs';
 import {syncEngine} from '../src/sync/engine.ts';
 import {deletedBookTargets} from '../src/sync/setlists.ts';
 import {RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
+import {mergeManifest, parseManifest} from '../src/sync/model.ts';
+import {emptyManifest} from '../src/sync/state.ts';
 
 // #125: setlister lastes opp som én fil i sangbokens Private-mappe.
 const setlist = (id = 'sl', name = 'Øving') => ({
@@ -1264,4 +1266,272 @@ test('#161: a target book new to this device is followed at Synkroniser, also af
     ['other', zeta],
     ['sl', zeta],
   ]);
+});
+
+// #164: setlister føres i biblioteket som sanger, med kobling og slettemerke.
+const libraryText = (extra = {}) =>
+  JSON.stringify({
+    version: 1,
+    books: {standard: {id: 'standard', name: 'Standard', path: '/Songbooks/Standard'}},
+    songs: {
+      one: {
+        id: 'one',
+        songbookId: 'standard',
+        origin: {kind: 'local'},
+        path: '/Songbooks/Standard/Private/En.cho',
+        fileId: 'id:song',
+      },
+    },
+    ...extra,
+  });
+const setlistLink = (fields = {}) => ({
+  id: 'sl',
+  songbookId: 'standard',
+  fileId: 'id:setlist',
+  path: '/Songbooks/Standard/Private/Øving.setlist',
+  ...fields,
+});
+const rejectsLibrary = text =>
+  assert.throws(
+    () => parseManifest(text),
+    error => error instanceof SyncFailure && error.info.code === failureCodes.manifest,
+  );
+
+test('#164 1: an empty library has neither setlist links nor setlist deletion marks', () => {
+  assert.deepEqual(Object.keys(emptyManifest()).sort(), ['books', 'songs', 'version']);
+});
+
+test('#164 2a: a library without setlist fields is read without them', () => {
+  const library = parseManifest(libraryText());
+  assert.equal('setlists' in library, false);
+  assert.equal('deletedSetlists' in library, false);
+});
+
+test('#164 2b: a valid setlist link is accepted', () => {
+  assert.deepEqual(parseManifest(libraryText({setlists: {sl: setlistLink()}})).setlists, {sl: setlistLink()});
+});
+
+for (const [name, setlists] of [
+  ['the field is not an object', []],
+  ['the ID has another form than a song ID', {'s l': setlistLink({id: 's l'})}],
+  ['the ID is a reserved name', {constructor: setlistLink({id: 'constructor'})}],
+  ['the ID differs from the key', {sl: setlistLink({id: 'other'})}],
+  ['the songbook is not in the library', {sl: setlistLink({songbookId: 'band'})}],
+  ['the file ID is missing', {sl: setlistLink({fileId: undefined})}],
+  ['the file ID is empty', {sl: setlistLink({fileId: ''})}],
+  ['the file ID is not text', {sl: setlistLink({fileId: 7})}],
+  ['the file is not a setlist file', {sl: setlistLink({path: '/Songbooks/Standard/Private/Øving.cho'})}],
+  ['the file is not in Private', {sl: setlistLink({path: '/Songbooks/Standard/Shared/Øving.setlist'})}],
+  ['the file is below Private', {sl: setlistLink({path: '/Songbooks/Standard/Private/Gammel/Øving.setlist'})}],
+  ['the file is outside the songbooks', {sl: setlistLink({path: '/Øving.setlist'})}],
+  ['the path is missing', {sl: setlistLink({path: undefined})}],
+  ['the link is not an object', {sl: null}],
+])
+  test(`#164 2c: a setlist link is rejected when ${name}`, () => rejectsLibrary(libraryText({setlists})));
+
+test('#164 2d: one file has one identity, across setlists and songs', () => {
+  rejectsLibrary(
+    libraryText({
+      setlists: {sl: setlistLink(), other: setlistLink({id: 'other', path: '/Songbooks/Standard/Private/B.setlist'})},
+    }),
+  );
+  rejectsLibrary(libraryText({setlists: {sl: setlistLink({fileId: 'id:song'})}}));
+});
+
+test('#164 2e: setlist deletion marks are checked as song deletion marks', () => {
+  const marks = {sl: {id: 'sl', fileId: 'id:setlist', songbookId: 'standard'}, bare: {id: 'bare'}};
+  assert.deepEqual(parseManifest(libraryText({deletedSetlists: marks})).deletedSetlists, marks);
+  for (const deletedSetlists of [
+    [],
+    null,
+    {sl: {id: 'other'}},
+    {'s l': {id: 's l'}},
+    {sl: {id: 'sl', fileId: 7}},
+    {sl: {id: 'sl', songbookId: 7}},
+    {sl: null},
+  ])
+    rejectsLibrary(libraryText({deletedSetlists}));
+});
+
+/** Base, local and Dropbox libraries with Standard and Band. */
+function sides() {
+  const library = () => {
+    const value = emptyManifest();
+    value.books.standard = {id: 'standard', name: 'Standard', path: '/Songbooks/Standard'};
+    value.books.band = {id: 'band', name: 'Band', path: '/Songbooks/Band'};
+    return value;
+  };
+  return {base: library(), local: library(), remote: library()};
+}
+const inBand = (fields = {}) =>
+  setlistLink({songbookId: 'band', path: '/Songbooks/Band/Private/Øving.setlist', ...fields});
+
+test('#164 3a: a link only here comes along, and a link only in Dropbox is kept', () => {
+  const {base, local, remote} = sides();
+  local.setlists = {sl: setlistLink()};
+  remote.setlists = {other: setlistLink({id: 'other', fileId: 'id:other', path: '/Songbooks/Band/Private/A.setlist'})};
+  assert.deepEqual(mergeManifest(base, local, remote).setlists, {...local.setlists, ...remote.setlists});
+});
+
+test('#164 3b: a songbook changed on one side gives the changed one; different changes stop as for songs', () => {
+  for (const [here, there, expected] of [
+    [inBand(), setlistLink(), inBand()],
+    [setlistLink(), inBand(), inBand()],
+  ]) {
+    const {base, local, remote} = sides();
+    base.setlists = {sl: setlistLink()};
+    local.setlists = {sl: here};
+    remote.setlists = {sl: there};
+    assert.deepEqual(mergeManifest(base, local, remote).setlists, {sl: expected});
+  }
+  const {base, local, remote} = sides();
+  remote.books.alfa = {id: 'alfa', name: 'Alfa', path: '/Songbooks/Alfa'};
+  base.setlists = {sl: setlistLink()};
+  local.setlists = {sl: inBand()};
+  remote.setlists = {sl: setlistLink({songbookId: 'alfa', path: '/Songbooks/Alfa/Private/Øving.setlist'})};
+  assert.throws(
+    () => mergeManifest(base, local, remote),
+    error => error instanceof SyncFailure && error.info.code === failureCodes.bookChanges,
+  );
+});
+
+test('#164 3c: deletion marks are joined from all sides, never removed, and remove the link with the same ID', () => {
+  const {base, local, remote} = sides();
+  base.deletedSetlists = {a: {id: 'a'}};
+  local.deletedSetlists = {sl: {id: 'sl', fileId: 'id:setlist'}};
+  remote.deletedSetlists = {b: {id: 'b', fileId: 'id:b'}};
+  local.setlists = {sl: setlistLink()};
+  remote.setlists = {
+    sl: setlistLink(),
+    b: setlistLink({id: 'b', fileId: 'id:b', path: '/Songbooks/Standard/Private/B.setlist'}),
+  };
+  const merged = mergeManifest(base, local, remote);
+  assert.deepEqual(merged.deletedSetlists, {
+    ...base.deletedSetlists,
+    ...local.deletedSetlists,
+    ...remote.deletedSetlists,
+  });
+  assert.equal(merged.setlists?.sl, undefined);
+  assert.equal(merged.setlists?.b, undefined);
+  // A merge without the marks on any side does not lose the merged ones.
+  assert.deepEqual(mergeManifest(merged, sides().local, sides().remote).deletedSetlists, merged.deletedSetlists);
+});
+
+test('#164 3d: one file has one identity after the merge, across songs and setlists', () => {
+  const stops = (local, remote) =>
+    assert.throws(
+      () => mergeManifest(sides().base, local, remote),
+      error => error instanceof SyncFailure && error.info.code === failureCodes.manifest,
+    );
+  let {local, remote} = sides();
+  local.setlists = {sl: setlistLink()};
+  remote.setlists = {other: setlistLink({id: 'other'})};
+  stops(local, remote);
+  ({local, remote} = sides());
+  local.setlists = {sl: setlistLink({fileId: 'id:song'})};
+  remote.songs.one = {
+    id: 'one',
+    songbookId: 'standard',
+    origin: {kind: 'local'},
+    path: '/Songbooks/Standard/Private/En.cho',
+    fileId: 'id:song',
+  };
+  stops(local, remote);
+});
+
+test('#164 3e: a setlist link in a deleted songbook does not stop the merge', () => {
+  const {base, local, remote} = sides();
+  remote.books.band.deleted = true;
+  local.setlists = {sl: inBand()};
+  remote.setlists = {other: inBand({id: 'other', fileId: 'id:other', path: '/Songbooks/Band/Private/A.setlist'})};
+  const merged = mergeManifest(base, local, remote);
+  assert.deepEqual(Object.keys(merged.setlists).sort(), ['other', 'sl']);
+});
+
+test('#164 3: libraries without setlists merge without the fields', () => {
+  const {base, local, remote} = sides();
+  const merged = mergeManifest(base, local, remote);
+  assert.equal('setlists' in merged, false);
+  assert.equal('deletedSetlists' in merged, false);
+});
+
+const library = async f => JSON.parse((await f.files.read('/.app/library.json')).text);
+
+test('#164 4: every uploaded setlist has its link in the library when the run is done', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  const state = await f.run(false);
+  assert.equal(state.pending, false);
+  const file = await f.files.read('/Songbooks/Standard/Private/Øving.setlist');
+  assert.deepEqual((await library(f)).setlists, {
+    sl: {id: 'sl', songbookId: 'standard', fileId: file.id, path: file.path},
+  });
+});
+
+/** The base the record kept from the last upload, as the upload stores it. */
+const uploadedBase = () => {
+  const {id: _, items, ...rest} = setlist();
+  return {...rest, items: items.map(({title: _t, key: _k, ...item}) => item)};
+};
+for (const [name, form] of [
+  ['the form from master', file => ({path: file.path, fileId: file.id, rev: file.rev, base: uploadedBase()})],
+  [
+    'the form from the branch with a changed file',
+    file => ({path: file.path, fileId: file.id, rev: 'old', base: uploadedBase(), changed: file.rev}),
+  ],
+  ['the form from the branch without a base', file => ({path: file.path, fileId: file.id})],
+])
+  test(`#164 5: a stored record in ${name} gets its link without a new file`, async () => {
+    const f = await connected();
+    const {songbookId: _, ...stored} = setlist();
+    const file = await f.files.write(
+      '/Songbooks/Standard/Private/Øving.setlist',
+      JSON.stringify({version: 1, ...stored}),
+      null,
+    );
+    f.change(d => {
+      d.setlists.push(setlist());
+      d.state.setlists = {sl: form(file)};
+    });
+    assert.equal((await library(f)).setlists, undefined);
+    await f.run(false);
+    assert.deepEqual((await library(f)).setlists, {
+      sl: {id: 'sl', songbookId: 'standard', fileId: file.id, path: file.path},
+    });
+    assert.equal(setlistFiles(f).length, 1);
+    assert.equal((await f.files.read(file.path)).rev, file.rev);
+  });
+
+test('#164 5: a stored record without a file ID gives no link', async () => {
+  for (const form of [{}, {base: uploadedBase()}]) {
+    const f = await connected();
+    const {songbookId: _, ...stored} = setlist();
+    await f.files.write('/Songbooks/Standard/Private/Øving.setlist', JSON.stringify({version: 1, ...stored}), null);
+    // The setlist's book is not in Dropbox, so the run uploads nothing and links nothing new.
+    f.change(d => {
+      d.setlists.push({...setlist(), songbookId: 'gone'});
+      d.state.setlists = {sl: {path: '/Songbooks/Standard/Private/Øving.setlist', ...form}};
+    });
+    await f.run(false);
+    assert.equal((await library(f)).setlists, undefined);
+  }
+});
+
+test('#164 6: the link follows the file to the target of a deleted songbook', async () => {
+  const {a} = await bandDevices();
+  deleteBand(a);
+  await settle(a);
+  await settle(a);
+  const record = a.data.state.setlists.sl,
+    link = (await library(a)).setlists.sl;
+  assert.match(record.path, /^\/Songbooks\/Standard\/Private\//);
+  assert.deepEqual(link, {id: 'sl', songbookId: 'standard', fileId: record.fileId, path: record.path});
+});
+
+test('#164 7: a device without setlists writes neither setlist field', async () => {
+  const f = fixture();
+  await f.run(true);
+  const value = await library(f);
+  assert.equal('setlists' in value, false);
+  assert.equal('deletedSetlists' in value, false);
 });

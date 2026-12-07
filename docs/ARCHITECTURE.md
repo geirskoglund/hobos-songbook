@@ -102,7 +102,7 @@ Begge Dropbox-appene er App Folder med `account_info.read`, `files.metadata.read
 /Songbooks/<sangbok>/Originals/<fil>      uendret kopi av importert fil med annen endelse
 /Songbooks/<sangbok>/Deleted/             arkiv for filer som er tatt ut av appen
 /Deleted/<sangbok> YYYY-MM-DD HHmm/       arkiv av slettet bokmappe
-/.app/library.json                        manifest: bøker, sanger, fil- og mappekoblinger, slettemarkører, målbok for slettede bøker
+/.app/library.json                        manifest: bøker, sanger, setlister, fil- og mappekoblinger, slettemarkører for sanger og setlister, målbok for slettede bøker
 /.app/songs/<sang-ID>.json                personlig lag og original-rev/SHA-256
 /.app/mutation.json                       delt skrivevern (CAS)
 /.app/upload-index.json                   proveniens for opplastinger som ikke er ferdige

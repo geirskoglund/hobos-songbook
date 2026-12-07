@@ -5,7 +5,7 @@ import {same} from './model.ts';
 import {pathKey} from './remote.ts';
 import {isBookPath} from '../core/paths.ts';
 import {numberedPath, setlistFilename} from './filenames.ts';
-import type {Manifest, SetlistContent, SetlistRecord} from './state.ts';
+import type {Manifest, SetlistContent, SetlistLink, SetlistRecord} from './state.ts';
 import type {SyncSession} from './session.ts';
 
 /**
@@ -288,22 +288,44 @@ interface RemoteSetlist {
 }
 
 /** Sangbøkene som har Private-mappen filen ligger direkte i. */
-function owners(s: SyncSession, merged: Manifest, path: string) {
+function owners(s: SyncSession, books: Manifest['books'], path: string) {
   const folder = parent(path);
   if (!/\/Private$/i.test(folder)) return [];
   const bookPath = pathKey(parent(folder));
-  return Object.values(merged.books).filter(
+  return Object.values(books).filter(
     book => book.folderId && pathKey(s.index.find(book.folderId)?.path ?? book.path ?? '') === bookPath,
   );
 }
 
 /** Sangboken (sky-ID) som eier Private-mappen filen ligger direkte i. */
 const bookOf = (s: SyncSession, merged: Manifest, path: string) =>
-  owners(s, merged, path).find(book => !book.deleted)?.id;
+  owners(s, merged.books, path).find(book => !book.deleted)?.id;
 
 /** Filen ligger direkte i Private i en slettet sangbok og flyttes til målboken før arkiveringen. */
 const awaitsMove = (s: SyncSession, merged: Manifest, path: string) =>
-  owners(s, merged, path).some(book => book.deleted && !book.archive?.done);
+  owners(s, merged.books, path).some(book => book.deleted && !book.archive?.done);
+
+/**
+ * Koblingene til setlistefilene enheten kjenner (#164): setlisten, sangboken filen ligger i, og
+ * filen. En post uten fil-ID, eller med en fil utenfor sangbøkenes Private-mapper, gir ingen kobling.
+ * En fil i en slettet sangbok som ennå ikke er flyttet, kobles til den slettede boken.
+ */
+export function setlistLinks(s: SyncSession, books: Manifest['books']) {
+  const links: Record<string, SetlistLink> = {};
+  for (const [id, record] of Object.entries(s.state.setlists ?? {})) {
+    const found = owners(s, books, record.path),
+      book = found.find(book => !book.deleted) ?? found[0];
+    if (record.fileId && book && /\.setlist$/i.test(record.path))
+      links[id] = {id, songbookId: book.id, fileId: record.fileId, path: record.path};
+  }
+  return links;
+}
+
+/** En kobling som ikke er bekreftet skrevet til biblioteket, for eksempel etter et avbrudd (#164). */
+export const setlistLinksPending = (s: SyncSession) =>
+  Object.values(setlistLinks(s, s.state.manifest.books)).some(
+    link => !same(link, s.state.manifest.setlists?.[link.id]),
+  );
 
 /** Setlistefilene i sangbøkenes Private-mapper som er nye eller endret siden enheten sist kjente dem. */
 function unknownFiles(s: SyncSession) {

@@ -28,6 +28,7 @@ import {
   followSetlists,
   relocateSetlists,
   removeSetlists,
+  setlistLinks,
   setlistsIncoming,
   uploadSetlists,
 } from './setlists.ts';
@@ -110,6 +111,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) complete = (await fetchSetlists(s, merged)) && complete;
     await removeSetlists(s, merged);
     complete = (await uploadSetlists(s, merged)) && complete;
+    await linkSetlists(s, merged, local);
     complete = (await settleNamespace(s, merged, relocation.waiting)) && complete;
     await clearReceipts(s, merged);
     complete &&=
@@ -739,6 +741,28 @@ async function writeLibrary(s: SyncSession, manifestFile: FileValue | null, merg
   // Conditional whole-manifest write preserves independent remote changes or stops for retry.
   if (!manifestFile || !same(parseManifest(manifestFile.text), merged))
     await s.write(libraryPath, finalText, manifestFile?.rev ?? null);
+}
+
+/**
+ * Skriver koblingene til setlistefilene som ble lastet opp, hentet eller flyttet i denne kjøringen,
+ * og lagrer i synktilstanden de koblingene biblioteket bekrefter (#164). Koblingene enheten hadde
+ * før kjøringen, er allerede flettet og skrevet.
+ */
+async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest) {
+  const links = setlistLinks(s, merged.books);
+  let changed = false;
+  for (const [id, link] of Object.entries(links))
+    if (!merged.deletedSetlists?.[id] && !same(link, local.setlists?.[id]) && !same(link, merged.setlists?.[id])) {
+      (merged.setlists ??= {})[id] = link;
+      changed = true;
+    }
+  if (changed) {
+    const text = JSON.stringify(merged);
+    parseManifest(text);
+    await s.write(libraryPath, text, s.state.library?.rev ?? null);
+  }
+  for (const [id, link] of Object.entries(links))
+    if (same(link, merged.setlists?.[id])) (s.state.manifest.setlists ??= {})[id] = link;
 }
 
 /** Lagrer i synktilstanden hva det skrevne biblioteket bekrefter. */
