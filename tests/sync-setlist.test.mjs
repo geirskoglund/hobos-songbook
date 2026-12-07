@@ -1535,3 +1535,44 @@ test('#164 7: a device without setlists writes neither setlist field', async () 
   assert.equal('setlists' in value, false);
   assert.equal('deletedSetlists' in value, false);
 });
+
+for (const [name, elsewhere] of [
+  ['a new path', '/Songbooks/Standard/Private/Ny.setlist'],
+  ['a new file', '/Songbooks/Standard/Gammel.setlist'],
+])
+  test(`#164 4: a link with ${name} in the same songbook is written after an interrupted library write`, async () => {
+    const f = await connected();
+    f.change(d => d.setlists.push(setlist()));
+    await f.run(false);
+    await f.files.move('/Songbooks/Standard/Private/Øving.setlist', elsewhere);
+    // The library write fails once, in the run that learns the new file.
+    const write = f.files.write;
+    let fail = true;
+    f.files.write = async (path, ...rest) => {
+      if (fail && path === '/.app/library.json') {
+        fail = false;
+        throw lost();
+      }
+      return write(path, ...rest);
+    };
+    await assert.rejects(f.run(true));
+    await f.run(true);
+    const record = f.data.state.setlists.sl;
+    assert.match(record.path, /^\/Songbooks\/Standard\/Private\//);
+    assert.deepEqual((await library(f)).setlists.sl, {
+      id: 'sl',
+      songbookId: 'standard',
+      fileId: record.fileId,
+      path: record.path,
+    });
+    assert.equal(f.data.state.pending, false);
+    // Nothing waits: the next automatic run does not touch Dropbox.
+    f.calls.length = 0;
+    await f.run(false);
+    assert.equal(f.calls.length, 0);
+  });
+
+test('#164 2c: a setlist link is rejected when the songbook is an inherited object member', () => {
+  for (const songbookId of ['constructor', '__proto__', 'toString'])
+    rejectsLibrary(libraryText({setlists: {sl: setlistLink({songbookId})}}));
+});

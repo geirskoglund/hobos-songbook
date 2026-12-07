@@ -136,7 +136,8 @@ function readManifest(text: string): Manifest {
       if (
         !validId(id) ||
         setlist?.id !== id ||
-        !value.books[setlist.songbookId] ||
+        typeof setlist.songbookId !== 'string' ||
+        !Object.hasOwn(value.books, setlist.songbookId) ||
         typeof setlist.fileId !== 'string' ||
         !setlist.fileId ||
         typeof setlist.path !== 'string' ||

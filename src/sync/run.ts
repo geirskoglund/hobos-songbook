@@ -111,7 +111,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) complete = (await fetchSetlists(s, merged)) && complete;
     await removeSetlists(s, merged);
     complete = (await uploadSetlists(s, merged)) && complete;
-    await linkSetlists(s, merged, local);
+    await linkSetlists(s, merged, local, base);
     complete = (await settleNamespace(s, merged, relocation.waiting)) && complete;
     await clearReceipts(s, merged);
     complete &&=
@@ -744,15 +744,20 @@ async function writeLibrary(s: SyncSession, manifestFile: FileValue | null, merg
 }
 
 /**
- * Skriver koblingene til setlistefilene som ble lastet opp, hentet eller flyttet i denne kjøringen,
- * og lagrer i synktilstanden de koblingene biblioteket bekrefter (#164). Koblingene enheten hadde
- * før kjøringen, er allerede flettet og skrevet.
+ * Skriver koblingene enheten har endret, og lagrer i synktilstanden de koblingene biblioteket
+ * bekrefter (#164). En kobling er endret her når den avviker fra det enheten hadde ved flettingen
+ * (lastet opp, hentet eller flyttet i denne kjøringen), eller fra det biblioteket sist bekreftet (en
+ * tidligere skriving ble avbrutt). En kobling lik begge deler er ikke endret her, og Dropbox gjelder.
  */
-async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest) {
+async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest, base: Manifest) {
   const links = setlistLinks(s, merged.books);
   let changed = false;
   for (const [id, link] of Object.entries(links))
-    if (!merged.deletedSetlists?.[id] && !same(link, local.setlists?.[id]) && !same(link, merged.setlists?.[id])) {
+    if (
+      !merged.deletedSetlists?.[id] &&
+      !same(link, merged.setlists?.[id]) &&
+      (!same(link, local.setlists?.[id]) || !same(link, base.setlists?.[id]))
+    ) {
       (merged.setlists ??= {})[id] = link;
       changed = true;
     }
