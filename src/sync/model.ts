@@ -228,12 +228,14 @@ export function storedTarget(library: Manifest, id: string) {
   return undefined;
 }
 /**
- * En lokal sangkobling i en sangbok som er slettet i Dropbox, følger gjeldende målbok (#169). Uten
- * gjeldende målbok svarer den undefined, og koblingen tas ikke med (#37 F57).
+ * En lokal sangkobling i en sangbok som er slettet i Dropbox, følger gjeldende målbok når Dropbox
+ * ikke har koblingen (#169). Har Dropbox den, gjelder Dropbox-koblingen; står den selv i den slettede
+ * boken, gir kontrollen etter flettingen målboken. Ellers svarer den undefined, og koblingen tas ikke
+ * med (#37 F57).
  */
 function followTarget(remote: Manifest, link: SongLink) {
   if (!remote.books[link.songbookId]?.deleted) return link;
-  const target = storedTarget(remote, link.songbookId);
+  const target = !remote.songs[link.id] && storedTarget(remote, link.songbookId);
   return target ? {...link, songbookId: target} : undefined;
 }
 /**

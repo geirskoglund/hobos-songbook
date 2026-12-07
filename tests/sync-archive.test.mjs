@@ -726,9 +726,9 @@ async function settle(device, cloud = device, manual = true) {
     }
 }
 /** A with the songbooks Standard and Band, and B connected to the same Dropbox. */
-async function devices() {
+async function devices(extra = []) {
   const a = fixture();
-  a.change(d => d.songbooks.push({id: 'band', name: 'Band'}));
+  a.change(d => d.songbooks.push({id: 'band', name: 'Band'}, ...extra));
   await settle(a);
   const b = fixture();
   b.change(d => {
@@ -859,4 +859,63 @@ test('#169 7: a song link in a deleted songbook without a current target stops t
         error.message === 'En sangkobling peker på en slettet bok.',
     );
   }
+});
+
+test('#169 7: a local song link in a deleted songbook keeps the book Dropbox gives it, also when that is not the target', () => {
+  const sides = deletedBand('standard');
+  sides.remote.books.gamma = {id: 'gamma', name: 'Gamma', path: '/Songbooks/Gamma'};
+  for (const side of ['base', 'local']) sides[side].songs = {two: structuredClone(bandSong)};
+  sides.remote.songs = {
+    two: {...structuredClone(bandSong), songbookId: 'gamma', path: '/Songbooks/Gamma/Private/to.cho'},
+  };
+  assert.equal(mergeManifest(sides.base, sides.local, sides.remote).songs.two.songbookId, 'gamma');
+});
+
+test('#169 7: a song A moved to Gamma before deleting Band with Standard as target stays in Gamma on B', async () => {
+  const {a, b} = await devices([{id: 'gamma', name: 'Gamma'}]);
+  b.change(d => d.songs.push(newSong(bookOf(b, 'Band'))));
+  await settle(b, a, false);
+  await settle(a);
+  a.change(d => (d.songs.find(x => x.id === 'b-two').songbookId = 'gamma'));
+  await settle(a);
+  deleteBandOn(a);
+  await settle(a);
+  const state = await settle(b, a);
+  assert.equal(state.failure, undefined);
+  assert.equal(b.data.songs.find(x => x.id === 'b-two').songbookId, bookOf(b, 'Gamma'));
+  assert.equal(manifest(a).songs['b-two'].songbookId, 'gamma');
+});
+
+test('#169 7: an automatic run on the device that deleted the songbook waits for Synkroniser, without error or loss', async () => {
+  const {a, b} = await devices();
+  b.change(d => {
+    d.songs.push(newSong(bookOf(b, 'Band')));
+    d.setlists.push({id: 'b-list', name: 'Fra B', createdAt: 1, songbookId: bookOf(b, 'Band'), items: []});
+  });
+  await settle(b, a, false);
+  const before = manifest(a),
+    file = id => [...a.entries.values()].find(entry => entry.id === id)?.path;
+  const song = before.songs['b-two'],
+    setlist = before.setlists['b-list'];
+  assert.ok(song?.fileId && setlist?.fileId);
+  deleteBandOn(a);
+  const automatic = await settle(a, a, false);
+  assert.equal(automatic.failure, undefined);
+  assert.equal(automatic.pending, true);
+  const waiting = manifest(a);
+  assert.equal(waiting.books.band.deleted, undefined);
+  assert.deepEqual(waiting.songs['b-two'], song);
+  assert.deepEqual(waiting.setlists['b-list'], setlist);
+  assert.equal(file(song.fileId), song.path);
+  assert.equal(file(setlist.fileId), setlist.path);
+  const state = await settle(a);
+  assert.equal(state.failure, undefined);
+  const after = manifest(a);
+  assert.equal(after.songs['b-two'].songbookId, 'standard');
+  assert.equal(after.songs['b-two'].fileId, song.fileId);
+  assert.match(file(song.fileId), /^\/Songbooks\/Standard\/Private\/[^/]+\.cho$/);
+  assert.equal(after.setlists['b-list'].songbookId, 'standard');
+  assert.equal(after.setlists['b-list'].fileId, setlist.fileId);
+  assert.equal(file(setlist.fileId), '/Songbooks/Standard/Private/Fra B.setlist');
+  assert.equal(after.books.band.archive?.done, true);
 });
