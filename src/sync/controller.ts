@@ -7,6 +7,7 @@ import {
   offeredConflict,
   type DeletedBookConflict,
   type Resolution,
+  type SetlistConflict,
   type SongConflict,
   type SyncState,
 } from './state.ts';
@@ -95,7 +96,9 @@ export function syncController(
     error: FailureInfo | null = errorEntry?.failure ?? null,
     popup = false,
     opening = Promise.resolve();
-  let offer: (conflict: SongConflict | DeletedBookConflict) => Promise<Resolution['choice'] | null> = async () => null;
+  let offer: (
+    conflict: SongConflict | SetlistConflict | DeletedBookConflict,
+  ) => Promise<Resolution['choice'] | null> = async () => null;
   const channel = new BroadcastChannel(`${env.namespace}:private-sync`);
   const notify = () => {
     hooks.notify();

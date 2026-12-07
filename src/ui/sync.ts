@@ -285,14 +285,17 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
           text.textContent =
             conflict.kind === 'content'
               ? `Sangen "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
-              : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`;
+              : conflict.kind === 'setlist'
+                ? `Setlisten "${conflict.name}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
+                : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`;
           const finish = (choice: 'local' | 'dropbox' | 'copy' | null) => {
             lifecycle.close();
             resolve(choice);
           };
           const actions: DialogAction[] = [
             {id: 'local', label: 'Lokal versjon', run: () => finish('local')},
-            {id: 'dropbox', label: 'Dropbox', primary: conflict.kind === 'personal', run: () => finish('dropbox')},
+            // A setlist conflict is built as the personal one: two buttons, Dropbox the primary.
+            {id: 'dropbox', label: 'Dropbox', primary: conflict.kind !== 'content', run: () => finish('dropbox')},
           ];
           if (conflict.kind === 'content')
             actions.push({id: 'copy', label: 'Opprett ny fil', primary: true, run: () => finish('copy')});

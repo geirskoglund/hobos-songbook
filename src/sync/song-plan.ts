@@ -3,7 +3,7 @@ import {reconcilePersonal} from '../domain/annotations.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import {direction, hash, parsePersonal, personalData, same, songLocation} from './model.ts';
 import type {FileValue, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
-import type {SongConflict, Manifest} from './state.ts';
+import type {SongConflict, SongDecision, Manifest} from './state.ts';
 import {failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {checkSize, textBytes} from '../core/limits.ts';
@@ -67,7 +67,7 @@ export async function prepareSong(
   link: SongLink,
   remoteKnown: boolean,
   manual: boolean,
-  resolution?: {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'},
+  resolution?: SongDecision,
 ) {
   const local = s.snapshot.songs.find(song => song.id === link.id),
     basis = s.state.bases[link.id];
@@ -107,8 +107,9 @@ export async function prepareSong(
     s.state.decisions[`${link.id}:${resolution.conflict.kind}`] = resolution;
     await s.save();
   }
-  let contentDecision = s.state.decisions[`${link.id}:content`],
-    personDecision = s.state.decisions[`${link.id}:personal`];
+  // The keys content and personal hold only song choices.
+  let contentDecision = s.state.decisions[`${link.id}:content`] as SongDecision | undefined,
+    personDecision = s.state.decisions[`${link.id}:personal`] as SongDecision | undefined;
   for (const decision of [contentDecision, personDecision])
     if (
       decision &&

@@ -80,7 +80,7 @@ export interface SongConflict {
   personalFile: PersonalFile;
   generation: number;
 }
-/** En setliste som er endret både på enheten og i Dropbox (#165). Dialogen kommer med #134. */
+/** En setliste som er endret både på enheten og i Dropbox (#165), med dialog fra #134. */
 export interface SetlistConflict {
   kind: 'setlist';
   setlistId: string;
@@ -109,18 +109,18 @@ export type Conflict = SongConflict | SetlistConflict | DeletedBookConflict;
  * valget sletting eller en sangbok (lokal ID).
  */
 export type Resolution =
-  | {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'}
-  | {conflict: DeletedBookConflict; choice: 'delete' | {songbookId: string}};
+  SongDecision | SetlistDecision | {conflict: DeletedBookConflict; choice: 'delete' | {songbookId: string}};
+/** Valget for en sang, lagret i `decisions` til det er utført. */
+export type SongDecision = {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'};
+/** Valget for en setliste (#134), lagret i `decisions` under `<id>:setlist` til det er utført. */
+export type SetlistDecision = {conflict: SetlistConflict; choice: 'local' | 'dropbox'};
 /**
- * Konflikten kontrolleren åpner en dialog for: den første av et slag som har dialog. Setlister får
- * dialog i #134. Posten for innhold i en slettet sangbok står bak de andre konfliktene, og spørsmålet
- * stilles bare etter Synkroniser (`manual`, #170).
+ * Konflikten kontrolleren åpner en dialog for: den første i listen, sang eller setliste (#134). Posten
+ * for innhold i en slettet sangbok står bak de andre konfliktene, og spørsmålet stilles bare etter
+ * Synkroniser (`manual`, #170).
  */
 export const offeredConflict = (conflicts: Conflict[], manual = false) =>
-  conflicts.find(
-    (conflict): conflict is SongConflict | DeletedBookConflict =>
-      conflict.kind === 'content' || conflict.kind === 'personal' || (manual && conflict.kind === 'deleted-book'),
-  );
+  conflicts.find(conflict => conflict.kind !== 'deleted-book' || manual);
 /** Setlisten slik den sammenlignes og lastes opp: uten tittel og toneart, som bare er enhetens egen kopi. */
 export interface SetlistContent {
   name: string;
@@ -177,7 +177,7 @@ export interface SyncState {
   lastManual?: string;
   failure?: FailureInfo;
   // Durable reservations make retry after a lost response use the same names/identities.
-  decisions: Record<string, {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'}>;
+  decisions: Record<string, SongDecision | SetlistDecision>;
   renames?: Record<string, {from: string; to: string}>;
   reservations: Record<string, SongLink>;
   folders: Record<string, BookLink>;

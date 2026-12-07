@@ -1,7 +1,14 @@
 import type {Song} from '../core/song.ts';
 import {awaitsChoice, hash, mergeManifest, ownSong, parseManifest, same, songLocation} from './model.ts';
 import type {FileValue, MoveEntry, PersonalFile, SetlistLink, SongLink, UploadIntent} from '../core/sync-model.ts';
-import {emptyManifest, type Manifest, type Resolution, type SongConflict} from './state.ts';
+import {
+  emptyManifest,
+  type DeletedBookConflict,
+  type Manifest,
+  type Resolution,
+  type SetlistDecision,
+  type SongConflict,
+} from './state.ts';
 import {
   DeferredSync,
   failureCodes,
@@ -40,7 +47,7 @@ import {fetchImports, finishRemovals, importsPending, removeImports} from './sha
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
 type SongResolution = Extract<Resolution, {conflict: SongConflict}>;
-type BookResolution = Exclude<Resolution, SongResolution>;
+type BookResolution = Extract<Resolution, {conflict: DeletedBookConflict}>;
 type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
 
 /**
@@ -65,7 +72,8 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
   // The answer about content in a deleted songbook (#170), or a song conflict choice. The answer is
   // given at Synkroniser and is processed as Synkroniser.
   const answer = resolution?.conflict.kind === 'deleted-book' ? (resolution as BookResolution) : undefined,
-    songResolution = answer ? undefined : (resolution as SongResolution | undefined);
+    setlistResolution = resolution?.conflict.kind === 'setlist' ? (resolution as SetlistDecision) : undefined,
+    songResolution = answer || setlistResolution ? undefined : (resolution as SongResolution | undefined);
   if (answer) manual = true;
   s.manualRecovery = manual;
   await s.start();
@@ -128,7 +136,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) await followLinks(s, merged);
     const trashed = await trashFiles(s, merged);
     const moved = await moveSetlists(s, merged);
-    complete = (await uploadSetlists(s, merged, manual)) && complete;
+    complete = (await uploadSetlists(s, merged, manual, setlistResolution)) && complete;
     await linkSetlists(s, merged, local, base, trashed || moved);
     complete = (await settleNamespace(s, merged)) && complete;
     await clearReceipts(s, merged);

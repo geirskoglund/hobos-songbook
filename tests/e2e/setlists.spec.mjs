@@ -1683,3 +1683,73 @@ test('#167: deleting a setlist moves its file to the songbook’s Deleted, and t
   expect(Object.values(library.deletedSetlists ?? {}).map(mark => mark.fileId)).toEqual([id]);
   expect(Object.keys(library.setlists ?? {})).toEqual([]);
 });
+
+/**
+ * #134: Øving is uploaded, then changed in Dropbox to «Fra Dropbox» and here to «Lokal». Answers with
+ * the conflict dialog, opened by Synkroniser.
+ */
+async function setlistConflict(page, context) {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    file = () => JSON.parse(mock.find(path).text);
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await expect.poll(() => mock.find(path) && file().name).toBe('Øving');
+  mock.put(path, JSON.stringify({...file(), name: 'Fra Dropbox'}));
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Lokal');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  return {mock, file, dialog};
+}
+
+test('#134: Synkroniser opens the setlist conflict, Escape postpones it, and Lokal versjon writes the app’s version', async ({
+  page,
+  context,
+}) => {
+  const {file, dialog} = await setlistConflict(page, context);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(
+    'Setlisten "Lokal" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?',
+  );
+  await expect(dialog.getByRole('heading', {name: 'Synkroniseringskonflikt'})).toBeFocused();
+  await expect(dialog.locator('.dialog-footer button')).toHaveText(['Lokal versjon', 'Dropbox']);
+  await expect(dialog.getByRole('button')).toHaveCount(2);
+  // Built as the personal conflict: Dropbox is the primary button.
+  await expect(dialog.getByRole('button', {name: 'Dropbox', exact: true})).toHaveClass('primary');
+  await expect(dialog.getByRole('button', {name: 'Lokal versjon', exact: true})).toHaveClass('secondary');
+  // Enter decides nothing; Escape postpones without a change.
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  expect(file().name).toBe('Fra Dropbox');
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => file().name).toBe('Lokal');
+  await goSetlists(page);
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText([/^Lokal/]);
+});
+
+test('#134: Dropbox in the setlist conflict gives the overview the name from Dropbox', async ({page, context}) => {
+  const {file, dialog} = await setlistConflict(page, context);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', {name: 'Dropbox', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  expect(file().name).toBe('Fra Dropbox');
+  await goSetlists(page);
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText([/^Fra Dropbox/]);
+});

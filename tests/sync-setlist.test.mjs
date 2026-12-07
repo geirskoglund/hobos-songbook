@@ -322,13 +322,15 @@ test('#165 5: a deleted song does not remove a setlist conflict, also with the s
   assert.equal(state.conflicts[0].setlistId, 'one');
 });
 
-test('#165 6: a setlist conflict opens no dialog before #134; a song conflict behind it opens as before', async () => {
+test('#134 8: song and setlist conflicts open one at a time, in the order they stand in the list', async () => {
   const {f} = await songAndSetlistConflict();
-  const setlistFirst = [...f.data.state.conflicts].sort((a, b) =>
-    a.kind === 'setlist' ? -1 : b.kind === 'setlist' ? 1 : 0,
-  );
-  assert.equal(offeredConflict(setlistFirst)?.kind, 'content');
-  assert.equal(offeredConflict(setlistFirst.filter(conflict => conflict.kind === 'setlist')), undefined);
+  const song = f.data.state.conflicts.find(conflict => conflict.kind === 'content'),
+    setlist = f.data.state.conflicts.find(conflict => conflict.kind === 'setlist');
+  for (const manual of [false, true]) {
+    assert.equal(offeredConflict([setlist, song], manual), setlist);
+    assert.equal(offeredConflict([song, setlist], manual), song);
+    assert.equal(offeredConflict([setlist], manual), setlist);
+  }
 });
 
 test('#170 8: a post for a deleted songbook opens its dialog after the song conflicts in the list, and alone', async () => {
@@ -336,10 +338,9 @@ test('#170 8: a post for a deleted songbook opens its dialog after the song conf
   const post = {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: ['two'], setlists: ['sl']};
   assert.equal(offeredConflict([...f.data.state.conflicts, post], true)?.kind, 'content');
   assert.equal(offeredConflict([post], true), post);
-  assert.equal(
-    offeredConflict([f.data.state.conflicts.find(conflict => conflict.kind === 'setlist'), post], true),
-    post,
-  );
+  // A setlist conflict opens before the post too (#134).
+  const setlist = f.data.state.conflicts.find(conflict => conflict.kind === 'setlist');
+  assert.equal(offeredConflict([setlist, post], true), setlist);
   // After an automatic run, the question waits for Synkroniser (#170, F1).
   assert.equal(offeredConflict([post]), undefined);
 });
@@ -2495,3 +2496,166 @@ test('#169 6: without a current target, a setlist B adds in a songbook A has del
   assert.deepEqual(privateFiles(a), []);
   assert.equal((await libraryOf(a)).setlists?.['b-list'], undefined);
 });
+
+// #134: brukerens valg i konfliktdialogen for en setliste.
+/** Runs B against A's Dropbox, with the user's choice for a conflict when one is given. */
+const runOn = (device, cloud, manual = true, resolution) =>
+  syncEngine(device.storage, cloud.files, 'account', {valid: () => true, changed() {}}).run(manual, resolution);
+/** B has fetched the setlist, A changes its name and uploads, B changes it to something else: one conflict. */
+async function setlistConflict() {
+  const {a, b} = await twoDevices();
+  await runOn(b, a);
+  a.change(d => (d.setlists[0].name = 'Fra A'));
+  await a.run(false);
+  b.change(d => (d.setlists[0].name = 'Fra B'));
+  const state = await runOn(b, a);
+  assert.equal(state.conflicts.length, 1);
+  assert.equal(state.conflicts[0].kind, 'setlist');
+  return {a, b, conflict: structuredClone(state.conflicts[0])};
+}
+/** The revisions setlist files were written with. */
+function writesOf(cloud) {
+  const writes = [],
+    write = cloud.files.write;
+  cloud.files.write = async (path, text, rev) => {
+    if (path.endsWith('.setlist')) writes.push({path, rev});
+    return write(path, text, rev);
+  };
+  return writes;
+}
+
+test('#134 1: Lokal versjon writes the version here with the revision the dialog showed, and A gets it', async () => {
+  const {a, b, conflict} = await setlistConflict();
+  const writes = writesOf(a);
+  const state = await runOn(b, a, true, {conflict, choice: 'local'});
+  assert.deepEqual(writes, [{path: uploadedPath, rev: conflict.rev}]);
+  const file = JSON.parse((await a.files.read(uploadedPath)).text);
+  assert.equal(file.name, 'Fra B');
+  assert.deepEqual(state.conflicts, []);
+  assert.deepEqual(state.setlists.sl.base, conflict.local);
+  assert.equal(state.setlists.sl.base.name, 'Fra B');
+  assert.equal(state.pending, false);
+  await a.run(true);
+  assert.equal(a.data.setlists[0].name, 'Fra B');
+});
+
+test('#134 2: Dropbox gives B the version in Dropbox, and the file is left as it is', async () => {
+  const {a, b, conflict} = await setlistConflict();
+  const before = await a.files.read(uploadedPath),
+    writes = writesOf(a);
+  const state = await runOn(b, a, true, {conflict, choice: 'dropbox'});
+  assert.equal(b.data.setlists[0].name, 'Fra A');
+  assert.deepEqual(writes, []);
+  assert.equal((await a.files.read(uploadedPath)).rev, before.rev);
+  assert.equal(before.rev, conflict.rev);
+  assert.deepEqual(state.conflicts, []);
+  assert.equal(state.pending, false);
+});
+
+for (const changed of ['Dropbox', 'here'])
+  for (const choice of ['local', 'dropbox'])
+    test(`#134 3: ${choice} applies only to the versions the dialog showed; changed again ${changed}, nothing is overwritten`, async () => {
+      const {a, b, conflict} = await setlistConflict();
+      if (changed === 'Dropbox') {
+        a.change(d => (d.setlists[0].name = 'Igjen fra A'));
+        await a.run(false);
+      } else b.change(d => (d.setlists[0].name = 'Igjen fra B'));
+      const remote = await a.files.read(uploadedPath),
+        local = structuredClone(b.data.setlists),
+        writes = writesOf(a);
+      const state = await runOn(b, a, true, {conflict, choice});
+      assert.deepEqual(writes, []);
+      assert.equal((await a.files.read(uploadedPath)).rev, remote.rev);
+      assert.deepEqual(b.data.setlists, local);
+      assert.equal(state.decisions['sl:setlist'], undefined);
+      assert.deepEqual(Object.keys(state.decisions), []);
+      assert.equal(state.pending, true);
+      await assertOneSetlistConflict(state, b, a);
+      assert.notDeepEqual(state.conflicts[0], conflict);
+    });
+
+for (const choice of ['local', 'dropbox'])
+  test(`#134 4: ${choice} is stored before anything is written, and the next run carries it out once`, async () => {
+    const {a, b, conflict} = await setlistConflict();
+    const writes = writesOf(a);
+    // The run stops after the choice is stored: at the write, or at the read of the file to fetch.
+    const method = choice === 'local' ? 'write' : 'read',
+      original = a.files[method];
+    a.files[method] = async (path, ...rest) => {
+      if (String(path).endsWith('.setlist') || path === conflict.rev || path === b.data.state.setlists.sl.fileId) {
+        a.files[method] = original;
+        throw Error('avbrutt');
+      }
+      return original(path, ...rest);
+    };
+    await assert.rejects(runOn(b, a, true, {conflict, choice}), /avbrutt/);
+    assert.equal(a.files[method], original);
+    assert.deepEqual(b.data.state.decisions['sl:setlist'], {conflict, choice});
+    assert.deepEqual(writes, []);
+    const state = await runOn(b, a, false);
+    const expected = choice === 'local' ? 'Fra B' : 'Fra A';
+    assert.equal(b.data.setlists[0].name, expected);
+    assert.equal(JSON.parse((await a.files.read(uploadedPath)).text).name, expected);
+    assert.deepEqual(writes, choice === 'local' ? [{path: uploadedPath, rev: conflict.rev}] : []);
+    assert.deepEqual(state.conflicts, []);
+    assert.deepEqual(state.decisions, {});
+    assert.equal(state.pending, false);
+    await runOn(b, a, false);
+    assert.deepEqual(writes.length, choice === 'local' ? 1 : 0);
+  });
+
+test('#134 5: without an answer both versions stand and the post stays; other setlists and songs are synced', async () => {
+  const {a, b, conflict} = await setlistConflict();
+  a.change(d => d.setlists.push(setlist('to', 'To'), setlist('tre', 'Tre')));
+  await a.run(false);
+  await runOn(b, a);
+  assert.deepEqual(b.data.setlists.map(x => x.name).sort(), ['Fra B', 'To', 'Tre']);
+  const remote = await a.files.read(uploadedPath);
+  // In the same run: a setlist and a song changed here, and another setlist changed on A.
+  b.change(d => {
+    d.setlists.find(x => x.id === 'to').name = 'To fra B';
+    d.songs[0].original = '{t: En sang}\n[C]Fra B';
+  });
+  a.change(d => (d.setlists.find(x => x.id === 'tre').name = 'Tre fra A'));
+  await a.run(false);
+  for (let i = 0; i < 2; i++) {
+    const state = await runOn(b, a);
+    assert.equal(b.data.setlists.find(x => x.id === 'sl').name, 'Fra B');
+    assert.equal((await a.files.read(uploadedPath)).rev, remote.rev);
+    assert.deepEqual(state.conflicts, [conflict]);
+    assert.equal(state.pending, true);
+  }
+  assert.equal(JSON.parse((await a.files.read('/Songbooks/Standard/Private/To.setlist')).text).name, 'To fra B');
+  const songPath = a.data.state.manifest.songs.one.path;
+  assert.equal((await a.files.read(songPath)).text, '{t: En sang}\n[C]Fra B');
+  assert.equal(b.data.setlists.find(x => x.id === 'tre').name, 'Tre fra A');
+});
+
+for (const choice of ['local', 'dropbox'])
+  test(`#134 6: a conflict from the first connection is settled with ${choice} as any other`, async () => {
+    const {a, b} = await twoDevices();
+    b.change(d => d.setlists.push({...setlist(), name: 'Lokal', items: []}));
+    let state = await runOn(b, a);
+    assert.equal(state.setlists.sl.base, undefined);
+    const [conflict] = structuredClone(state.conflicts),
+      before = await a.files.read(uploadedPath),
+      writes = writesOf(a);
+    assert.equal(conflict.kind, 'setlist');
+    state = await runOn(b, a, true, {conflict, choice});
+    const file = await a.files.read(uploadedPath);
+    if (choice === 'local') {
+      assert.deepEqual(writes, [{path: uploadedPath, rev: conflict.rev}]);
+      assert.equal(JSON.parse(file.text).name, 'Lokal');
+      assert.deepEqual(state.setlists.sl.base, conflict.local);
+    } else {
+      assert.deepEqual(writes, []);
+      assert.equal(file.rev, before.rev);
+      assert.equal(b.data.setlists[0].name, 'Øving');
+      assert.equal(b.data.setlists[0].items.length, 3);
+    }
+    assert.deepEqual(state.conflicts, []);
+    assert.deepEqual(state.decisions, {});
+    assert.equal(state.pending, false);
+    await a.run(true);
+    assert.equal(a.data.setlists[0].name, choice === 'local' ? 'Lokal' : 'Øving');
+  });
