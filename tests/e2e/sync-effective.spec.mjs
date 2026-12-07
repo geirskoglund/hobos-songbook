@@ -1202,3 +1202,66 @@ test('#170 8: a postponed question opens again only at Synkroniser, not after an
   await page.locator('#dropbox-sync').click();
   await expect(dialog).toContainText(question);
 });
+
+/** #134: the song Alpha and the setlist Øving, each changed both in Dropbox and here. */
+async function songAndSetlistConflict(page, context, titles = ['Alpha']) {
+  const mock = await setup(page, context, titles);
+  const setlistPath = '/Songbooks/Standard/Private/Øving.setlist';
+  const putSetlist = name =>
+    page.evaluate(
+      name =>
+        new Promise((resolve, reject) => {
+          const r = indexedDB.open('hobos-songbook-test');
+          r.onsuccess = () => {
+            const db = r.result,
+              tx = db.transaction(['setlists', 'sync'], 'readwrite'),
+              journal = tx.objectStore('sync').get('private-local-v1');
+            journal.onsuccess = () =>
+              tx.objectStore('sync').put({...journal.result, generation: journal.result.generation + 1});
+            tx.objectStore('setlists').put({id: 'liste', name, createdAt: 1, songbookId: 'standard', items: []});
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onabort = () => reject(tx.error);
+          };
+        }),
+      name,
+    );
+  await putSetlist('Øving');
+  await synchronize(page);
+  await expect.poll(() => Boolean(mock.find(setlistPath))).toBe(true);
+  const alpha = (await savedSongs(page)).find(s => s.title === 'Alpha'),
+    library = JSON.parse(mock.find('/.app/library.json').text);
+  mock.put(library.songs[alpha.id].path, '{t: Alpha}\nFra Dropbox');
+  mock.put(setlistPath, JSON.stringify({...JSON.parse(mock.find(setlistPath).text), name: 'Fra Dropbox'}));
+  await mutate(page, {originals: [alpha.id]}, false);
+  await putSetlist('Lokal');
+  return {mock, alpha, setlistFile: () => JSON.parse(mock.find(setlistPath).text)};
+}
+const songText = 'Sangen "Alpha" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?',
+  setlistText = 'Setlisten "Lokal" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?';
+
+test('#134: Synkroniser opens a song conflict and a setlist conflict one at a time, in the order of the list', async ({
+  page,
+  context,
+}) => {
+  const {setlistFile} = await songAndSetlistConflict(page, context);
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toHaveCount(1);
+  await expect(dialog).toContainText(songText);
+  expect(account(await state(page)).conflicts.map(c => c.kind)).toEqual(['content', 'setlist']);
+  await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
+  // The next conflict in the list opens after the first is decided.
+  await expect(dialog).toContainText(setlistText);
+  await expect(dialog).toHaveCount(1);
+  // A click outside postpones the setlist conflict without a change.
+  await page.mouse.click(2, page.viewportSize().height - 2);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  expect(setlistFile().name).toBe('Fra Dropbox');
+  expect(account(await state(page)).conflicts.map(c => c.kind)).toEqual(['setlist']);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toContainText(setlistText);
+});

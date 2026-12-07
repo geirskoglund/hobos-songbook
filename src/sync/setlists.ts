@@ -144,8 +144,17 @@ const conflictOf = (s: SyncSession, id: string) =>
   s.state.conflicts.find(
     (conflict): conflict is SetlistConflict => conflict.kind === 'setlist' && conflict.setlistId === id,
   );
-/** Fjerner setlistens konflikt fra sangenes konfliktliste. Sangkonfliktene står. */
+/**
+ * Fjerner setlistens konflikt fra sangenes konfliktliste, og et lagret valg for den (#134), som for
+ * sanger. Sangkonfliktene står.
+ */
 function dropConflict(s: SyncSession, id: string) {
+  const changed = dropPost(s, id) || Boolean(s.state.decisions[decisionKey(id)]);
+  delete s.state.decisions[decisionKey(id)];
+  return changed;
+}
+/** Fjerner bare konfliktposten; planen beholder valget til det er utført. */
+function dropPost(s: SyncSession, id: string) {
   const kept = s.state.conflicts.filter(conflict => conflict.kind !== 'setlist' || conflict.setlistId !== id);
   const changed = kept.length !== s.state.conflicts.length;
   s.state.conflicts = kept;
@@ -182,9 +191,9 @@ async function remoteContent(
  * lastes opp med filens rev. En endring bare i Dropbox hentes ved Synkroniser og venter ellers, og en
  * endring begge steder, eller ulikt innhold uten grunnlag, blir en konflikt i sangenes konfliktliste.
  * Brukerens valg i konfliktdialogen (#134) lagres i `decisions` før noe skrives, og gjelder bare
- * versjonene dialogen viste: Lokal versjon lastes opp, Dropbox hentes. Dropbox avviser skrivingen når filen er endret siden den ble lest (409); da leses filen på nytt og
- * avgjøres igjen. En fil som er flyttet ut av setlistens sangbok siden listingen, venter. Svarer om
- * setlisten er ferdig.
+ * versjonene dialogen viste: Lokal versjon lastes opp, Dropbox hentes. Dropbox avviser skrivingen
+ * når filen er endret siden den ble lest (409); da leses filen på nytt og avgjøres igjen. En fil som
+ * er flyttet ut av setlistens sangbok siden listingen, venter. Svarer om setlisten er ferdig.
  */
 async function prepareSetlist(
   s: SyncSession,
@@ -198,11 +207,9 @@ async function prepareSetlist(
   const content = setlistContent(setlist),
     records = s.state.setlists!,
     key = decisionKey(setlist.id);
-  // The choice is stored before anything is written, so it survives an interruption.
-  if (resolution) {
-    s.state.decisions[key] = resolution;
-    await s.save();
-  }
+  // The choice is kept in decisions, and saved with the removal of the conflict before anything is
+  // written, so it survives an interruption.
+  if (resolution) s.state.decisions[key] = resolution;
   let entry: RemoteEntry | undefined = current;
   for (let tries = 0; tries < 2 && entry; tries++) {
     const remote = await remoteContent(s, setlist.id, record, record.base?.songbookId ?? setlist.songbookId, entry);
@@ -211,7 +218,6 @@ async function prepareSetlist(
     // A dialog choice belongs to the versions it showed, never to a later one (as prepareSong).
     if (decision && (decision.conflict.rev !== remote.rev || !same(decision.conflict.local, content))) {
       delete s.state.decisions[key];
-      await s.save();
       decision = undefined;
     }
     const choice = decision
@@ -222,7 +228,7 @@ async function prepareSetlist(
     if (choice === 'conflict') {
       const previous = conflictOf(s, setlist.id);
       if (previous?.rev === remote.rev && same(previous.local, content)) return false;
-      dropConflict(s, setlist.id);
+      dropPost(s, setlist.id);
       s.state.conflicts.push({
         kind: 'setlist',
         setlistId: setlist.id,
@@ -235,10 +241,9 @@ async function prepareSetlist(
       await s.save();
       return false;
     }
-    if (dropConflict(s, setlist.id)) await s.save();
+    if (dropPost(s, setlist.id)) await s.save();
     if (choice === 'same') {
       records[setlist.id] = {path: remote.path, fileId: record.fileId, rev: remote.rev, base: content};
-      delete s.state.decisions[key];
       await s.save();
       return true;
     }
@@ -606,15 +611,8 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
       continue;
     }
     complete =
-      (await prepareSetlist(
-        s,
-        merged,
-        setlist,
-        {...record, fileId: record.fileId!},
-        current,
-        manual,
-        resolution?.conflict.setlistId === setlist.id ? resolution : undefined,
-      )) && complete;
+      (await prepareSetlist(s, merged, setlist, {...record, fileId: record.fileId!}, current, manual, resolution)) &&
+      complete;
   }
   return complete;
 }

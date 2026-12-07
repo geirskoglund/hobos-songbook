@@ -2659,3 +2659,85 @@ for (const choice of ['local', 'dropbox'])
     await a.run(true);
     assert.equal(a.data.setlists[0].name, choice === 'local' ? 'Lokal' : 'Øving');
   });
+
+/** B answers Lokal versjon, and the run stops at the write: the choice is stored, nothing is written. */
+async function interruptedChoice() {
+  const {a, b, conflict} = await setlistConflict();
+  const write = a.files.write;
+  a.files.write = async (path, ...rest) => {
+    if (path.endsWith('.setlist')) {
+      a.files.write = write;
+      throw Error('avbrutt');
+    }
+    return write(path, ...rest);
+  };
+  await assert.rejects(runOn(b, a, true, {conflict, choice: 'local'}), /avbrutt/);
+  assert.ok(b.data.state.decisions['sl:setlist']);
+  return {a, b, conflict};
+}
+
+for (const where of ['B', 'A'])
+  test(`#134 funn 1: a stored choice goes when the setlist is deleted on ${where} before it is carried out`, async () => {
+    const {a, b} = await interruptedChoice();
+    if (where === 'B') b.change(d => (d.setlists = []));
+    else {
+      await a.run(true);
+      a.change(d => (d.setlists = []));
+      await a.run(false);
+    }
+    const state = await runOn(b, a);
+    assert.deepEqual(b.data.setlists, []);
+    assert.deepEqual(state.conflicts, []);
+    assert.deepEqual(state.decisions, {});
+    // The next automatic run rests: no call to Dropbox.
+    a.calls.length = 0;
+    await runOn(b, a, false);
+    assert.deepEqual(a.calls, []);
+  });
+
+for (const choice of ['local', 'dropbox'])
+  test(`#134 funn 2: ${choice} survives the app stopping at the write or read, without the failure handling saving`, async () => {
+    const {a, b, conflict} = await setlistConflict();
+    // The app stops: only what was saved before the call to Dropbox is left.
+    let stored;
+    const method = choice === 'local' ? 'write' : 'read',
+      original = a.files[method];
+    a.files[method] = async (path, ...rest) => {
+      if (String(path).endsWith('.setlist') || path === b.data.state.setlists.sl.fileId) {
+        a.files[method] = original;
+        stored = structuredClone(b.data);
+        throw Error('stoppet');
+      }
+      return original(path, ...rest);
+    };
+    await assert.rejects(runOn(b, a, true, {conflict, choice}), /stoppet/);
+    b.data = stored;
+    assert.deepEqual(b.data.state.decisions['sl:setlist'], {conflict, choice});
+    const state = await runOn(b, a, false);
+    const expected = choice === 'local' ? 'Fra B' : 'Fra A';
+    assert.equal(b.data.setlists[0].name, expected);
+    assert.equal(JSON.parse((await a.files.read(uploadedPath)).text).name, expected);
+    assert.deepEqual(state.conflicts, []);
+    assert.deepEqual(state.decisions, {});
+  });
+
+test('#134 funn 3: the answer for one setlist leaves another setlist in conflict alone', async () => {
+  const {a, b} = await twoDevices();
+  a.change(d => d.setlists.push(setlist('to', 'To')));
+  await a.run(false);
+  await runOn(b, a);
+  a.change(d => d.setlists.forEach(x => (x.name = `${x.name} fra A`)));
+  await a.run(false);
+  b.change(d => d.setlists.forEach(x => (x.name = `${x.name} fra B`)));
+  let state = await runOn(b, a);
+  assert.deepEqual(state.conflicts.map(c => c.setlistId).sort(), ['sl', 'to']);
+  const conflict = structuredClone(state.conflicts.find(c => c.setlistId === 'sl')),
+    other = structuredClone(state.conflicts.find(c => c.setlistId === 'to')),
+    otherFile = await a.files.read('/Songbooks/Standard/Private/To.setlist');
+  state = await runOn(b, a, true, {conflict, choice: 'dropbox'});
+  assert.equal(b.data.setlists.find(x => x.id === 'sl').name, 'Øving fra A');
+  assert.equal(b.data.setlists.find(x => x.id === 'to').name, 'To fra B');
+  assert.equal((await a.files.read('/Songbooks/Standard/Private/To.setlist')).rev, otherFile.rev);
+  assert.deepEqual(state.conflicts, [other]);
+  assert.deepEqual(state.decisions, {});
+});
