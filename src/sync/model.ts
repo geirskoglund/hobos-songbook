@@ -212,6 +212,31 @@ function logicalSetlist(setlist: SetlistLink | undefined) {
   return setlist && {id: setlist.id, songbookId: setlist.songbookId};
 }
 /**
+ * Gjeldende målbok for en slettet sangbok: målboken som er lagret med slettingen i biblioteket
+ * (#161). Er den også slettet, følges dens lagrede mål videre. Svarer undefined når kjeden ikke ender
+ * i en aktiv bok; da har boken ingen gjeldende målbok.
+ */
+export function storedTarget(library: Manifest, id: string) {
+  const seen = new Set<string>();
+  let book = library.books[id];
+  while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
+    seen.add(book.id);
+    const next = library.books[book.target];
+    if (next && !next.deleted) return book.target;
+    book = next;
+  }
+  return undefined;
+}
+/**
+ * En lokal sangkobling i en sangbok som er slettet i Dropbox, følger gjeldende målbok (#169). Uten
+ * gjeldende målbok svarer den undefined, og koblingen tas ikke med (#37 F57).
+ */
+function followTarget(remote: Manifest, link: SongLink) {
+  if (!remote.books[link.songbookId]?.deleted) return link;
+  const target = storedTarget(remote, link.songbookId);
+  return target ? {...link, songbookId: target} : undefined;
+}
+/**
  * Per-identity three-way merge; absence in a local snapshot never deletes remote identities.
  * Setlists merge as songs, but a setlist link in a deleted book does not stop the merge (#164).
  */
@@ -227,8 +252,10 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
     ['setlists', logicalSetlist],
   ] as const) {
     const entries: Record<string, unknown> = (result[kind] ??= {});
-    for (const [id, entry] of Object.entries(local[kind] ?? {})) {
-      if (kind === 'songs' && (deleted[id] || remote.books[(entry as SongLink).songbookId]?.deleted)) continue;
+    for (const [id, value] of Object.entries(local[kind] ?? {})) {
+      if (kind === 'songs' && deleted[id]) continue;
+      const entry = kind === 'songs' ? followTarget(remote, value as SongLink) : value;
+      if (!entry) continue;
       if (kind === 'setlists' && deletedSetlists[id]) continue;
       if (kind === 'books' && remote.books[id]?.deleted) continue;
       const previous = base[kind]?.[id],
@@ -260,11 +287,16 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
     names.set(key, book.id);
   }
   for (const song of Object.values(result.songs))
-    if (result.books[song.songbookId]?.deleted)
-      throw new SyncFailure(
-        {code: failureCodes.bookChanges, stage: 'sync.book-state'},
-        'En sangkobling peker på en slettet bok.',
-      );
+    if (result.books[song.songbookId]?.deleted) {
+      // Content of a deleted songbook follows its current target (#169).
+      const target = storedTarget(result, song.songbookId);
+      if (target) song.songbookId = target;
+      else
+        throw new SyncFailure(
+          {code: failureCodes.bookChanges, stage: 'sync.book-state'},
+          'En sangkobling peker på en slettet bok.',
+        );
+    }
   const fileIds = new Set<string>();
   for (const link of [...Object.values(result.songs), ...Object.values(result.setlists ?? {})])
     if (link.fileId) {

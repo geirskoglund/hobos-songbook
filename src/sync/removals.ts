@@ -1,4 +1,4 @@
-import {songLocation} from './model.ts';
+import {songLocation, storedTarget} from './model.ts';
 import type {BookLink, SongLink} from '../core/sync-model.ts';
 import type {Manifest} from './state.ts';
 import {pathKey} from './remote.ts';
@@ -66,6 +66,9 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
   const books = Object.values(knownBooks).map(book =>
     remote.books[book.id]?.deleted ? {...book, deleted: true} : book,
   );
+  // A songbook deleted without a current target takes its songs along (#37 F57). With a target, the
+  // songs follow it: the merge gives them the target, and the songs' mover moves the file (#169).
+  const gone = (id: string) => Boolean(remote.books[id]?.deleted) && !storedTarget(remote, id);
   for (const link of Object.values(knownSongs)) {
     if (remote.deletedSongs?.[link.id]) {
       delete remote.songs[link.id];
@@ -86,15 +89,15 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
         if (place.area === 'Shared' && !s.state.manifest.songs[link.id] && !s.state.library?.value.songs[link.id])
           s.state.held[link.id] = true;
         else remote.songs[link.id] = {...link, songbookId: place.book.id, path: entry.path};
-      } else if (remote.books[link.songbookId]?.deleted) deleteSong(remote, link);
+      } else if (gone(link.songbookId)) deleteSong(remote, link);
       else if (place.kind === 'removed') deleteSong(remote, link);
-      else s.state.held[link.id] = true;
-    } else if (remote.books[link.songbookId]?.deleted) deleteSong(remote, link);
+      else if (place.kind !== 'deleted' || gone(place.book.id)) s.state.held[link.id] = true;
+    } else if (gone(link.songbookId)) deleteSong(remote, link);
   }
-  for (const link of Object.values(remote.songs)) if (remote.books[link.songbookId]?.deleted) deleteSong(remote, link);
+  for (const link of Object.values(remote.songs)) if (gone(link.songbookId)) deleteSong(remote, link);
   // F57 covers membership, including offline imports never present in a manifest.
   for (const song of s.snapshot.songs)
-    if (remote.books[song.songbookId]?.deleted && !activeFiles.has(song.id)) {
+    if (gone(song.songbookId) && !activeFiles.has(song.id)) {
       deleteSong(remote, {
         ...s.state.reservations[song.id],
         id: song.id,

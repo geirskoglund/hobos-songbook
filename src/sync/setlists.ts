@@ -1,7 +1,7 @@
 import {fallbackSongbook, type Setlist} from '../domain/setlist.ts';
 import type {FileValue, MoveEntry, RemoteEntry, SetlistLink} from '../core/sync-model.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
-import {direction, same, validId} from './model.ts';
+import {direction, same, storedTarget, validId} from './model.ts';
 import {pathKey} from './remote.ts';
 import {filePlacement} from './removals.ts';
 import {numberedPath, setlistFilename} from './filenames.ts';
@@ -503,7 +503,8 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
       if (dropConflict(s, setlist.id)) await s.save();
       continue;
     }
-    const folder = privateFolder(s, merged, setlist.songbookId);
+    // A setlist in a songbook deleted elsewhere gets its file in the current target, as a song (#169).
+    const folder = privateFolder(s, merged, storedTarget(merged, setlist.songbookId) ?? setlist.songbookId);
     if (!folder) {
       complete = false;
       continue;
@@ -727,21 +728,6 @@ export async function discoverSetlists(s: SyncSession, merged: Manifest) {
 
 const active = (merged: Manifest, id: string | undefined) =>
   Boolean(id && merged.books[id] && !merged.books[id].deleted);
-
-/**
- * Målboken som er lagret med slettingen av boken i biblioteket (#161). Er den også slettet, følges
- * dens lagrede mål videre. Svarer undefined når kjeden ikke ender i en aktiv bok.
- */
-function storedTarget(library: Manifest, id: string) {
-  const seen = new Set<string>();
-  let book = library.books[id];
-  while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
-    seen.add(book.id);
-    if (active(library, book.target)) return book.target;
-    book = library.books[book.target];
-  }
-  return undefined;
-}
 
 /**
  * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). Sangene og

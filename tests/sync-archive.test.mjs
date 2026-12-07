@@ -4,6 +4,8 @@ import {fixture, song} from './sync-fixture.mjs';
 import {syncEngine} from '../src/sync/engine.ts';
 import {BatchStatusUnconfirmed, RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {archiveBooks} from '../src/sync/archive.ts';
+import {mergeManifest} from '../src/sync/model.ts';
+import {emptyManifest} from '../src/sync/state.ts';
 
 async function run(f, files = f.files, manual = true) {
   for (let i = 0; i < 5; i++)
@@ -710,4 +712,151 @@ test('#168 9: a setlist file without a link does not hold the archiving back, an
   assert.equal(w.moves.length, 1);
   assert.equal(w.manifest.books.band.archive.done, true);
   assert.equal(w.find('id:file').path, `${w.manifest.books.band.archive.path}/Private/Øving.setlist`);
+});
+
+// #169: innhold i en slettet sangbok følger gjeldende målbok. Oppskriftene S1 og S2 i #171.
+const syncOn = (device, cloud, manual = true) =>
+  syncEngine(device.storage, cloud.files, 'account', {valid: () => true, changed() {}}).run(manual);
+async function settle(device, cloud = device, manual = true) {
+  for (let i = 0; ; i++)
+    try {
+      return await syncOn(device, cloud, manual);
+    } catch (error) {
+      if (!(error instanceof RetrySync) || i === 4) throw error;
+    }
+}
+/** A with the songbooks Standard and Band, and B connected to the same Dropbox. */
+async function devices() {
+  const a = fixture();
+  a.change(d => d.songbooks.push({id: 'band', name: 'Band'}));
+  await settle(a);
+  const b = fixture();
+  b.change(d => {
+    d.songs = [song('b-one')];
+    d.personal = [{songId: 'b-one', version: 3, chorus: {}, capo: 2}];
+  });
+  await settle(b, a);
+  return {a, b};
+}
+const newSong = book => ({
+  ...song('b-two', book, '{t: To}\n[C]To'),
+  origin: {kind: 'local', filename: 'to.txt', importedAt: '2026-01-02'},
+});
+/**
+ * A deletes Band as the dialog does, with Standard as the stored target (#161). Without `stored`, the
+ * deletion is journaled as before #161, without a target.
+ */
+const deleteBandOn = (a, stored = true) =>
+  a.change(d => {
+    d.songbooks = d.songbooks.filter(x => x.id !== 'band');
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true, ...(stored ? {target: 'standard'} : {})};
+  });
+const bookOf = (f, name) => f.data.songbooks.find(book => book.name === name)?.id;
+
+test('#169 1: a song B uploaded in a songbook A deletes follows the stored target, with the same file', async () => {
+  const {a, b} = await devices();
+  b.change(d => d.songs.push(newSong(bookOf(b, 'Band'))));
+  await settle(b, a, false);
+  const uploaded = manifest(a).songs['b-two'];
+  assert.ok(uploaded?.fileId);
+  deleteBandOn(a);
+  const state = await settle(a);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  const link = manifest(a).songs['b-two'];
+  assert.equal(link.songbookId, 'standard');
+  const file = [...a.entries.values()].find(entry => entry.id === uploaded.fileId);
+  assert.match(file.path, /^\/Songbooks\/Standard\/Private\/[^/]+\.cho$/);
+  assert.equal(link.fileId, uploaded.fileId);
+  assert.equal(manifest(a).books.band.archive?.done, true);
+  await settle(b, a);
+  assert.equal(b.data.songs.find(x => x.id === 'b-two').songbookId, bookOf(b, 'Standard'));
+});
+
+test('#169 3: a song B adds in a songbook A has deleted follows the stored target and is never deleted', async () => {
+  const {a, b} = await devices();
+  deleteBandOn(a);
+  await settle(a);
+  b.change(d => d.songs.push(newSong(bookOf(b, 'Band'))));
+  await settle(b, a, false);
+  assert.ok(b.data.songs.some(x => x.id === 'b-two'));
+  const state = await settle(b, a);
+  assert.equal(state.failure, undefined);
+  assert.equal(b.data.songs.find(x => x.id === 'b-two').songbookId, bookOf(b, 'Standard'));
+  const link = manifest(a).songs['b-two'];
+  assert.equal(link.songbookId, 'standard');
+  const file = [...a.entries.values()].find(entry => entry.id === link.fileId);
+  assert.match(file.path, /^\/Songbooks\/Standard\/Private\/[^/]+\.cho$/);
+  assert.equal(manifest(a).deletedSongs?.['b-two'], undefined);
+});
+
+test('#169 6: without a current target, a song B uploaded in a songbook A deletes stops the merge as before', async () => {
+  const {a, b} = await devices();
+  b.change(d => d.songs.push(newSong(bookOf(b, 'Band'))));
+  await settle(b, a, false);
+  deleteBandOn(a, false);
+  await assert.rejects(
+    settle(a),
+    error =>
+      error instanceof SyncFailure &&
+      error.info.code === failureCodes.bookChanges &&
+      error.message === 'En sangkobling peker på en slettet bok.',
+  );
+});
+
+test('#169 6: without a current target, a song B adds in a songbook A has deleted is deleted as before (F57)', async () => {
+  const {a, b} = await devices();
+  deleteBandOn(a, false);
+  await settle(a);
+  b.change(d => d.songs.push(newSong(bookOf(b, 'Band'))));
+  await settle(b, a, false);
+  assert.ok(b.data.songs.some(x => x.id === 'b-two'));
+  await settle(b, a);
+  assert.equal(
+    b.data.songs.some(x => x.id === 'b-two'),
+    false,
+  );
+  assert.ok(manifest(a).deletedSongs['b-two']);
+});
+
+// #169 7: flettingen gir en sangkobling i en slettet sangbok gjeldende målbok, og stopper bare uten.
+function deletedBand(target) {
+  const library = () => {
+    const value = emptyManifest();
+    value.books.standard = {id: 'standard', name: 'Standard', path: '/Songbooks/Standard'};
+    value.books.band = {id: 'band', name: 'Band', path: '/Songbooks/Band'};
+    return value;
+  };
+  const sides = {base: library(), local: library(), remote: library()};
+  sides.remote.books.band = {...sides.remote.books.band, deleted: true, ...(target ? {target} : {})};
+  return sides;
+}
+const bandSong = {
+  id: 'two',
+  songbookId: 'band',
+  origin: {kind: 'local', filename: 'to.txt', importedAt: ''},
+  path: '/Songbooks/Band/Private/to.cho',
+  fileId: 'id:two',
+};
+for (const side of ['remote', 'local'])
+  test(`#169 7: a song link (${side}) in a deleted songbook with a current target gets the target, and the merge does not stop`, () => {
+    const sides = deletedBand('standard');
+    sides[side].songs = {two: structuredClone(bandSong)};
+    const merged = mergeManifest(sides.base, sides.local, sides.remote);
+    assert.equal(merged.songs.two.songbookId, 'standard');
+    assert.equal(merged.songs.two.fileId, 'id:two');
+  });
+
+test('#169 7: a song link in a deleted songbook without a current target stops the merge with SYNC-016 as before', () => {
+  for (const target of [undefined, 'finnes-ikke']) {
+    const sides = deletedBand(target);
+    sides.remote.songs = {two: structuredClone(bandSong)};
+    assert.throws(
+      () => mergeManifest(sides.base, sides.local, sides.remote),
+      error =>
+        error instanceof SyncFailure &&
+        error.info.code === failureCodes.bookChanges &&
+        error.message === 'En sangkobling peker på en slettet bok.',
+    );
+  }
 });

@@ -2296,3 +2296,115 @@ test('#164 2c: a setlist link is rejected when the songbook is an inherited obje
   for (const songbookId of ['constructor', '__proto__', 'toString'])
     rejectsLibrary(libraryText({setlists: {sl: setlistLink({songbookId})}}));
 });
+
+// #169: innhold i en slettet sangbok følger gjeldende målbok. Oppskriftene S1 og S2 i #171.
+/**
+ * A with the songbooks Standard and Band, and B connected to the same Dropbox. Alfa is the fallback
+ * book (first by name), so a setlist that ends in Standard got its book from the stored target.
+ */
+async function devices({gamma = false} = {}) {
+  const a = fixture();
+  a.change(d => {
+    d.songbooks.push({id: 'alfa', name: 'Alfa'}, {id: 'band', name: 'Band'});
+    if (gamma) d.songbooks.push({id: 'gamma', name: 'Gamma'});
+  });
+  await settle(a);
+  const b = fixture();
+  b.change(d => {
+    d.songs = [song('b-one')];
+    d.personal = [{songId: 'b-one', version: 3, chorus: {}, capo: 2}];
+  });
+  await settle(b, a);
+  return {a, b};
+}
+/** A deletes Band as the dialog does, with Standard as the stored target (#161). */
+const deleteBandOn = a =>
+  a.change(d => {
+    d.songbooks = d.songbooks.filter(x => x.id !== 'band');
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true, target: 'standard'};
+  });
+const addSetlistOn = (b, id = 'b-list', name = 'Fra B') =>
+  b.change(d => d.setlists.push({...setlist(id, name), songbookId: bookId(b, 'Band'), items: []}));
+
+test('#169 2: a setlist B uploaded in a songbook A deletes follows the stored target, with the same file', async () => {
+  const {a, b} = await devices();
+  addSetlistOn(b);
+  await settle(b, a, false);
+  const uploaded = (await libraryOf(a)).setlists['b-list'];
+  assert.ok(uploaded?.fileId);
+  deleteBandOn(a);
+  const state = await settle(a);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  const library = await libraryOf(a);
+  assert.equal(library.setlists['b-list'].songbookId, 'standard');
+  assert.equal(library.setlists['b-list'].fileId, uploaded.fileId);
+  const file = [...a.entries.values()].find(entry => entry.id === uploaded.fileId);
+  assert.equal(file.path, '/Songbooks/Standard/Private/Fra B.setlist');
+  assert.equal(library.books.band.archive?.done, true);
+  await settle(b, a);
+  assert.equal(b.data.setlists.find(x => x.id === 'b-list').songbookId, bookId(b, 'Standard'));
+});
+
+test('#169 4: a setlist B adds in a songbook A has deleted follows the stored target and is never deleted', async () => {
+  const {a, b} = await devices();
+  deleteBandOn(a);
+  await settle(a);
+  addSetlistOn(b);
+  await settle(b, a, false);
+  assert.ok(b.data.setlists.some(x => x.id === 'b-list'));
+  const state = await settle(b, a);
+  assert.equal(state.failure, undefined);
+  assert.equal(b.data.setlists.find(x => x.id === 'b-list').songbookId, bookId(b, 'Standard'));
+  const library = await libraryOf(a);
+  assert.equal(library.setlists['b-list'].songbookId, 'standard');
+  const file = [...a.entries.values()].find(entry => entry.id === library.setlists['b-list'].fileId);
+  assert.equal(file.path, '/Songbooks/Standard/Private/Fra B.setlist');
+  assert.equal(library.deletedSetlists?.['b-list'], undefined);
+});
+
+test('#169 5: content B adds in Band ends in Standard when Band went to Gamma and Gamma to Standard', async () => {
+  const {a, b} = await devices({gamma: true});
+  a.change(d => {
+    d.songbooks = d.songbooks.filter(x => x.id !== 'band' && x.id !== 'gamma');
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true, target: 'gamma'};
+    d.journal.deletedBooks.gamma = {id: 'gamma', name: 'Gamma', deleted: true, target: 'standard'};
+  });
+  await settle(a);
+  addSetlistOn(b);
+  b.change(d =>
+    d.songs.push({
+      ...song('b-two', bookId(b, 'Band'), '{t: To}\n[C]To'),
+      origin: {kind: 'local', filename: 'to.txt', importedAt: '2026-01-02'},
+    }),
+  );
+  await settle(b, a, false);
+  const state = await settle(b, a);
+  assert.equal(state.failure, undefined);
+  const standard = bookId(b, 'Standard');
+  assert.equal(b.data.songs.find(x => x.id === 'b-two').songbookId, standard);
+  assert.equal(b.data.setlists.find(x => x.id === 'b-list').songbookId, standard);
+  const library = await libraryOf(a);
+  assert.equal(library.songs['b-two'].songbookId, 'standard');
+  assert.equal(library.setlists['b-list'].songbookId, 'standard');
+  const file = id => [...a.entries.values()].find(entry => entry.id === id).path;
+  assert.match(file(library.songs['b-two'].fileId), /^\/Songbooks\/Standard\/Private\/[^/]+\.cho$/);
+  assert.equal(file(library.setlists['b-list'].fileId), '/Songbooks/Standard/Private/Fra B.setlist');
+  assert.equal(library.deletedSongs?.['b-two'], undefined);
+  assert.equal(library.deletedSetlists?.['b-list'], undefined);
+});
+
+test('#169 6: without a current target, a setlist B adds in a songbook A has deleted gets no file, as before', async () => {
+  const {a, b} = await devices();
+  a.change(d => {
+    d.songbooks = d.songbooks.filter(x => x.id !== 'band');
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true};
+  });
+  await settle(a);
+  addSetlistOn(b);
+  await settle(b, a, false);
+  await settle(b, a);
+  assert.ok(b.data.setlists.some(x => x.id === 'b-list'));
+  assert.deepEqual(privateFiles(a), []);
+  assert.equal((await libraryOf(a)).setlists?.['b-list'], undefined);
+});
