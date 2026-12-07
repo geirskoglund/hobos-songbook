@@ -341,7 +341,7 @@ export function syncController(
       await refresh();
       const user = account();
       if (!user || Object.keys((await syncStore.status()).journal.sessions).length) return;
-      const conflict = state && offeredConflict(state.conflicts);
+      const conflict = state && offeredConflict(state.conflicts, manualIntent);
       if (!conflict) return;
       // The dialog shows the local songbooks: the deleted songbook is given by its local ID (#170).
       const bindings = state!.bindings?.books ?? {},

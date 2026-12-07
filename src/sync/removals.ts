@@ -153,6 +153,16 @@ export async function answerChoice(
     book.target = s.identities.wireId('books', choice.songbookId);
     return;
   }
+  // Content that never reached the library, in the book, with IDs the dialog showed: it leaves
+  // nothing behind and is removed on the device now. Uploaded content gets a deletion mark and is
+  // removed on the device as other deleted content, after the library is written.
+  const local = <T extends {id: string; songbookId: string}>(
+    items: T[],
+    ids: string[],
+    links?: Record<string, unknown>,
+  ) => items.filter(item => ids.includes(item.id) && item.songbookId === id && !links?.[item.id]).map(item => item.id);
+  const deleteSongs = local(s.snapshot.songs, conflict.songs, remote.songs),
+    deleteSetlists = local(s.snapshot.setlists, conflict.setlists, remote.setlists);
   for (const songId of conflict.songs) {
     const link = remote.songs[songId];
     if (link?.songbookId === id) deleteSong(remote, link);
@@ -163,14 +173,6 @@ export async function answerChoice(
     (remote.deletedSetlists ??= {})[setlistId] = {id: setlistId, fileId: link.fileId, songbookId: id};
     delete remote.setlists![setlistId];
   }
-  // Content that never reached the library leaves nothing behind: it is removed on the device.
-  const local = <T extends {id: string; songbookId: string}>(
-    items: T[],
-    ids: string[],
-    links?: Record<string, unknown>,
-  ) => items.filter(item => ids.includes(item.id) && item.songbookId === id && !links?.[item.id]).map(item => item.id);
-  const deleteSongs = local(s.snapshot.songs, conflict.songs, remote.songs),
-    deleteSetlists = local(s.snapshot.setlists, conflict.setlists, remote.setlists);
   if (!deleteSongs.length && !deleteSetlists.length) return;
   s.snapshot.songs = s.snapshot.songs.filter(song => !deleteSongs.includes(song.id));
   s.snapshot.setlists = s.snapshot.setlists.filter(setlist => !deleteSetlists.includes(setlist.id));

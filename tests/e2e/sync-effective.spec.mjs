@@ -1000,8 +1000,8 @@ test('#123: a sync that removes a song while a setlist row is dragged keeps the 
 
 // #170: spørsmålet om innhold i en slettet sangbok.
 /** A song and a setlist in Band, uploaded, and Band then deleted in Dropbox by another device without a target. */
-async function contentInDeletedBand(page, context) {
-  const mock = await setup(page, context, []);
+async function contentInDeletedBand(page, context, titles = []) {
+  const mock = await setup(page, context, titles);
   await page.evaluate(
     () =>
       new Promise((resolve, reject) => {
@@ -1082,6 +1082,9 @@ test('#170 11: the question about content in a deleted songbook can be postponed
   await expect(dialog.getByRole('heading', {name: 'Synkroniseringskonflikt'})).toBeFocused();
   const move = dialog.getByRole('button', {name: 'Flytt', exact: true});
   await expect(move).toBeDisabled();
+  // As in the other conflict dialogs, the footer has no icons.
+  await expect(dialog.locator('.dialog-footer button')).toHaveText(['Slett', 'Flytt']);
+  await expect(dialog.locator('.dialog-footer svg')).toHaveCount(0);
   await page.keyboard.press('Enter');
   await expect(dialog).toBeVisible();
   // Escape postpones; the next Synkroniser asks again.
@@ -1174,4 +1177,28 @@ test('#170 10: a songbook with another local ID than in Dropbox is still left ou
   await page.getByRole('option', {name: 'Standard', exact: true}).click();
   await dialog.getByRole('button', {name: 'Flytt', exact: true}).click();
   await expect.poll(() => library().books.band.target).toBe('standard');
+});
+
+test('#170 8: a postponed question opens again only at Synkroniser, not after an automatic run', async ({
+  page,
+  context,
+}) => {
+  const {mock} = await contentInDeletedBand(page, context, ['Alpha']);
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toContainText(question);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  // A change in another song is uploaded by an automatic run, which opens no question.
+  await editTitle(page, 'Alpha', 'Local Alpha');
+  const alpha = (await savedSongs(page)).find(song => song.title === 'Local Alpha');
+  const library = () => JSON.parse(mock.find('/.app/library.json').text);
+  await expect.poll(() => mock.find(library().songs[alpha.id].path)?.text).toContain('Local Alpha');
+  await expect(page.locator('#header-sync-status')).not.toHaveText('Synkroniserer…');
+  await page.waitForTimeout(500);
+  await expect(dialog).toHaveCount(0);
+  await syncPage(page);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toContainText(question);
 });

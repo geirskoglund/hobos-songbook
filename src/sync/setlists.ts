@@ -550,7 +550,6 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
       // Synkroniser: the setlist follows its new file to the target at once, as a song does (#170 2).
       if (manual && target) {
         const moved: Setlist = {...setlist, songbookId: target};
-        record.base = {...record.base!, songbookId: target};
         s.snapshot.setlists = s.snapshot.setlists.map(other => (other.id === moved.id ? moved : other));
         setlist = moved;
         content = setlistContent(moved);

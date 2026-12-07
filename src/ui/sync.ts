@@ -327,7 +327,7 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
         conflict.songbookId,
       );
       const footer = dialogFooter([
-        {id: 'delete', label: 'Slett', icon: 'slett', run: () => finish('delete')},
+        {id: 'delete', label: 'Slett', run: () => finish('delete')},
         {
           id: 'move',
           label: 'Flytt',

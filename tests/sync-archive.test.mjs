@@ -1327,6 +1327,9 @@ test('#170 2: content a third device never uploaded in Band follows the answer a
   const state = await settle(c, a);
   assert.equal(state.failure, undefined);
   assert.deepEqual(state.conflicts, []);
+  // The setlist's record follows it too, so nothing waits.
+  assert.equal(state.pending, false);
+  assert.equal(state.setlists['c-list'].base.songbookId, 'standard');
   const standard = bookOf(c, 'Standard');
   assert.equal(c.data.songs.find(x => x.id === 'c-three').songbookId, standard);
   assert.equal(c.data.setlists.find(x => x.id === 'c-list').songbookId, standard);
@@ -1401,10 +1404,11 @@ test('#170 4: the answer delete for content never uploaded removes it and the so
   assert.ok(!b.data.songs.some(x => x.id === 'b-two'));
   assert.ok(!b.data.setlists.some(x => x.id === 'b-list'));
   assert.equal(bookOf(b, 'Band'), undefined);
-  const added = [...a.entries.keys()].filter(
-    key => !before.has(key) && !key.startsWith('/.app/') && !key.startsWith('/deleted'),
+  // No new key anywhere, also under /.app/ and /Deleted.
+  assert.deepEqual(
+    [...a.entries.keys()].filter(key => !before.has(key)),
+    [],
   );
-  assert.deepEqual(added, []);
   assert.ok(![...a.entries.values()].some(entry => entry.text?.includes('{t: To}') || entry.text?.includes('Fra B')));
   const library = manifest(a);
   assert.equal(library.deletedSongs?.['b-two'], undefined);
@@ -1501,7 +1505,9 @@ test('#170 8: without an answer nothing is moved, deleted or marked, the post st
     assert.equal(library.deletedSetlists?.['b-list'], undefined);
     assert.equal(fileOf(a, song.fileId).path, song.path);
     assert.equal(fileOf(a, setlist.fileId).path, setlist.path);
-    assert.deepEqual(offeredConflict(state.conflicts), {
+    // An automatic run opens no question; Synkroniser does.
+    assert.equal(offeredConflict(state.conflicts), undefined);
+    assert.deepEqual(offeredConflict(state.conflicts, true), {
       kind: 'deleted-book',
       songbookId: 'band',
       name: 'Band',
@@ -1509,4 +1515,111 @@ test('#170 8: without an answer nothing is moved, deleted or marked, the post st
       setlists: ['b-list'],
     });
   }
+});
+
+test('#170 8: an answer given to an automatic run on the device that deleted the songbook is processed as at Synkroniser, without failure', async () => {
+  const {a, song, setlist} = await postOnA();
+  const conflict = posts(a.data.state)[0];
+  const state = await syncEngine(a.storage, a.files, 'account', {valid: () => true, changed() {}}).run(false, {
+    conflict,
+    choice: {songbookId: 'standard'},
+  });
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  assert.deepEqual(state.conflicts, []);
+  const library = manifest(a);
+  assert.equal(library.books.band.target, 'standard');
+  assert.equal(library.books.band.archive?.done, true);
+  assert.match(fileOf(a, song.fileId).path, /^\/Songbooks\/Standard\/Private\/[^/]+\.cho$/);
+  assert.equal(fileOf(a, setlist.fileId).path, '/Songbooks/Standard/Private/Fra B.setlist');
+});
+
+test('#170 1: a chosen songbook with another local ID than in Dropbox is stored as the target by its ID in Dropbox', async () => {
+  const a = fixture();
+  a.change(d => d.songbooks.push({id: 'band', name: 'Band'}, {id: 'gamma', name: 'Gamma'}));
+  await settle(a);
+  const b = fixture();
+  // B had its own Gamma before connecting; the first connection joins it with the one in Dropbox.
+  b.change(d => d.songbooks.push({id: 'b-gamma', name: 'Gamma'}));
+  await settle(b, a);
+  assert.equal(b.data.state.bindings?.books['b-gamma'], 'gamma');
+  b.change(d => {
+    d.songs.push(newSong(bookOf(b, 'Band')));
+    d.setlists.push(newSetlist(bookOf(b, 'Band')));
+  });
+  await settle(b, a, false);
+  deleteBandOn(a, false);
+  await syncOn(a, a);
+  assert.equal(posts(await settle(b, a)).length, 1);
+  await answer(b, a, {songbookId: 'b-gamma'});
+  const state = await settle(b, a);
+  assert.equal(manifest(a).books.band.target, 'gamma');
+  assert.deepEqual(state.conflicts, []);
+  assert.equal(b.data.songs.find(x => x.id === 'b-two').songbookId, 'b-gamma');
+});
+
+test('#170 5: the answer delete leaves content the dialog showed that has left Band since', async () => {
+  const {a, song, setlist} = await postOnA();
+  const shown = structuredClone(posts(a.data.state)[0]);
+  // Another device's Dropbox moves both files to Standard before the answer is processed.
+  await a.files.move(song.path, '/Songbooks/Standard/Private/to.cho');
+  await a.files.move(setlist.path, '/Songbooks/Standard/Private/Fra B.setlist');
+  const state = await answer(a, a, 'delete', shown);
+  assert.equal(state.failure, undefined);
+  const library = manifest(a);
+  assert.equal(library.deletedSongs?.['b-two'], undefined);
+  assert.equal(library.deletedSetlists?.['b-list'], undefined);
+  assert.equal(library.songs['b-two'].songbookId, 'standard');
+  assert.equal(library.setlists['b-list'].songbookId, 'standard');
+  assert.equal(fileOf(a, song.fileId).path, '/Songbooks/Standard/Private/to.cho');
+  assert.equal(fileOf(a, setlist.fileId).path, '/Songbooks/Standard/Private/Fra B.setlist');
+});
+
+test('#170 5: the answer delete leaves content never uploaded in Band that the dialog did not show', async () => {
+  const {a, b} = await addedInDeletedBand();
+  const shown = structuredClone(posts(await settle(b, a))[0]);
+  b.change(d =>
+    d.songs.push({
+      ...song('b-four', bookOf(b, 'Band'), '{t: Fire}\n[C]Fire'),
+      origin: {kind: 'local', filename: 'fire.txt', importedAt: '2026-01-04'},
+    }),
+  );
+  const state = await answer(b, a, 'delete', shown);
+  assert.ok(!b.data.songs.some(x => x.id === 'b-two'));
+  assert.ok(!b.data.setlists.some(x => x.id === 'b-list'));
+  assert.equal(b.data.songs.find(x => x.id === 'b-four')?.songbookId, bookOf(b, 'Band'));
+  assert.deepEqual(posts(state), [
+    {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: ['b-four'], setlists: []},
+  ]);
+});
+
+test('#170 5: the answer delete leaves content never uploaded that the dialog showed and that has left Band since', async () => {
+  const {a, b} = await addedInDeletedBand();
+  const shown = structuredClone(posts(await settle(b, a))[0]);
+  b.change(d => {
+    d.songs.find(x => x.id === 'b-two').songbookId = bookOf(b, 'Standard');
+    d.setlists.find(x => x.id === 'b-list').songbookId = bookOf(b, 'Standard');
+  });
+  await answer(b, a, 'delete', shown);
+  assert.equal(b.data.songs.find(x => x.id === 'b-two')?.songbookId, bookOf(b, 'Standard'));
+  assert.equal(b.data.setlists.find(x => x.id === 'b-list')?.songbookId, bookOf(b, 'Standard'));
+});
+
+test('#170 5: uploaded content the answer delete marks is removed on the device after the library is written, not before', async () => {
+  const {a, b} = await postOnA();
+  const shown = structuredClone(posts(await settle(b, a))[0]);
+  const write = a.files.write;
+  a.files.write = async (path, text, rev) => {
+    if (path === '/.app/library.json')
+      throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.upload'}, 'offline');
+    return write(path, text, rev);
+  };
+  await assert.rejects(answer(b, a, 'delete', shown));
+  a.files.write = write;
+  assert.ok(b.data.songs.some(x => x.id === 'b-two'));
+  assert.ok(b.data.setlists.some(x => x.id === 'b-list'));
+  await answer(b, a, 'delete', shown);
+  assert.ok(!b.data.songs.some(x => x.id === 'b-two'));
+  assert.ok(!b.data.setlists.some(x => x.id === 'b-list'));
+  assert.ok(manifest(a).deletedSongs['b-two'] && manifest(a).deletedSetlists['b-list']);
 });

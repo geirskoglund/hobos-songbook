@@ -62,10 +62,12 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 7. Fullfør arkivering og navneendringer.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
-  s.manualRecovery = manual;
-  // The answer about content in a deleted songbook (#170), or a song conflict choice.
+  // The answer about content in a deleted songbook (#170), or a song conflict choice. The answer is
+  // given at Synkroniser and is processed as Synkroniser.
   const answer = resolution?.conflict.kind === 'deleted-book' ? (resolution as BookResolution) : undefined,
     songResolution = answer ? undefined : (resolution as SongResolution | undefined);
+  if (answer) manual = true;
+  s.manualRecovery = manual;
   await s.start();
   if (!manual && !resolution && !hasLocalWork(s)) {
     s.state.localGeneration = s.generation;
@@ -102,10 +104,11 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     )
       return s.state;
     const {manifestFile, remote, base, publishedIds} = await readRemoteLibrary(s, manual);
-    if (answer) await answerChoice(s, remote, answer);
     holdFirstJoinMatches(s);
     await adoptSetlistIds(s, remote);
     inspectSetlists(s, remote);
+    // The answer sees where the files lie now: inspectRemovals and inspectSetlists have run.
+    if (answer) await answerChoice(s, remote, answer);
     await markDeletedSetlists(s, remote);
     confirmTrashed(s, remote);
     await followStoredTargets(s, remote, manual);

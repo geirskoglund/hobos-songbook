@@ -334,9 +334,14 @@ test('#165 6: a setlist conflict opens no dialog before #134; a song conflict be
 test('#170 8: a post for a deleted songbook opens its dialog after the song conflicts in the list, and alone', async () => {
   const {f} = await songAndSetlistConflict();
   const post = {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: ['two'], setlists: ['sl']};
-  assert.equal(offeredConflict([...f.data.state.conflicts, post])?.kind, 'content');
-  assert.equal(offeredConflict([post]), post);
-  assert.equal(offeredConflict([f.data.state.conflicts.find(conflict => conflict.kind === 'setlist'), post]), post);
+  assert.equal(offeredConflict([...f.data.state.conflicts, post], true)?.kind, 'content');
+  assert.equal(offeredConflict([post], true), post);
+  assert.equal(
+    offeredConflict([f.data.state.conflicts.find(conflict => conflict.kind === 'setlist'), post], true),
+    post,
+  );
+  // After an automatic run, the question waits for Synkroniser (#170, F1).
+  assert.equal(offeredConflict([post]), undefined);
 });
 
 test('#165 7: a stored record with the old change mark is compared again, and the local change is uploaded', async () => {

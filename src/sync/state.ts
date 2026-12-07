@@ -113,12 +113,13 @@ export type Resolution =
   | {conflict: DeletedBookConflict; choice: 'delete' | {songbookId: string}};
 /**
  * Konflikten kontrolleren åpner en dialog for: den første av et slag som har dialog. Setlister får
- * dialog i #134. Posten for innhold i en slettet sangbok står bak de andre konfliktene (#170).
+ * dialog i #134. Posten for innhold i en slettet sangbok står bak de andre konfliktene, og spørsmålet
+ * stilles bare etter Synkroniser (`manual`, #170).
  */
-export const offeredConflict = (conflicts: Conflict[]) =>
+export const offeredConflict = (conflicts: Conflict[], manual = false) =>
   conflicts.find(
     (conflict): conflict is SongConflict | DeletedBookConflict =>
-      conflict.kind === 'content' || conflict.kind === 'personal' || conflict.kind === 'deleted-book',
+      conflict.kind === 'content' || conflict.kind === 'personal' || (manual && conflict.kind === 'deleted-book'),
   );
 /** Setlisten slik den sammenlignes og lastes opp: uten tittel og toneart, som bare er enhetens egen kopi. */
 export interface SetlistContent {
