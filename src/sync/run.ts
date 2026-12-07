@@ -1,6 +1,6 @@
 import type {Song} from '../core/song.ts';
 import {hash, mergeManifest, ownSong, parseManifest, same, songLocation} from './model.ts';
-import type {FileValue, MoveEntry, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
+import type {FileValue, MoveEntry, PersonalFile, SetlistLink, SongLink, UploadIntent} from '../core/sync-model.ts';
 import {emptyManifest, type SongConflict, type Manifest} from './state.ts';
 import {
   DeferredSync,
@@ -22,18 +22,18 @@ import {discover, ensureBooks, finishBookNames, refreshBookNames} from './books.
 import {finishContent, prepareSong, songDestination, type SongPlan} from './song-plan.ts';
 import {
   adoptSetlistIds,
-  clearSetlistTargets,
   deletedBookTargets,
   discoverSetlists,
+  followMovedFiles,
   followStoredTargets,
   followLinks,
-  followSetlists,
   confirmTrashed,
   inspectSetlists,
   markDeletedSetlists,
   newFiles,
-  relocateSetlists,
+  removeDeletedSetlists,
   setlistLinks,
+  setlistMoves,
   trashSetlists,
   uploadSetlists,
 } from './setlists.ts';
@@ -51,14 +51,14 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  *    slettet her får slettemerke (markDeletedSetlists), og en fil funnet i Deleted gir kvittering.
  * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper og reserver nye stier (mergeLibrary).
  * 4. Synkroniser hver sang: persondata, innhold, flytting og originaler (syncSongs).
- * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
- * 6. Flytt setlistefilene i slettede sangbøker til målboken (relocateSetlists). Manuelt fjernes
- *    setlister med slettemerke, setlistene får målboken og tas inn sammen med sangbøkene
- *    (followSetlists), nye setlistefiler tas inn (discoverSetlists), og bokvalget følger filen
- *    (followLinks). Flytt filene til setlister med slettemerke til sangbokens Deleted
- *    (trashSetlists): slettemerket er skrevet og godkjenner flyttingen. Planlegg hver setliste med
- *    fil (uploadSetlists): last opp, hent (bare manuelt) eller før konflikt.
- *    Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
+ * 5. Setlistekoblinger i slettede sangbøker får målboken (deletedBookTargets). Skriv biblioteket og
+ *    bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
+ * 6. Manuelt fjernes setlister med slettemerke (removeDeletedSetlists), nye setlistefiler tas inn
+ *    (discoverSetlists), og bokvalget følger koblingen (followLinks). Flytt filene til setlister med
+ *    slettemerke til sangbokens Deleted (trashSetlists), og setlistefilene i slettede sangbøker til
+ *    sangboken koblingen peker på, med sangenes flytter (moveSetlists): biblioteket er skrevet og
+ *    godkjenner flyttingen. Planlegg hver setliste med fil (uploadSetlists): last opp, hent (bare
+ *    manuelt) eller før konflikt. Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
  * 7. Fullfør arkivering og navneendringer.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
@@ -112,21 +112,18 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     let complete = songs.complete;
     merged.songs = readySongs;
     complete = settleBooks(merged, remote, readySongs, pendingNames) && complete;
-    // The target books are journaled before the library is written and acknowledged (#156).
-    const {targets, changed: targetsChanged} = deletedBookTargets(s, merged);
-    if (targetsChanged) await s.save();
+    deletedBookTargets(s, merged);
     await writeLibrary(s, manifestFile, merged);
     if (manual) await finishRemovals(s);
     acknowledgeLibrary(s, merged, local, readySongs);
-    const relocation = await relocateSetlists(s, merged, targets);
-    complete = relocation.complete && complete;
-    if (manual) await applyLibrary(s, merged, local, followSetlists(s, merged, targets));
+    if (manual) await applyLibrary(s, merged, local, removeDeletedSetlists(s, merged));
     if (manual) await discoverSetlists(s, merged);
     if (manual) await followLinks(s, merged);
     const trashed = await trashSetlists(s, merged);
+    const moved = await moveSetlists(s, merged);
     complete = (await uploadSetlists(s, merged, manual)) && complete;
-    await linkSetlists(s, merged, local, base, trashed);
-    complete = (await settleNamespace(s, merged, relocation.waiting)) && complete;
+    await linkSetlists(s, merged, local, base, trashed || moved);
+    complete = (await settleNamespace(s, merged)) && complete;
     await clearReceipts(s, merged);
     complete &&=
       !s.state.conflicts.length &&
@@ -612,6 +609,47 @@ async function planSongs(
   return plans;
 }
 
+/** En fil som skal ligge direkte i `parent`, i sangboken koblingen peker på. */
+interface FileMove {
+  key: string;
+  link: SongLink | SetlistLink;
+  file: {id: string; path: string};
+  parent: string;
+}
+
+/**
+ * Sangenes flytter: flytter filene gjennom køen med Dropbox-ID og mål relativt til mappens ID, med
+ * koblingen som fullmakt. Et navn som er tatt, gir ` (2)`, ` (3)` osv.; ingen fil overskrives. En fil
+ * som alt ligger der den skal, står. `source` gir kildebokens mappe-ID for en fil som flyttes. Svarer
+ * om noe ble flyttet.
+ */
+async function moveFiles(s: SyncSession, moves: FileMove[], source?: (move: FileMove) => string | undefined) {
+  const transfers: MoveEntry[] = [];
+  const targets = new Set<string>();
+  for (const move of moves) {
+    const baseTarget = move.parent + '/' + move.file.path.split('/').at(-1);
+    let target = baseTarget,
+      n = 1;
+    while (targets.has(pathKey(target)) || (s.index.find(target) && s.index.find(target)!.id !== move.file.id))
+      target = numberedPath(baseTarget, ++n);
+    targets.add(pathKey(target));
+    if (move.file.path === target) continue;
+    const sourceBookFolderId = source?.(move),
+      destination = await s.folder(move.parent);
+    transfers.push({
+      key: move.key,
+      from: move.file.id,
+      to: target,
+      toReference: destination.id + '/' + target.split('/').at(-1),
+      fileId: move.file.id,
+      link: {...move.link, path: target},
+      ...(sourceBookFolderId ? {sourceBookFolderId} : {}),
+    });
+  }
+  if (transfers.length) await s.namespace.move(transfers);
+  return Boolean(transfers.length);
+}
+
 /** Flytter sangfiler til riktig sangbok og område etter opplastingen av innholdet. */
 async function moveSongs(
   s: SyncSession,
@@ -620,8 +658,7 @@ async function moveSongs(
   contentResults: UploadResults,
   merged: Manifest,
 ) {
-  const transfers: MoveEntry[] = [];
-  const targets = new Set<string>();
+  const moves: FileMove[] = [];
   for (const plan of plans) {
     if (batch.failed.has(plan.link.id)) continue;
     if (plan.contentIntent) {
@@ -631,39 +668,39 @@ async function moveSongs(
     }
     if (!plan.content) continue;
     if (plan.contentIntent?.rev === null) plan.link.path = plan.content.path;
-    const parent = songDestination(s, plan.link, merged.books),
-      baseTarget = parent + '/' + plan.content.path.split('/').at(-1);
-    let target = baseTarget,
-      n = 1;
-    while (targets.has(pathKey(target)) || (s.index.find(target) && s.index.find(target)!.id !== plan.content.id))
-      target = numberedPath(baseTarget, ++n);
-    targets.add(pathKey(target));
-    if (plan.content.path !== target) {
-      const source = songLocation(plan.content.path),
-        sourceBookFolderId = source && s.index.find(source.bookPath)?.id;
-      if (!source || (s.state.remote && !sourceBookFolderId)) throw new RetrySync();
-      const destination = await s.folder(parent);
-      transfers.push({
-        key: 'song:' + plan.link.id,
-        from: plan.content.id,
-        to: target,
-        toReference: destination.id + '/' + target.split('/').at(-1),
-        fileId: plan.content.id,
-        link: {...plan.link, path: target},
-        sourceBookFolderId,
-      });
-    }
+    moves.push({
+      key: 'song:' + plan.link.id,
+      link: plan.link,
+      file: plan.content,
+      parent: songDestination(s, plan.link, merged.books),
+    });
   }
-  if (transfers.length) {
-    await s.namespace.move(transfers);
+  const moved = await moveFiles(s, moves, move => {
+    const source = songLocation(move.file.path),
+      sourceBookFolderId = source && s.index.find(source.bookPath)?.id;
+    if (!source || (s.state.remote && !sourceBookFolderId)) throw new RetrySync();
+    return sourceBookFolderId;
+  });
+  if (moved)
     for (const plan of plans) {
-      const moved = s.state.movedSongs?.[plan.link.id];
-      if (moved && plan.content) {
-        plan.content = {...plan.content, path: moved.path};
-        plan.link.path = moved.path;
+      const receipt = s.state.movedSongs?.[plan.link.id];
+      if (receipt && plan.content) {
+        plan.content = {...plan.content, path: receipt.path};
+        plan.link.path = receipt.path;
       }
     }
-  }
+}
+
+/**
+ * Flytter setlistefilene i slettede sangbøker til Private i sangboken koblingen peker på, med
+ * sangenes flytter (#168). Kommer etter skrivingen av biblioteket: koblingen der er fullmakten.
+ * Koblingen får den nye stien. Svarer om noe ble flyttet.
+ */
+async function moveSetlists(s: SyncSession, merged: Manifest) {
+  const moves = await setlistMoves(s, merged);
+  if (!(await moveFiles(s, moves))) return false;
+  followMovedFiles(s, merged);
+  return true;
 }
 
 /** Laster opp persondata og originaler, lagrer nytt grunnlag og tar valgt versjon inn lokalt. */
@@ -779,9 +816,9 @@ async function writeLibrary(s: SyncSession, manifestFile: FileValue | null, merg
  * (lastet opp, hentet eller flyttet i denne kjøringen), eller fra det biblioteket sist bekreftet (en
  * tidligere skriving ble avbrutt). En kobling lik begge deler er ikke endret her, og Dropbox gjelder.
  */
-async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest, base: Manifest, trashed: boolean) {
+async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest, base: Manifest, moved: boolean) {
   const links = setlistLinks(s, merged.books);
-  let changed = trashed;
+  let changed = moved;
   for (const [id, link] of Object.entries(links))
     if (
       !merged.deletedSetlists?.[id] &&
@@ -826,12 +863,12 @@ function acknowledgeLibrary(s: SyncSession, merged: Manifest, local: Manifest, r
       delete s.state.reservations[key];
 }
 
-/** Manuell synkronisering: tar sangbøker, slettinger og setlistenes nye plass inn lokalt og rydder persondata. */
+/** Manuell synkronisering: tar sangbøker og slettinger inn lokalt og rydder persondata. */
 async function applyLibrary(
   s: SyncSession,
   merged: Manifest,
   local: Manifest,
-  setlists: ReturnType<typeof followSetlists>,
+  setlists: ReturnType<typeof removeDeletedSetlists>,
 ) {
   const books = Object.values(merged.books)
     .filter(b => !b.deleted && !local.books[b.id]?.deleted)
@@ -871,10 +908,10 @@ async function applyLibrary(
 }
 
 /**
- * Arkiverer slettede sangbøker og fullfører navneendringer. En bok med en setlistefil som ikke kan
- * flyttes, venter (#156). Svarer false hvis en navneendring må vente på en senere kjøring.
+ * Arkiverer slettede sangbøker og fullfører navneendringer. Svarer false hvis en navneendring må vente
+ * på en senere kjøring.
  */
-async function settleNamespace(s: SyncSession, merged: Manifest, waiting: Set<string>) {
+async function settleNamespace(s: SyncSession, merged: Manifest) {
   const publish = async (value: Manifest) => {
     const text = JSON.stringify(value);
     parseManifest(text);
@@ -894,7 +931,6 @@ async function settleNamespace(s: SyncSession, merged: Manifest, waiting: Set<st
     find: s.index.find,
     move: s.namespace.move,
     publish,
-    waiting: id => waiting.has(id),
   });
   const names = await finishBookNames(s, merged);
   if (names.changed) await publish(merged);
@@ -905,7 +941,6 @@ async function settleNamespace(s: SyncSession, merged: Manifest, waiting: Set<st
 /** Fjerner kvitteringer for flyttinger og nye sangbøker som biblioteket nå bekrefter. */
 async function clearReceipts(s: SyncSession, merged: Manifest) {
   await s.uploads.clearClaims(merged);
-  clearSetlistTargets(s, merged);
   for (const id of Object.keys(s.state.movedSongs ?? {}))
     if (
       (s.state.manifest.songs[id] &&

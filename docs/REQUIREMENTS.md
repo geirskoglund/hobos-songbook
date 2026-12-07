@@ -166,7 +166,7 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 ### Levert del: Sletting og sangbok som slettes (#148)
 
-- **[IMPLEMENTERT]** En slettet setliste får slettemerke, og filen flyttes til sangbokens `Deleted` ved neste opplasting. Slettingen gjelder også når setlisten er endret et annet sted; den endrede versjonen ligger i `Deleted`. Synkroniser sletter setlisten på andre enheter. En setliste hvis fil er slettet eller tatt ut i Dropbox, fjernes ved Synkroniser, også når den er endret på enheten. Slettes en sangbok, flyttes setlistefilene til målbokens `Private` før bokmappen arkiveres, også filer enheten ikke har hentet. Andre enheter flytter setlistene til samme bok ved Synkroniser. Kan målboken ikke finnes, gjelder regelen for setlister uten sangbok.
+- **[IMPLEMENTERT]** En slettet setliste får slettemerke, og filen flyttes til sangbokens `Deleted` ved neste opplasting. Slettingen gjelder også når setlisten er endret et annet sted; den endrede versjonen ligger i `Deleted`. Synkroniser sletter setlisten på andre enheter. En setliste hvis fil er slettet eller tatt ut i Dropbox, fjernes ved Synkroniser, også når den er endret på enheten. Slettes en sangbok, følger setlistene den som sangene: de flyttes til målboken, også filer enheten ikke har hentet, og andre enheter tar inn målboken ved Synkroniser. Kan målboken ikke finnes, gjelder regelen for setlister uten sangbok.
 
 ### Senere innholdseditor, redigering og navigasjon
 

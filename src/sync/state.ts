@@ -13,6 +13,7 @@ import type {
   MoveReply,
   PersonalFile,
   RemoteEntry,
+  SetlistLink,
   SongLink,
   UploadJob,
 } from '../core/sync-model.ts';
@@ -34,14 +35,6 @@ export interface Manifest {
   deletedSongs?: Record<string, DeletedSong>;
   setlists?: Record<string, SetlistLink>;
   deletedSetlists?: Record<string, DeletedSong>;
-}
-/** Setlistens kobling i biblioteket: hvilken setliste, hvilken sangbok, hvilken fil. */
-export interface SetlistLink {
-  id: string;
-  songbookId: string;
-  fileId: string;
-  /** `.setlist`-filen direkte i sangbokens Private. */
-  path: string;
 }
 type NamespaceEntry = MoveEntry | DeleteEntry | FolderEntry;
 export interface NamespaceJob {
@@ -197,12 +190,6 @@ export interface SyncState {
    * (#147). Fil-ID til rev; filen leses på nytt når rev endres.
    */
   ignoredSetlistFiles?: Record<string, string>;
-  /**
-   * Målboken for setlistene i hver slettet sangbok som ennå har noe å flytte eller følge (#156).
-   * Lagres før biblioteket bekreftes. `fallback`: valgt med reserveregelen, og byttes ut når
-   * enheten finner boken sangene eller setlistefilene er flyttet til.
-   */
-  setlistTargets?: Record<string, {bookId: string; fallback?: true}>;
   /**
    * Slettede sangbøker der innholdet enhetens egen sletting flyttet, har fulgt målboken som først
    * ble lagret i biblioteket (#161). Det skjer én gang; senere flyttinger er brukerens egne.

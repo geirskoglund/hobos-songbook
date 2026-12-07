@@ -3,7 +3,6 @@ import {pathKey} from './remote.ts';
 import {deletedFolder, isBookPath} from '../core/paths.ts';
 import type {BookLink, MoveEntry, RemoteEntry, RemoteFiles} from '../core/sync-model.ts';
 import type {Manifest, SyncState} from './state.ts';
-import {privateSetlistFiles} from './setlists.ts';
 
 export function needsArchive(book: BookLink, find: (path: string) => RemoteEntry | undefined) {
   return Boolean(book.deleted && book.folderId && !book.archive?.done && isBookPath(find(book.folderId)?.path ?? ''));
@@ -24,8 +23,6 @@ export async function archiveBooks(
     publish(value: Manifest): Promise<void>;
     find(path: string): RemoteEntry | undefined;
     move(entries: MoveEntry[]): Promise<void>;
-    /** The book has a setlist file that cannot move to its target book. */
-    waiting?(bookId: string): boolean;
   },
 ) {
   for (const book of Object.values(manifest.books)) if (book.archive?.done) delete state.archiveIntents?.[book.id];
@@ -72,20 +69,15 @@ export async function archiveBooks(
         {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-folders'},
         'Arkivkilden er ikke en mappe.',
       );
+    // Setlist links count as song links (#168): their files follow them to the target book first.
     if (
-      Object.values(manifest.songs).some(
+      [...Object.values(manifest.songs), ...Object.values(manifest.setlists ?? {})].some(
         link =>
           link.songbookId === book.id ||
           pathKey(hooks.find(link.fileId ?? link.path)?.path ?? '').startsWith(pathKey(actual.path) + '/'),
       )
     )
       throw new RetrySync();
-    // #148: setlist files follow the songs to the target book first. The check holds exactly the
-    // files that are moved (#156). A book whose file cannot move waits, with an error message.
-    if (privateSetlistFiles(Object.values(state.remote?.entries ?? {}), actual.path).length) {
-      if (hooks.waiting?.(book.id)) continue;
-      throw new RetrySync();
-    }
     if (
       Object.values(state.uploads ?? {}).some(
         job => job.creation?.book?.id === book.id && job.status !== 'done' && !job.creation.discarded,

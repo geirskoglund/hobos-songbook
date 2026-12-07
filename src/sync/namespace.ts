@@ -14,14 +14,15 @@ import {
 import {metadataView, pathKey} from './remote.ts';
 import {ownSong, songLocation} from './model.ts';
 import {bookPath, deletedFolder, isBookPath, personalPath, renameStagingPath} from '../core/paths.ts';
-import type {
-  DeleteEntry,
-  FolderEntry,
-  MoveEntry,
-  MoveReply,
-  MoveResult,
-  RemoteEntry,
-  RemoteFiles,
+import {
+  isSetlistLink,
+  type DeleteEntry,
+  type FolderEntry,
+  type MoveEntry,
+  type MoveReply,
+  type MoveResult,
+  type RemoteEntry,
+  type RemoteFiles,
 } from '../core/sync-model.ts';
 import type {NamespaceJob, SyncState} from './state.ts';
 
@@ -85,11 +86,6 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
     await hooks.save();
     return new RetrySync();
   }
-  /** The ID of the songbook folder whose Private folder holds the file directly. */
-  const privateOwner = async (path: string) => {
-    const folder = await inspect(parentPath(path));
-    return folder?.folder && /\/Private$/i.test(folder.path) ? (await inspect(parentPath(folder.path)))?.id : undefined;
-  };
   async function publicationTarget(entry: MoveEntry) {
     const target = songLocation(entry.to)!,
       parent = await inspect(entry.toReference!.split('/')[0]);
@@ -239,7 +235,6 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             entry.link ||
             entry.book ||
             entry.archive ||
-            entry.setlist ||
             entry.sourceBookFolderId ||
             !marks.some(mark => mark.fileId === entry.fileId) ||
             !/^\/Songbooks\/[^/]+\/Deleted\/[^/]+$/i.test(entry.to) ||
@@ -256,61 +251,6 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           // A file moved to another songbook, gone, or replaced by a folder since the move was planned is
           // left; the next run plans again from a fresh listing.
           if (!actual || actual.folder || !pathKey(actual.path).startsWith(pathKey(book) + '/')) throw await drop();
-        } else if (entry.setlist) {
-          // #155: only a setlist file directly in the Private folder of a deleted songbook, to the
-          // Private folder of the active songbook journaled as its target (#156).
-          const setlist = entry.setlist,
-            source = manifest?.books[setlist.bookId],
-            target = books[setlist.targetBookId],
-            name = entry.to.split('/').at(-1)!,
-            reference = entry.toReference?.split('/');
-          if (
-            entry.folder ||
-            entry.link ||
-            entry.book ||
-            entry.archive ||
-            entry.sourceBookFolderId ||
-            typeof setlist.bookId !== 'string' ||
-            typeof setlist.targetBookId !== 'string' ||
-            typeof setlist.rev !== 'string' ||
-            !setlist.rev ||
-            typeof setlist.sourcePath !== 'string' ||
-            !setlistFile.test(setlist.sourcePath) ||
-            !setlistFile.test(entry.to) ||
-            !source?.deleted ||
-            !source.folderId ||
-            !target?.folderId ||
-            reference?.length !== 2 ||
-            !reference[0].startsWith('id:') ||
-            reference[1] !== name
-          )
-            throw invalid();
-          const parent = await inspect(reference[0]);
-          const actual = await inspect(entry.fileId),
-            file = actual && !actual.folder ? actual : undefined,
-            atSource =
-              file &&
-              file.rev === setlist.rev &&
-              pathKey(file.path) === pathKey(setlist.sourcePath) &&
-              (await privateOwner(file.path)) === source.folderId,
-            atTarget =
-              file && parent?.folder && job.submitted && pathKey(parentPath(file.path)) === pathKey(parent.path);
-          // A target book deleted or a target folder moved since, or a file moved or changed since
-          // the move was planned: the file is left, and the next run plans again from a fresh
-          // listing. So is a sent move without receipt whose file is still unmoved: a move by ID
-          // never copies, so planning it again can neither lose nor double a setlist.
-          // The target book must be the one journaled for the deleted book (#156). Another target is
-          // left to a new plan from the journal.
-          if (
-            state.setlistTargets?.[setlist.bookId]?.bookId !== setlist.targetBookId ||
-            target.deleted ||
-            !parent?.folder ||
-            !/\/Private$/i.test(parent.path) ||
-            (await inspect(parentPath(parent.path)))?.id !== target.folderId ||
-            (!atSource && !atTarget) ||
-            (atSource && job.submitted && !job.jobId && !job.reply)
-          )
-            throw await drop();
         } else if (entry.archive) {
           const archive = entry.archive,
             book = manifest?.books[archive.bookId],
@@ -342,8 +282,9 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
               {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-move'},
               'Arkivkilden er endret.',
             );
+          // A song or setlist link still pointing to the book, or with its file in the folder (#168).
           if (
-            Object.values(manifest!.songs).some(link => {
+            [...Object.values(manifest!.songs), ...Object.values(manifest!.setlists ?? {})].some(link => {
               const current = view ? view.find(link.fileId ?? link.path) : hooks.find(link.fileId ?? link.path);
               return (
                 link.songbookId === book.id ||
@@ -357,22 +298,34 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           if (!book || (entry.book && entry.book.id !== book.id) || !/^\/Songbooks\/[^/]+$/.test(entry.to))
             throw invalid();
         } else {
+          // A song file to Private in its songbook. A setlist file moves the same way, with its link in
+          // the library and to the songbook the link points to (#168). Neither kind moves the other.
           const link = entry.link,
-            known = link && (state.reservations[link.id] ?? manifest?.songs[link.id] ?? state.manifest.songs[link.id]);
+            setlist = setlistFile.test(entry.to),
+            known = !link
+              ? undefined
+              : setlist
+                ? manifest?.setlists?.[link.id]
+                : (state.reservations[link.id] ?? manifest?.songs[link.id] ?? state.manifest.songs[link.id]);
           if (
             !link ||
+            isSetlistLink(link) !== setlist ||
             known?.fileId !== entry.fileId ||
+            (setlist && known.songbookId !== link.songbookId) ||
             !books[link.songbookId] ||
-            !/^\/Songbooks\/[^/]+\/Private\/[^/]+\.cho$/i.test(entry.to) ||
+            (!setlist && !/^\/Songbooks\/[^/]+\/Private\/[^/]+\.cho$/i.test(entry.to)) ||
             !entry.toReference
           )
             throw invalid();
           const parent = await inspect(entry.toReference.split('/')[0]),
-            book = books[link.songbookId];
+            book = books[link.songbookId],
+            actual = await inspect(entry.fileId);
           if (
             !parent?.folder ||
             (await inspect(parent.path.slice(0, parent.path.lastIndexOf('/'))))?.id !== book.folderId ||
-            parent.path.split('/').at(-1)!.toLowerCase() !== 'private'
+            parent.path.split('/').at(-1)!.toLowerCase() !== 'private' ||
+            entry.toReference.split('/')[1] !== entry.to.split('/').at(-1) ||
+            (actual && (actual.folder || /\.setlist$/i.test(actual.path) !== setlist))
           )
             throw invalid();
         }
@@ -650,14 +603,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             'Flyttingen er fortsatt uavklart.',
           );
         // A rev seen afterwards is no proof of the move: the file may have been written since.
-        entries.push({
-          value: {
-            id: entry.fileId,
-            path: actual.path,
-            folder: actual.folder,
-            ...(entry.setlist ? {} : {rev: actual.rev}),
-          },
-        });
+        entries.push({value: {id: entry.fileId, path: actual.path, folder: actual.folder}});
       } else if (job.kind === 'delete') {
         const entry = item as DeleteEntry,
           reference = entry.category === 'staging' ? entry.path : entry.fileId;

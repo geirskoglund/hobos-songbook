@@ -1,13 +1,14 @@
 import type {syncStorage, SyncSnapshot} from './store.ts';
 import {parseManifest, same} from './model.ts';
-import type {
-  BookLink,
-  FileValue,
-  FolderEntry,
-  RemoteFiles,
-  SharedListing,
-  SongLink,
-  UploadJob,
+import {
+  isSetlistLink,
+  type BookLink,
+  type FileValue,
+  type FolderEntry,
+  type RemoteFiles,
+  type SharedListing,
+  type SongLink,
+  type UploadJob,
 } from '../core/sync-model.ts';
 import {emptyManifest, type NamespaceJob, type SyncState, type UploadClaim} from './state.ts';
 import {DeferredSync, failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
@@ -157,7 +158,16 @@ export class SyncSession {
       },
       moved: (entry, value) => {
         const {state} = this;
-        if (entry.link) {
+        // #168: the setlist record follows its file, from the link. A record in step with the file
+        // before the move (one with a rev; the mover clears another) takes the rev Dropbox gave the
+        // move, never a rev seen later.
+        if (entry.link && isSetlistLink(entry.link)) {
+          const record = state.setlists?.[entry.link.id];
+          if (record?.fileId === value.id) {
+            record.path = value.path;
+            if (value.rev && record.rev) record.rev = value.rev;
+          }
+        } else if (entry.link) {
           const link = {...entry.link, fileId: value.id, path: value.path};
           state.reservations[link.id] = link;
           const receipts = entry.publication ? (state.movedPublications ??= {}) : (state.movedSongs ??= {});
@@ -169,14 +179,6 @@ export class SyncSession {
           state.folders[book.id] = book;
           (state.movedBooks ??= {})[book.id] = book;
         }
-        // #155: the setlist follows its file. A record in step with the file before the move takes
-        // the rev Dropbox gave the move; any other rev is checked by reading the file (#154).
-        if (entry.setlist)
-          for (const record of Object.values(state.setlists ?? {}))
-            if (record.fileId === value.id) {
-              record.path = value.path;
-              if (value.rev && record.rev === entry.setlist.rev) record.rev = value.rev;
-            }
       },
     });
     this.files = {

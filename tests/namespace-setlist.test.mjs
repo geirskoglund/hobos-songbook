@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {namespaceQueue} from '../src/sync/namespace.ts';
-import {RetrySync} from '../src/core/failure.ts';
 
-// #155: setlistefiler flyttes gjennom køen, med egne kontroller. #167: en fil med slettemerke flyttes til Deleted.
+// #167: en fil med slettemerke flyttes til Deleted. #168: en setlistefil flyttes av sanggrenen, med koblingen i biblioteket.
 
 const folder = (id, path) => ({id, path, folder: true});
 function world() {
@@ -41,7 +40,6 @@ function world() {
     library: {value: manifest},
     folders: {},
     reservations: {},
-    setlistTargets: {band: {bookId: 'standard'}},
     setlists: {
       sl: {path: '/Songbooks/Standard/Private/Konsert.setlist', fileId: 'id:sl', rev: 'r4'},
     },
@@ -77,15 +75,6 @@ function world() {
   return {entries, books, state, sent, moved, queue, byId};
 }
 
-const move = (file, {name = file.path.split('/').at(-1), parent = 'id:std-private', ...extra} = {}) => ({
-  key: 'setlist:' + file.id,
-  from: file.id,
-  fileId: file.id,
-  to: `/Songbooks/Standard/${parent === 'id:std-shared' ? 'Shared' : 'Private'}/${name}`,
-  toReference: `${parent}/${name}`,
-  setlist: {bookId: 'band', targetBookId: 'standard', sourcePath: file.path, rev: file.rev},
-  ...extra,
-});
 const invalid = /Ugyldig fullmakt/;
 /** #167: a file with a deletion mark, to Deleted in the songbook it lies in. */
 const trash = (
@@ -130,7 +119,7 @@ test('#167: the check does not ask what kind of file it is: a song file with a d
 test('#167: the song move check still refuses a move to Deleted', async () => {
   const w = world(),
     file = w.byId('id:own-song'),
-    link = {id: 'song', songbookId: 'standard', fileId: file.id, path: file.path};
+    link = {id: 'song', songbookId: 'standard', origin: {kind: 'local'}, fileId: file.id, path: file.path};
   w.state.manifest.songs.song = link;
   w.state.library.value.songs.song = link;
   w.state.library.value.deletedSongs = {song: {id: 'song', fileId: file.id, songbookId: 'standard'}};
@@ -163,42 +152,89 @@ test('#167: a move to Deleted is refused without a deletion mark, to another son
   }
 });
 
-test('#155: a setlist file in a deleted songbook moves by ID to the target book Private, and the new rev is passed on', async () => {
+/** #168: a setlist link in the library moves its file with the song move check. */
+const linked = (w, file = w.byId('id:moving'), fields = {}) => {
+  const link = {id: 'moving', songbookId: 'standard', fileId: file.id, path: file.path, ...fields};
+  (w.state.library.value.setlists ??= {})[link.id] = link;
+  return link;
+};
+const linkMove = (file, link, {name = file.path.split('/').at(-1), parent = 'id:std-private', folderPath} = {}) => ({
+  key: 'setlist:' + link.id,
+  from: file.id,
+  fileId: file.id,
+  to: `${folderPath ?? '/Songbooks/Standard/Private'}/${name}`,
+  toReference: `${parent}/${name}`,
+  link,
+});
+
+test('#168 1: a setlist link in the library moves its file to Private in the songbook it points to, by folder ID', async () => {
   const w = world(),
-    file = w.byId('id:moving');
-  await w.queue.move([move(file)]);
+    file = w.byId('id:moving'),
+    link = linked(w);
+  await w.queue.move([linkMove(file, link)]);
   assert.equal(w.sent.length, 1);
-  const [[kind, [entry]]] = w.sent;
-  assert.equal(kind, 'move');
-  assert.equal(entry.from, 'id:moving');
-  assert.equal(entry.toReference, 'id:std-private/Øving.setlist');
+  assert.equal(w.sent[0][1][0].toReference, 'id:std-private/Øving.setlist');
+  assert.equal(file.path, '/Songbooks/Standard/Private/Øving.setlist');
   assert.deepEqual(w.moved, [
-    ['setlist:id:moving', {id: 'id:moving', path: '/Songbooks/Standard/Private/Øving.setlist', rev: 'moved-r1'}],
+    ['setlist:moving', {id: 'id:moving', path: '/Songbooks/Standard/Private/Øving.setlist', rev: 'moved-r1'}],
   ]);
 });
 
-test('#155: the setlist move check refuses anything but a setlist file from a deleted book to an active book Private', async () => {
+test('#168 1: the song move check refuses a setlist file without a setlist link, and a song file with one', async () => {
   const cases = [
-    ['a song file', w => move(w.byId('id:song'))],
-    ['a target in Shared', w => move(w.byId('id:moving'), {parent: 'id:std-shared'})],
-    ['a target that is not a setlist name', w => move(w.byId('id:moving'), {name: 'Øving.cho'})],
-    ['a song link as well', w => move(w.byId('id:moving'), {link: {id: 's', songbookId: 'standard'}})],
-    ['a folder', w => move(w.byId('id:moving'), {folder: true})],
     [
-      'a source book that is not deleted',
+      'a song link moving a setlist file',
       w => {
-        delete w.books.band.deleted;
-        return move(w.byId('id:moving'));
+        const file = w.byId('id:moving'),
+          link = {id: 'song', songbookId: 'standard', origin: {kind: 'local'}, fileId: file.id, path: file.path};
+        w.state.manifest.songs.song = link;
+        w.state.library.value.songs.song = link;
+        return linkMove(file, link);
       },
     ],
     [
-      // An array would name the book 'standard' as an object key.
-      'a target book ID that is not a string',
-      w => move(w.byId('id:moving'), {setlist: {...move(w.byId('id:moving')).setlist, targetBookId: ['standard']}}),
+      'a song link moving a setlist file to a song name',
+      w => {
+        const file = w.byId('id:moving'),
+          link = {id: 'song', songbookId: 'standard', origin: {kind: 'local'}, fileId: file.id, path: file.path};
+        w.state.manifest.songs.song = link;
+        w.state.library.value.songs.song = link;
+        return linkMove(file, link, {name: 'Øving.cho'});
+      },
+    ],
+    ['a setlist link moving to a song name', w => linkMove(w.byId('id:moving'), linked(w), {name: 'Øving.cho'})],
+    [
+      'a setlist link moving a song file',
+      w => {
+        const file = w.byId('id:song');
+        return linkMove(file, linked(w, file, {path: '/Songbooks/Band/Private/Sang.setlist'}), {name: 'Sang.cho'});
+      },
     ],
     [
-      'a source outside Private',
-      w => move(w.byId('id:moving'), {setlist: {...move(w.byId('id:moving')).setlist, sourcePath: '/x.setlist'}}),
+      'a setlist link not in the library',
+      w => {
+        const link = linked(w);
+        delete w.state.library.value.setlists.moving;
+        return linkMove(w.byId('id:moving'), link);
+      },
+    ],
+    [
+      'a setlist link in the library with another file',
+      w => linkMove(w.byId('id:moving'), {...linked(w, w.byId('id:moving'), {fileId: 'id:sl'}), fileId: 'id:moving'}),
+    ],
+    [
+      'Private in another songbook than the link points to',
+      w => linkMove(w.byId('id:moving'), linked(w), {parent: 'id:alfa-private', folderPath: '/Songbooks/Alfa/Private'}),
+    ],
+    [
+      'an entry link with another songbook than the library',
+      w => linkMove(w.byId('id:moving'), {...linked(w), songbookId: 'alfa'}),
+    ],
+    ['a target in Shared', w => linkMove(w.byId('id:moving'), linked(w), {parent: 'id:std-shared'})],
+    ['a target in Deleted', w => linkMove(w.byId('id:moving'), linked(w), {parent: 'id:std-deleted'})],
+    [
+      'a target given by path, not folder ID',
+      w => ({...linkMove(w.byId('id:moving'), linked(w)), toReference: undefined}),
     ],
   ];
   for (const [name, entry] of cases) {
@@ -208,54 +244,34 @@ test('#155: the setlist move check refuses anything but a setlist file from a de
   }
 });
 
-test('#155: the song move check refuses a setlist file', async () => {
-  const w = world(),
-    file = w.byId('id:moving'),
-    link = {id: 'song', songbookId: 'standard', fileId: file.id, path: file.path};
-  w.state.manifest.songs.song = link;
-  w.state.library.value.songs.song = link;
-  const {setlist: _, ...entry} = move(file, {link});
-  await assert.rejects(w.queue.move([entry]), invalid);
-  assert.deepEqual(w.sent, []);
-});
-
-test('#155: a setlist file moved or changed, or a target book or folder changed, since the move was planned is left, and the job dropped', async () => {
-  for (const change of [
-    w => (w.byId('id:moving').path = '/Songbooks/Band/Private/gammelt/Øving.setlist'),
-    w => (w.byId('id:moving').rev = 'r9'),
-    w => (w.books.standard.deleted = true),
-    w => (w.byId('id:std-private').path = '/Songbooks/Standard/Privat-gammel'),
-  ]) {
-    const w = world(),
-      entry = move(w.byId('id:moving'));
-    change(w);
-    await assert.rejects(w.queue.move([entry]), RetrySync);
-    assert.deepEqual(w.sent, []);
-    assert.equal(w.state.namespaceJob, undefined);
-  }
-});
-
-test('#156: a setlist move to another book than the journaled target is left, and the job dropped', async () => {
-  for (const change of [
-    w => delete w.state.setlistTargets,
-    w => (w.state.setlistTargets.band = {bookId: 'alfa', fallback: true}),
-  ]) {
-    const w = world(),
-      entry = move(w.byId('id:moving'));
-    change(w);
-    await assert.rejects(w.queue.move([entry]), RetrySync);
-    assert.deepEqual(w.sent, []);
-    assert.equal(w.state.namespaceJob, undefined);
-  }
-  // A move to Alfa while the journal names Standard.
-  const w = world(),
-    file = w.byId('id:moving');
-  const entry = {
-    ...move(file),
-    to: '/Songbooks/Alfa/Private/Øving.setlist',
-    toReference: 'id:alfa-private/Øving.setlist',
-    setlist: {...move(file).setlist, targetBookId: 'alfa'},
+/** #168 9: the archive move of the deleted Band folder. */
+function archiveEntry(w) {
+  const path = '/Deleted/Band 2026-12-07 1200';
+  w.books.band.archive = {at: '2026-12-07T12:00:00.000Z', basePath: path, path, parentId: 'id:root-deleted'};
+  return {
+    key: 'archive:band',
+    from: 'id:band',
+    fileId: 'id:band',
+    to: path,
+    toReference: 'id:root-deleted/' + path.split('/').at(-1),
+    folder: true,
+    archive: {bookId: 'band', sourcePath: '/Songbooks/Band'},
   };
-  await assert.rejects(w.queue.move([entry]), RetrySync);
-  assert.deepEqual(w.sent, []);
+}
+
+test('#168 9: the archive check refuses a book folder while a setlist link points to the book or has its file in it', async () => {
+  for (const songbookId of ['band', 'standard']) {
+    const w = world(),
+      entry = archiveEntry(w),
+      file = w.byId('id:moving');
+    w.state.library.value.setlists = {
+      moving: {id: 'moving', songbookId, fileId: file.id, path: file.path},
+    };
+    await assert.rejects(w.queue.move([entry]), invalid, songbookId);
+    assert.deepEqual(w.sent, [], songbookId);
+  }
+  // Without the link, the folder moves with the setlist file in it.
+  const w = world();
+  await w.queue.move([archiveEntry(w)]);
+  assert.equal(w.sent.length, 1);
 });

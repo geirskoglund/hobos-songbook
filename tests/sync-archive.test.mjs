@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {fixture, song} from './sync-fixture.mjs';
 import {syncEngine} from '../src/sync/engine.ts';
 import {BatchStatusUnconfirmed, RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
+import {archiveBooks} from '../src/sync/archive.ts';
 
 async function run(f, files = f.files, manual = true) {
   for (let i = 0; i < 5; i++)
@@ -651,3 +652,62 @@ test(
     assert.equal(f.data.songbooks.find(b => b.id === 'replacement').name, 'Archive.A');
   },
 );
+
+// #168 9: setlistekoblinger regnes som sangkoblinger når bokmappen arkiveres.
+function archiveWorld(setlists) {
+  const entries = [
+    {id: 'id:band', path: '/Songbooks/Band', folder: true},
+    {id: 'id:band-private', path: '/Songbooks/Band/Private', folder: true},
+    {id: 'id:file', path: '/Songbooks/Band/Private/Øving.setlist', rev: 'r1'},
+    {id: 'id:std', path: '/Songbooks/Standard', folder: true},
+    {id: 'id:root', path: '/Deleted', folder: true},
+  ];
+  const manifest = {
+    version: 1,
+    books: {
+      band: {id: 'band', name: 'Band', deleted: true, folderId: 'id:band', path: '/Songbooks/Band'},
+      standard: {id: 'standard', name: 'Standard', folderId: 'id:std', path: '/Songbooks/Standard'},
+    },
+    songs: {},
+    ...(setlists ? {setlists} : {}),
+  };
+  const find = path => entries.find(entry => entry.id === path || entry.path.toLowerCase() === path.toLowerCase());
+  const moves = [];
+  const hooks = {
+    check: async () => {},
+    save: async () => {},
+    publish: async () => {},
+    find,
+    move: async batch => {
+      moves.push(batch);
+      for (const entry of batch) {
+        const from = find(entry.fileId).path;
+        for (const item of entries)
+          if (item.path === from || item.path.startsWith(from + '/'))
+            item.path = entry.to + item.path.slice(from.length);
+      }
+    },
+  };
+  const files = {folder: async () => ({id: 'id:root', path: '/Deleted'})};
+  return {manifest, moves, find, archive: () => archiveBooks(manifest, files, {}, hooks)};
+}
+const bandLink = (fields = {}) => ({
+  sl: {id: 'sl', songbookId: 'band', fileId: 'id:file', path: '/Songbooks/Band/Private/Øving.setlist', ...fields},
+});
+
+test('#168 9: a songbook folder is not archived while a setlist link points to the book or has its file in the folder', async () => {
+  for (const setlists of [bandLink(), bandLink({songbookId: 'standard'})]) {
+    const w = archiveWorld(setlists);
+    await assert.rejects(w.archive(), RetrySync);
+    assert.deepEqual(w.moves, []);
+    assert.equal(w.find('id:file').path, '/Songbooks/Band/Private/Øving.setlist');
+  }
+});
+
+test('#168 9: a setlist file without a link does not hold the archiving back, and follows the folder to the archive', async () => {
+  const w = archiveWorld();
+  await w.archive();
+  assert.equal(w.moves.length, 1);
+  assert.equal(w.manifest.books.band.archive.done, true);
+  assert.equal(w.find('id:file').path, `${w.manifest.books.band.archive.path}/Private/Øving.setlist`);
+});

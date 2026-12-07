@@ -36,6 +36,16 @@ export interface SongLink {
   path: string;
   originalFile?: {fileId: string; path: string};
 }
+/** Setlistens kobling i biblioteket: hvilken setliste, hvilken sangbok, hvilken fil. */
+export interface SetlistLink {
+  id: string;
+  songbookId: string;
+  fileId: string;
+  /** `.setlist`-filen direkte i sangbokens Private. */
+  path: string;
+}
+/** A setlist link has no origin; a song link always has one. */
+export const isSetlistLink = (link: SongLink | SetlistLink): link is SetlistLink => !('origin' in link);
 export interface PersonalFile {
   version: 1;
   songId: string;
@@ -111,13 +121,12 @@ export interface MoveEntry {
   fileId: string;
   toReference?: string;
   folder?: boolean;
-  link?: SongLink;
+  /** The song or setlist the file belongs to; a setlist link moves only a `.setlist` file (#168). */
+  link?: SongLink | SetlistLink;
   book?: BookLink;
   archive?: {bookId: string; sourcePath: string};
   sourceBookFolderId?: string;
   publication?: {sourcePath: string; rev: string};
-  /** A setlist file moved from the Private folder of a deleted songbook to the target book (#155). */
-  setlist?: {bookId: string; targetBookId: string; sourcePath: string; rev: string};
   /** A file with a deletion mark in the library, to Deleted in the songbook folder it lies in (#167). */
   trash?: true;
 }
