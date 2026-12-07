@@ -320,9 +320,18 @@ function placement(s: SyncSession, library: Manifest, path: string) {
 const inPrivate = (s: SyncSession, library: Manifest, path: string) =>
   ['active', 'deleted'].includes(placement(s, library, path).kind);
 
-/** Slettemerket for setlisten, med filen og sangboken koblingen hadde. Koblingen går ut. */
+/**
+ * Slettemerket for setlisten, med filen og sangboken koblingen hadde. Koblingen går ut. Filen er alt
+ * borte eller tatt ut av appen, så merket har kvittering med en gang: appen flytter bare filen til en
+ * setliste slettet i appen (#167), og en fil brukeren legger tilbake, kommer tilbake som setliste.
+ */
 function deleteSetlist(remote: Manifest, link: SetlistLink) {
-  (remote.deletedSetlists ??= {})[link.id] = {id: link.id, fileId: link.fileId, songbookId: link.songbookId};
+  (remote.deletedSetlists ??= {})[link.id] = {
+    id: link.id,
+    fileId: link.fileId,
+    songbookId: link.songbookId,
+    trashed: true,
+  };
   if (remote.setlists) delete remote.setlists[link.id];
 }
 

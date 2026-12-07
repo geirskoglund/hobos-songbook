@@ -21,7 +21,10 @@ export interface DeletedSong {
   id: string;
   fileId?: string;
   songbookId?: string;
-  /** Filen er funnet i en sangboks Deleted etter slettingen (#167), og flyttes ikke igjen. */
+  /**
+   * Kvittering (#167): filen er funnet i en sangboks Deleted etter slettingen i appen, eller var alt
+   * borte eller tatt ut av appen da merket ble skrevet. Appen flytter den aldri (igjen).
+   */
   trashed?: true;
 }
 export interface Manifest {

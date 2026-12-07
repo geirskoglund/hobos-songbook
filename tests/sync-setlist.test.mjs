@@ -918,6 +918,29 @@ for (const other of [false, true])
     assert.equal(state.pending, false);
   });
 
+for (const [where, outside] of [
+  ["the songbook's Originals", '/Songbooks/Standard/Originals/Øving.setlist'],
+  ['outside the songbooks', '/Annet/Øving.setlist'],
+])
+  test(`#167 funn 1: a setlist taken out by hand to ${where} and put back comes back with a new ID, and is not moved`, async () => {
+    const {a, b} = await twoDevices();
+    await syncOn(b, a);
+    const file = named(a, 'Øving');
+    await a.files.folder(outside.slice(0, outside.lastIndexOf('/')));
+    await a.files.move(file.path, outside);
+    await assertDeleted(b, a, file, await syncOn(b, a));
+    await a.files.move(outside, uploadedPath);
+    const moves = spy(a, 'moveBatch');
+    const state = await syncOn(b, a);
+    assert.equal(moves.length, 0);
+    assert.equal(named(a, 'Øving').path, uploadedPath);
+    const [back] = b.data.setlists;
+    assert.ok(back && back.id !== 'sl');
+    assert.equal(back.name, 'Øving');
+    assert.equal(state.setlists[back.id].fileId, file.id);
+    assert.equal(state.pending, false);
+  });
+
 // #172 2: slettingen vinner over en lokal endring (D06), som for sanger.
 test('#148: a setlist changed locally is deleted when another device deleted it, and no file is uploaded', async () => {
   const {a, b} = await twoDevices();
