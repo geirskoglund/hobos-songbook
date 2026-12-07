@@ -766,20 +766,22 @@ test('#148: a deleted setlist removes its file automatically, and Synkroniser re
   assert.equal(setlistFiles(a).length, 0);
 });
 
-test('#148: a setlist changed locally is not deleted because another device deleted it', async () => {
+// #172 2: slettingen vinner over en lokal endring (D06), som for sanger.
+test('#148: a setlist changed locally is deleted when another device deleted it, and no file is uploaded', async () => {
   const {a, b} = await twoDevices();
   await syncOn(b, a);
+  const file = named(a, 'Øving');
   deleteSetlist(a);
   await a.run(false);
   b.change(d => (d.setlists[0].name = 'Fra B'));
-  const state = await syncOn(b, a);
+  await syncOn(b, a, false);
   assert.equal(b.data.setlists[0].name, 'Fra B');
-  assert.equal(setlistFiles(a).length, 1);
-  assert.equal(JSON.parse(setlistFiles(a)[0].text).name, 'Fra B');
-  assert.equal(state.pending, false);
-  // The change wins: Synkroniser brings the setlist back on the device that deleted it.
+  assert.equal(setlistFiles(a).length, 0);
+  await assertDeleted(b, a, file, await syncOn(b, a));
+  // The setlist does not come back on the device that deleted it.
   await a.run();
-  assert.equal(a.data.setlists[0]?.name, 'Fra B');
+  assert.equal(a.data.setlists.length, 0);
+  assert.equal(setlistFiles(a).length, 0);
 });
 
 test('#148: a file changed in Dropbox is not deleted with the setlist, and comes back at Synkroniser', async () => {
@@ -807,6 +809,39 @@ test('#148: a deleted setlist whose first upload lost its answer removes that fi
   assert.equal(setlistFiles(f).length, 0);
   assert.equal(state.setlists.sl, undefined);
 });
+
+// #172: plasseringen av setlistefilen avgjør, etter sangenes regler.
+/** A and B with the setlist, and the file removed by hand in Dropbox. */
+async function fileGone(changed = false) {
+  const {a, b} = await twoDevices();
+  await syncOn(b, a);
+  const file = named(a, 'Øving');
+  a.entries.delete(file.path.toLowerCase());
+  if (changed) b.change(d => (d.setlists[0].name = 'Fra B'));
+  return {a, b, file};
+}
+/** The setlist is removed on the device, the library has the deletion mark, and no file was made. */
+async function assertDeleted(device, cloud, file, state) {
+  const value = await library(cloud);
+  assert.deepEqual(value.deletedSetlists?.sl, {id: 'sl', fileId: file.id, songbookId: 'standard'});
+  assert.equal(value.setlists?.sl, undefined);
+  assert.ok(!device.data.setlists.some(x => x.id === 'sl'));
+  assert.equal(state.setlists?.sl, undefined);
+  assert.ok(!state.conflicts.some(conflict => conflict.setlistId === 'sl'));
+  assert.ok(!setlistFiles(cloud).some(entry => entry.path.includes('/Private/')));
+  assert.equal(state.pending, false);
+}
+
+for (const changed of [false, true])
+  test(`#172 ${changed ? '2: the deletion wins over a local change' : '1: a file gone from Dropbox gives a deletion mark'}, and Synkroniser removes the setlist`, async () => {
+    const {a, b, file} = await fileGone(changed);
+    await syncOn(b, a, false);
+    assert.equal(b.data.setlists.length, 1);
+    assert.equal(b.data.setlists[0].name, changed ? 'Fra B' : 'Øving');
+    assert.equal(setlistFiles(a).length, 0);
+    await assertDeleted(b, a, file, await syncOn(b, a));
+    assert.equal(setlistFiles(a).length, 0);
+  });
 
 /** Kjører til synken ikke lenger ber om et nytt forsøk, som kontrolleren gjør. */
 async function settle(device, cloud = device, manual = true) {
@@ -916,6 +951,69 @@ test('#148: a local change to a setlist in a songbook deleted elsewhere is kept 
   assert.ok(!setlistFiles(a).some(entry => entry.path.startsWith('/Songbooks/Alfa/')));
 });
 
+// #172 4: bokvalget følger filen.
+test("#172 4: a file moved by hand to another songbook's Private takes the setlist to that songbook on both devices", async () => {
+  const {a, b} = await bandDevices();
+  const path = '/Songbooks/Standard/Private/Øving.setlist';
+  await a.files.move('/Songbooks/Band/Private/Øving.setlist', path);
+  const file = named(a, 'Øving');
+  for (const [device, cloud] of [
+    [a, a],
+    [b, a],
+  ]) {
+    const state = await settle(device, cloud);
+    const standard = device.data.songbooks.find(book => book.name === 'Standard').id;
+    assert.equal(device.data.setlists.find(x => x.id === 'sl').songbookId, standard);
+    assert.equal(state.setlists.sl.path, path);
+    assert.equal(state.pending, false);
+  }
+  assert.deepEqual((await library(a)).setlists.sl, {id: 'sl', songbookId: 'standard', fileId: file.id, path});
+  assert.equal(setlistFiles(a).filter(entry => JSON.parse(entry.text).id === 'sl').length, 1);
+});
+
+test('#172 4: at first connection a local setlist follows the file with its ID to another songbook', async () => {
+  const a = fixture();
+  a.change(d => {
+    d.songbooks.push({id: 'band', name: 'Band'});
+    d.setlists.push({...setlist(), songbookId: 'band'});
+  });
+  await settle(a);
+  const b = fixture();
+  b.change(d => {
+    d.songs = [song('b-one')];
+    d.setlists.push({...setlist(), items: [{...setlist().items[0], songId: 'b-one'}, ...setlist().items.slice(1)]});
+  });
+  const state = await settle(b, a);
+  const band = b.data.songbooks.find(book => book.name === 'Band').id;
+  assert.deepEqual(
+    b.data.setlists.map(x => [x.id, x.songbookId]),
+    [['sl', band]],
+  );
+  assert.equal(setlistFiles(a).length, 1);
+  assert.deepEqual(state.conflicts, []);
+  assert.equal(state.pending, false);
+});
+
+// #172 5: en fil et annet sted under Songbooks holdes tilbake (HENG-02, arvet fra sangene).
+test('#172 5: a file moved by hand to a subfolder of Private is held back: no new file and no deletion mark', async () => {
+  const {a, b} = await twoDevices();
+  await syncOn(b, a);
+  await a.files.folder('/Songbooks/Standard/Private/sub');
+  await a.files.move(uploadedPath, '/Songbooks/Standard/Private/sub/Øving.setlist');
+  b.change(d => (d.setlists[0].name = 'Fra B'));
+  for (const device of [b, a]) {
+    const state = await syncOn(device, a);
+    assert.equal(device.data.setlists.length, 1);
+    assert.equal(state.pending, true);
+  }
+  assert.deepEqual(
+    setlistFiles(a).map(entry => entry.path),
+    ['/Songbooks/Standard/Private/sub/Øving.setlist'],
+  );
+  assert.equal(JSON.parse(setlistFiles(a)[0].text).name, 'Øving');
+  assert.equal((await library(a)).deletedSetlists, undefined);
+});
+
 // #154: en flyttet fil har ny rev, men samme innhold. Opplasting og sletting venter ikke på den.
 const named = (f, name) => setlistFiles(f).find(entry => entry.path.endsWith(`/${name}.setlist`));
 const setlistReads = (f, file) =>
@@ -996,76 +1094,87 @@ for (const changed of [false, true])
     assert.equal(JSON.parse(named(a, 'Øving').text).name, changed ? 'Fra B' : 'Øving');
   });
 
-test('#154 punkt 4: a file deleted elsewhere while the setlist waits on a first-connection conflict gives a new file', async () => {
-  for (const manual of [true, false]) {
-    const {a, b} = await twoDevices();
-    b.change(d => d.setlists.push({...setlist(), name: 'Lokal', items: []}));
-    assert.equal((await syncOn(b, a)).pending, true);
-    assert.equal(b.data.state.setlists.sl.base, undefined);
-    deleteSetlist(a);
-    await a.run(false);
-    assert.equal(setlistFiles(a).length, 0);
-    const state = await syncOn(b, a, manual);
-    assert.equal(setlistFiles(a).length, 1);
-    assert.equal(JSON.parse(setlistFiles(a)[0].text).name, 'Lokal');
-    assert.equal(b.data.setlists[0].name, 'Lokal');
-    assert.equal(state.pending, false);
-  }
+test('#154 punkt 4: a file deleted elsewhere while the setlist waits on a first-connection conflict deletes the setlist', async () => {
+  const {a, b} = await twoDevices();
+  const file = named(a, 'Øving');
+  b.change(d => d.setlists.push({...setlist(), name: 'Lokal', items: []}));
+  assert.equal((await syncOn(b, a)).pending, true);
+  assert.equal(b.data.state.setlists.sl.base, undefined);
+  deleteSetlist(a);
+  await a.run(false);
+  assert.equal(setlistFiles(a).length, 0);
+  // An automatic run makes no new file, and the setlist stays until Synkroniser.
+  await syncOn(b, a, false);
+  assert.equal(setlistFiles(a).length, 0);
+  assert.equal(b.data.setlists[0].name, 'Lokal');
+  await assertDeleted(b, a, file, await syncOn(b, a));
 });
 
+// #172 6: slettemerket gjelder på alle enheter.
+test('#172 6: the deletion mark removes the setlist on the other device too, and it is never uploaded again', async () => {
+  const {a, b, file} = await fileGone();
+  await syncOn(b, a);
+  // A still has the setlist, and changes it before it learns of the deletion.
+  a.change(d => (d.setlists[0].name = 'Fra A'));
+  await a.run(false);
+  assert.equal(a.data.setlists[0].name, 'Fra A');
+  assert.equal(setlistFiles(a).length, 0);
+  await assertDeleted(a, a, file, await a.run(true));
+  // B has the setlist back from a backup, and an automatic run with other work uploads nothing.
+  b.change(d => {
+    d.setlists.push(setlist());
+    d.songs.push(song('two'));
+  });
+  await syncOn(b, a, false);
+  assert.equal(setlistFiles(a).length, 0);
+  assert.equal((await library(a)).setlists?.sl, undefined);
+});
+
+// #172 7: Synkroniser tar ikke snarveien når biblioteket har en setlisteendring enheten ikke har tatt inn.
+for (const [name, plant] of [
+  [
+    'a link with another songbook than the setlist has here',
+    value =>
+      (value.setlists.sl = {...value.setlists.sl, songbookId: 'alfa', path: '/Songbooks/Alfa/Private/Øving.setlist'}),
+  ],
+  ['a deletion mark for a setlist this device has', value => (value.deletedSetlists = {sl: {id: 'sl'}})],
+])
+  test(`#172 7: ${name} makes Synkroniser do a full run, not the shortcut`, async () => {
+    const {a, b} = await bandDevices();
+    a.calls.length = 0;
+    await syncOn(b, a);
+    // Settled: Synkroniser only lists the changes.
+    assert.deepEqual(
+      a.calls.map(([call]) => call),
+      ['changes'],
+    );
+    // The library as this device last read it, without a new generation here.
+    plant(b.data.state.library.value);
+    a.calls.length = 0;
+    await syncOn(b, a);
+    assert.ok(a.calls.some(([call]) => call !== 'changes'));
+  });
+
+// #172 3: en fil som er tatt ut av appen, gir slettemerke og røres ikke.
 for (const [where, path] of [
-  ['Originals', '/Songbooks/Standard/Originals/Øving.setlist'],
-  ['Deleted', '/Deleted/Øving.setlist'],
+  ["the songbook's Originals", '/Songbooks/Standard/Originals/Øving.setlist'],
+  ["the songbook's Deleted", '/Songbooks/Standard/Deleted/Øving.setlist'],
+  ['/Deleted/ in the root', '/Deleted/Øving.setlist'],
 ])
   for (const changed of [false, true])
-    test(`#154 punkt 8: a file moved to ${where} is left alone, and the setlist gets a new file${changed ? ', with its local change' : ''}`, async () => {
+    test(`#172 3: a file moved by hand to ${where} gives a deletion mark, and the file is left alone${changed ? ', also with a local change' : ''}`, async () => {
       const {a, b} = await twoDevices();
       await syncOn(b, a);
       const original = named(a, 'Øving');
       await a.files.folder(parentOf(path));
       await a.files.move(original.path, path);
+      const moved = [...a.entries.values()].find(entry => entry.path === path);
       if (changed) b.change(d => (d.setlists[0].name = 'Fra B'));
-      const local = structuredClone(b.data.setlists);
-      const state = await syncOn(b, a);
-      assert.deepEqual(b.data.setlists, local);
-      const outside = [...a.entries.values()].find(entry => entry.path === path);
-      assert.equal(outside.text, original.text);
-      const created = setlistFiles(a).find(entry => entry.path.startsWith('/Songbooks/Standard/Private/'));
-      assert.equal(created.path, `/Songbooks/Standard/Private/${changed ? 'Fra B' : 'Øving'}.setlist`);
-      assert.equal(JSON.parse(created.text).id, 'sl');
-      assert.equal(JSON.parse(created.text).name, changed ? 'Fra B' : 'Øving');
-      assert.notEqual(created.id, original.id);
-      assert.equal(state.pending, false);
+      await assertDeleted(b, a, original, await syncOn(b, a));
+      const after = [...a.entries.values()].find(entry => entry.path === path);
+      assert.deepEqual([after.id, after.path, after.rev, after.text], [moved.id, path, moved.rev, original.text]);
     });
 const parentOf = path => path.slice(0, path.lastIndexOf('/'));
-
-for (const [name, away] of [
-  ['deleted elsewhere during a first-connection conflict', 'deleted'],
-  ['moved to Originals', 'moved'],
-])
-  test(`#166 10: a new file for a setlist whose file was ${name} is the file the library links to`, async () => {
-    const {a, b} = await twoDevices();
-    if (away === 'deleted') {
-      b.change(d => d.setlists.push({...setlist(), name: 'Lokal', items: []}));
-      await syncOn(b, a);
-      deleteSetlist(a);
-      await a.run(false);
-    } else {
-      await syncOn(b, a);
-      await a.files.folder('/Songbooks/Standard/Originals');
-      await a.files.move(uploadedPath, '/Songbooks/Standard/Originals/Øving.setlist');
-    }
-    const state = await syncOn(b, a);
-    const created = setlistFiles(a).find(entry => entry.path.startsWith('/Songbooks/Standard/Private/'));
-    assert.equal(state.setlists.sl.fileId, created.id);
-    assert.deepEqual((await library(a)).setlists.sl, {
-      id: 'sl',
-      songbookId: 'standard',
-      fileId: created.id,
-      path: created.path,
-    });
-    assert.equal(state.pending, false);
-  });
 
 for (const deleted of [false, true])
   test(`#154: a setlist ${deleted ? 'deleted' : 'changed'} together with deleting its songbook is handled in the run that moves the file`, async () => {
@@ -1095,7 +1204,7 @@ for (const manual of [false, true])
     assert.equal(setlistFiles(a).length, 1);
   });
 
-test('#154 punkt 8: a local change on B goes into the new file A uploaded after the old one was moved out', async () => {
+test('#154 punkt 8: a local change on B makes no new file after A found the old one moved out', async () => {
   const {a, b} = await twoDevices();
   await syncOn(b, a);
   const original = named(a, 'Øving');
@@ -1103,12 +1212,10 @@ test('#154 punkt 8: a local change on B goes into the new file A uploaded after 
   await a.files.move(original.path, '/Songbooks/Standard/Originals/Øving.setlist');
   b.change(d => (d.setlists[0].name = 'Fra B'));
   await a.run();
-  const state = await syncOn(b, a);
-  const inPrivate = setlistFiles(a).filter(entry => entry.path.startsWith('/Songbooks/Standard/Private/'));
-  assert.equal(inPrivate.length, 1);
-  assert.equal(JSON.parse(inPrivate[0].text).name, 'Fra B');
-  assert.equal(b.data.setlists[0].name, 'Fra B');
-  assert.equal(state.pending, false);
+  assert.equal(a.data.setlists.length, 0);
+  await syncOn(b, a, false);
+  assert.ok(!setlistFiles(a).some(entry => entry.path.includes('/Private/')));
+  await assertDeleted(b, a, original, await syncOn(b, a));
 });
 
 // #155: setlistefilene flyttes og slettes gjennom køen (ARCHITECTURE regel 10–12).
@@ -1945,10 +2052,7 @@ test('#164 7: a device without setlists writes neither setlist field', async () 
   assert.equal('deletedSetlists' in value, false);
 });
 
-for (const [name, elsewhere] of [
-  ['a new path', '/Songbooks/Standard/Private/Ny.setlist'],
-  ['a new file', '/Songbooks/Standard/Gammel.setlist'],
-])
+for (const [name, elsewhere] of [['a new path', '/Songbooks/Standard/Private/Ny.setlist']])
   test(`#164 4: a link with ${name} in the same songbook is written after an interrupted library write`, async () => {
     const f = await connected();
     f.change(d => d.setlists.push(setlist()));

@@ -26,11 +26,13 @@ import {
   deletedBookTargets,
   discoverSetlists,
   followStoredTargets,
+  followLinks,
   followSetlists,
+  inspectSetlists,
+  newFiles,
   relocateSetlists,
   removeSetlists,
   setlistLinks,
-  setlistsIncoming,
   uploadSetlists,
 } from './setlists.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
@@ -42,13 +44,15 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
 /**
  * Vanlig synkronisering. Fasene i rekkefølge:
  * 1. Ingen lokalt arbeid, eller manuell kontroll uten endringer i Dropbox: avslutt tidlig.
- * 2. Les biblioteket og flettegrunnlaget fra Dropbox under den delte låsen (readRemoteLibrary).
+ * 2. Les biblioteket og flettegrunnlaget fra Dropbox under den delte låsen (readRemoteLibrary), og
+ *    la plasseringen av setlistefilene avgjøre koblinger og slettemerker (inspectSetlists).
  * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper og reserver nye stier (mergeLibrary).
  * 4. Synkroniser hver sang: persondata, innhold, flytting og originaler (syncSongs).
  * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
- * 6. Flytt setlistefilene i slettede sangbøker til målboken (relocateSetlists). Manuelt følger
- *    setlistene filene sine og tas inn sammen med sangbøkene (followSetlists), og nye setlistefiler
- *    tas inn (discoverSetlists). Slett filene til slettede setlister (removeSetlists), og planlegg
+ * 6. Flytt setlistefilene i slettede sangbøker til målboken (relocateSetlists). Manuelt fjernes
+ *    setlister med slettemerke, setlistene får målboken og tas inn sammen med sangbøkene
+ *    (followSetlists), nye setlistefiler tas inn (discoverSetlists), og bokvalget følger filen
+ *    (followLinks). Slett filene til slettede setlister (removeSetlists), og planlegg
  *    hver setliste med fil (uploadSetlists): last opp, hent (bare manuelt) eller før konflikt.
  *    Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
  * 7. Fullfør arkivering og navneendringer.
@@ -93,6 +97,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     const {manifestFile, remote, base, publishedIds} = await readRemoteLibrary(s, manual);
     holdFirstJoinMatches(s);
     await adoptSetlistIds(s, remote);
+    inspectSetlists(s, remote);
     await followStoredTargets(s, remote, manual);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
     await reservePaths(s, merged);
@@ -111,6 +116,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     complete = relocation.complete && complete;
     if (manual) await applyLibrary(s, merged, local, followSetlists(s, merged, targets));
     if (manual) await discoverSetlists(s, merged);
+    if (manual) await followLinks(s, merged);
     await removeSetlists(s, merged);
     complete = (await uploadSetlists(s, merged, manual)) && complete;
     await linkSetlists(s, merged, local, base);
@@ -152,6 +158,14 @@ function unprocessed(s: SyncSession, link: SongLink) {
   );
 }
 
+/** Setlistefilen er borte eller har en annen rev enn enheten sist var enig med, som `unprocessed` for sanger. */
+function setlistUnprocessed(s: SyncSession, id: string) {
+  const record = s.state.setlists?.[id],
+    current = record?.fileId ? s.index.find(record.fileId) : undefined;
+  if (!record?.fileId) return false;
+  return !current || (current.rev !== record.rev && s.state.ignoredSetlistFiles?.[record.fileId] !== current.rev);
+}
+
 /** Dropbox har endringer som ikke er tatt inn lokalt. */
 function hasIncoming(s: SyncSession, library: Manifest) {
   const localBooks = new Map(s.snapshot.songbooks.map(book => [book.id, book]));
@@ -175,7 +189,15 @@ function hasIncoming(s: SyncSession, library: Manifest) {
       song => localSongs.get(song.id)?.songbookId !== song.songbookId || unprocessed(s, song),
     ) ||
     s.snapshot.songs.some(song => library.deletedSongs?.[song.id]) ||
-    setlistsIncoming(s, library) ||
+    s.snapshot.setlists.some(setlist => {
+      const link = library.setlists?.[setlist.id];
+      return Boolean(
+        library.deletedSetlists?.[setlist.id] ||
+        (link && link.songbookId !== setlist.songbookId) ||
+        setlistUnprocessed(s, setlist.id),
+      );
+    }) ||
+    newFiles(s, library).length > 0 ||
     Object.values(s.state.remote?.entries ?? {}).some(entry => {
       if (entry.folder && isBookPath(entry.path))
         return !retiredPath(entry.path) && !Object.values(library.books).some(book => book.folderId === entry.id);
@@ -786,6 +808,7 @@ function acknowledgeLibrary(s: SyncSession, merged: Manifest, local: Manifest, r
     if (readySongs[song.id]?.songbookId === song.songbookId && same(readySongs[song.id].origin, song.origin))
       s.state.manifest.songs[song.id] = readySongs[song.id];
   if (merged.deletedSongs) s.state.manifest.deletedSongs = {...merged.deletedSongs};
+  if (merged.deletedSetlists) s.state.manifest.deletedSetlists = {...merged.deletedSetlists};
   for (const book of Object.values(merged.books).filter(b => b.deleted)) s.state.manifest.books[book.id] = {...book};
   for (const [key, copy] of Object.entries(s.state.reservations))
     if (
