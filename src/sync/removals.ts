@@ -109,8 +109,8 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
 }
 /**
  * Innhold i en sangbok som er slettet uten gjeldende målbok, venter på brukerens valg (#173): én post
- * per sangbok i konfliktlisten, med sangene og setlistene i det flettede biblioteket og på enheten som
- * står i boken. Posten følger innholdet, og går når boken får gjeldende målbok eller ikke har innhold.
+ * per sangbok i konfliktlisten, med sangene og setlistene som står i boken: koblingene i det flettede
+ * biblioteket (der står også enhetens egne sanger) og setlistene på enheten. Posten følger innholdet, og går når boken får gjeldende målbok eller ikke har innhold.
  */
 export function awaitChoices(s: SyncSession, merged: Manifest) {
   const posts = new Map<string, DeletedBookConflict>();
@@ -124,8 +124,6 @@ export function awaitChoices(s: SyncSession, merged: Manifest) {
     if (!post[field].includes(id)) post[field].push(id);
   };
   for (const link of Object.values(merged.songs)) add('songs', link.id, link.songbookId);
-  for (const song of s.snapshot.songs)
-    if (!merged.deletedSongs?.[song.id]) add('songs', song.id, merged.songs[song.id]?.songbookId ?? song.songbookId);
   for (const link of Object.values(merged.setlists ?? {})) add('setlists', link.id, link.songbookId);
   for (const setlist of s.snapshot.setlists)
     if (!merged.deletedSetlists?.[setlist.id])

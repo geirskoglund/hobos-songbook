@@ -1578,6 +1578,18 @@ test('#173 10: without a stored target, the setlist the deleting device does not
   assert.equal(archived(a).length, 0);
 });
 
+test('#173: a setlist whose file is moved by hand out of the deleted songbook follows the file and is not in the post', async () => {
+  const {a, b} = await bandDevices({songInBand: false});
+  await a.files.move('/Songbooks/Band/Private/Øving.setlist', '/Songbooks/Standard/Private/Øving.setlist');
+  deleteBand(a, {stored: false});
+  await settle(a);
+  const state = await settle(b, a);
+  assert.deepEqual(state.conflicts, [
+    {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: [], setlists: ['other']},
+  ]);
+  assert.equal(b.data.setlists.find(x => x.id === 'sl').songbookId, bookId(b, 'Standard'));
+});
+
 // #162 funn 5: sangboken slettes i en automatisk kjøring; kvitteringen gir posten filens nye rev.
 async function bandDeletedAutomatically() {
   const devices = await bandDevices({songInBand: false});

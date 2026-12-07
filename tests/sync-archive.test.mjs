@@ -1076,6 +1076,49 @@ test('#173 8: a songbook folder deleted by hand: content never uploaded waits in
   assert.ok(!a.data.songs.some(x => x.id === 'b-up'));
 });
 
+for (const [kind, add] of [
+  [
+    'a song',
+    (b, book) =>
+      b.change(d =>
+        d.songs.push({
+          ...song('b-four', book, '{t: Fire}\n[C]Fire'),
+          origin: {kind: 'local', filename: 'fire.txt', importedAt: '2026-01-04'},
+        }),
+      ),
+  ],
+  ['a setlist', (b, book) => b.change(d => d.setlists.push({...newSetlist(book), id: 'b-list2', name: 'Fra B 2'}))],
+])
+  test(`#173 6: ${kind} alone added to the deleted songbook joins the open post at the next automatic run`, async () => {
+    const {a, b} = await addedInDeletedBand();
+    await settle(b, a);
+    add(b, bookOf(b, 'Band'));
+    const [post] = posts(await settle(b, a, false));
+    assert.deepEqual(
+      kind === 'a song' ? post.songs : post.setlists,
+      kind === 'a song' ? ['b-four', 'b-two'] : ['b-list', 'b-list2'],
+    );
+  });
+
+test('#173: a song file renamed by hand in the deleted songbook keeps its link, with the new path', async () => {
+  const {a, song} = await uploadedInBand();
+  deleteBandOn(a, false);
+  await syncOn(a, a);
+  const path = '/Songbooks/Band/Private/omdøpt.cho';
+  await a.files.move(song.path, path);
+  const state = await syncOn(a, a);
+  assert.deepEqual(manifest(a).songs['b-two'], {...song, path});
+  assert.deepEqual(posts(state)[0].songs, ['b-two']);
+});
+
+test('#173 11: archiving gives a new attempt while a song link to the book is not in its open post', async () => {
+  const post = {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: [], setlists: ['sl']};
+  const w = archiveWorld(bandLink(), [post]);
+  w.manifest.songs.two = structuredClone(bandSong);
+  await assert.rejects(w.archive(), RetrySync);
+  assert.deepEqual(w.moves, []);
+});
+
 // #169 7: flettingen gir en sangkobling i en slettet sangbok gjeldende målbok, og stopper bare uten.
 function deletedBand(target) {
   const library = () => {
