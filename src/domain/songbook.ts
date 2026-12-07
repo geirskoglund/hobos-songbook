@@ -46,3 +46,15 @@ export class MissingSongbookError extends Error {
     super('Sangboken finnes ikke lenger. Velg en sangbok før du prøver å lagre igjen.');
   }
 }
+
+/**
+ * Spørsmålet om innhold i en slettet sangbok (#170), med samme entall og flertall som slettedialogen
+ * for sangbok. Et slag uten innhold utelates.
+ */
+export function deletedBookQuestion(name: string, songs: number, setlists: number) {
+  const contents = [
+    ...(songs ? [`${songs} ${songs === 1 ? 'sang' : 'sanger'}`] : []),
+    ...(setlists ? [`${setlists} ${setlists === 1 ? 'setliste' : 'setlister'}`] : []),
+  ];
+  return `${contents.join(' og ')} er lagt til sangboken "${name}", som er slettet. Skal ${songs + setlists === 1 ? 'den' : 'de'} slettes eller legges i en annen sangbok?`;
+}

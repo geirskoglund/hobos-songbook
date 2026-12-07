@@ -331,12 +331,12 @@ test('#165 6: a setlist conflict opens no dialog before #134; a song conflict be
   assert.equal(offeredConflict(setlistFirst.filter(conflict => conflict.kind === 'setlist')), undefined);
 });
 
-test('#173 9: a post for a deleted songbook opens no dialog before #170; a song conflict behind it opens as before', async () => {
+test('#170 8: a post for a deleted songbook opens its dialog after the song conflicts in the list, and alone', async () => {
   const {f} = await songAndSetlistConflict();
   const post = {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: ['two'], setlists: ['sl']};
-  const conflicts = [post, ...f.data.state.conflicts];
-  assert.equal(offeredConflict(conflicts)?.kind, 'content');
-  assert.equal(offeredConflict([post]), undefined);
+  assert.equal(offeredConflict([...f.data.state.conflicts, post])?.kind, 'content');
+  assert.equal(offeredConflict([post]), post);
+  assert.equal(offeredConflict([f.data.state.conflicts.find(conflict => conflict.kind === 'setlist'), post]), post);
 });
 
 test('#165 7: a stored record with the old change mark is compared again, and the local change is uploaded', async () => {
@@ -1425,9 +1425,9 @@ for (const deleted of [false, true])
     if (deleted) deleteSetlist(a);
     else a.change(d => (d.setlists.find(x => x.id === 'sl').name = 'Ny'));
     const state = await settle(a);
-    // A deleted setlist has no link: its file is taken out of the app and follows the book folder to
-    // the archive, as a song file without a link does (#168).
-    if (deleted) assert.match(named(a, 'Øving').path, /^\/Deleted\/Band [^/]+\/Private\/Øving\.setlist$/);
+    // A deleted setlist's file goes to Deleted in the deleted book's folder before the archiving, and
+    // follows the folder to the archive there (#170).
+    if (deleted) assert.match(named(a, 'Øving').path, /^\/Deleted\/Band [^/]+\/Deleted\/Øving\.setlist$/);
     else assert.equal(named(a, 'Øving').path, '/Songbooks/Standard/Private/Øving.setlist');
     if (!deleted) assert.equal(JSON.parse(named(a, 'Øving').text).name, 'Ny');
     assert.equal(state.pending, false);

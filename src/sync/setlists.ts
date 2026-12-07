@@ -1,7 +1,7 @@
 import type {Setlist} from '../domain/setlist.ts';
 import type {FileValue, MoveEntry, RemoteEntry, SetlistLink} from '../core/sync-model.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
-import {direction, same, storedTarget, validId} from './model.ts';
+import {direction, same, songLocation, storedTarget, validId} from './model.ts';
 import {pathKey} from './remote.ts';
 import {filePlacement} from './removals.ts';
 import {numberedPath, setlistFilename} from './filenames.ts';
@@ -310,10 +310,28 @@ function activeBook(s: SyncSession, merged: Manifest, path: string) {
  * i Dropbox nå. Mappen avgjør, ikke filnavnet.
  */
 function placement(s: SyncSession, library: Manifest, path: string) {
-  const books = Object.values(library.books).flatMap(book =>
+  return filePlacement(`${parent(path)}/${setlistFilename('')}`, currentBooks(s, library));
+}
+
+/** Sangbøkene med mappene slik de heter i Dropbox nå. */
+const currentBooks = (s: SyncSession, library: Manifest) =>
+  Object.values(library.books).flatMap(book =>
     book.folderId ? [{...book, path: s.index.find(book.folderId)?.path ?? book.path}] : [],
   );
-  return filePlacement(`${parent(path)}/${setlistFilename('')}`, books);
+
+/**
+ * Sangboken filen til et slettemerke ligger i, når appen skal flytte den til bokens Deleted: en
+ * setlistefil direkte i Private i en sangbok, aktiv eller slettet, og en sangfil direkte i Private
+ * eller Shared i en slettet sangbok, slettet med svaret på spørsmålet om innholdet (#170). En kopi i
+ * Import flyttes aldri.
+ */
+function trashSource(s: SyncSession, library: Manifest, entry: RemoteEntry, song: boolean) {
+  if (!song) {
+    const place = placement(s, library, entry.path);
+    return place.kind === 'active' || place.kind === 'deleted' ? place.book : undefined;
+  }
+  const place = filePlacement(entry.path, currentBooks(s, library));
+  return place.kind === 'deleted' && songLocation(entry.path)?.area !== 'Import' ? place.book : undefined;
 }
 
 /** Filen ligger direkte i Private i en sangbok, aktiv eller slettet. */
@@ -432,23 +450,27 @@ export function confirmTrashed(s: SyncSession, library: Manifest) {
 }
 
 /**
- * Flytter filene til setlister med slettemerke til Deleted i sangboken filen ligger i (#167), gjennom
- * køen med Dropbox-ID og mål relativt til mappens ID; slettemerket godkjenner flyttingen. Gjelder
- * filer direkte i en aktiv sangboks Private, på hvilken som helst enhet, så en avbrutt sletting
+ * Flytter filene med slettemerke til Deleted i sangboken filen ligger i (#167), gjennom køen med
+ * Dropbox-ID og mål relativt til mappens ID; slettemerket godkjenner flyttingen. Gjelder filene
+ * trashSource velger, også i en slettet sangbok før arkiveringen (#170), på hvilken som helst enhet, så en avbrutt sletting
  * fullføres av neste synk. Innholdet kontrolleres ikke (TV-4): slettingen vinner, og det som lå i
  * Dropbox, ligger i Deleted. Et navn som er tatt, gir ` (2)`, ` (3)` osv. Posten til en setliste
  * slettet her går når filen ikke lenger ligger i en sangboks Private. Svarer om biblioteket har fått
  * kvittering for en flytting.
  */
-export async function trashSetlists(s: SyncSession, merged: Manifest) {
+export async function trashFiles(s: SyncSession, merged: Manifest) {
   const moves: MoveEntry[] = [],
     planned = new Set<string>();
-  for (const mark of Object.values(merged.deletedSetlists ?? {})) {
+  const marks = [
+    ...Object.values(merged.deletedSetlists ?? {}).map(mark => ({mark, song: false})),
+    ...Object.values(merged.deletedSongs ?? {}).map(mark => ({mark, song: true})),
+  ];
+  for (const {mark, song} of marks) {
     if (!mark.fileId || mark.trashed) continue;
     const entry = s.index.find(mark.fileId),
-      place = entry && !entry.folder ? placement(s, merged, entry.path) : undefined;
-    if (!entry || place?.kind !== 'active' || !place.book.path) continue;
-    const folder = `${place.book.path}/Deleted`,
+      book = entry && !entry.folder ? trashSource(s, merged, entry, song) : undefined;
+    if (!entry || !book?.path) continue;
+    const folder = `${book.path}/Deleted`,
       folderId = s.index.find(folder)?.id ?? (await s.folder(folder)).id,
       first = `${folder}/${entry.path.split('/').at(-1)}`;
     let path: string | undefined;
@@ -492,10 +514,10 @@ export async function trashSetlists(s: SyncSession, merged: Manifest) {
 export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: boolean) {
   let complete = true;
   const records = (s.state.setlists ??= {});
-  for (const setlist of s.snapshot.setlists) {
+  for (let setlist of s.snapshot.setlists) {
     // A setlist with a deletion mark is never uploaded again (#172); Synkroniser removes it.
     if (merged.deletedSetlists?.[setlist.id]) continue;
-    const content = setlistContent(setlist);
+    let content = setlistContent(setlist);
     let record: SetlistRecord | undefined = records[setlist.id];
     // Unchanged here, and the file has the revision of the last upload: nothing to do. Another
     // revision is read and compared below.
@@ -504,7 +526,8 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
       continue;
     }
     // A setlist in a songbook deleted elsewhere gets its file in the current target, as a song (#169).
-    const folder = privateFolder(s, merged, storedTarget(merged, setlist.songbookId) ?? setlist.songbookId);
+    const target = storedTarget(merged, setlist.songbookId),
+      folder = privateFolder(s, merged, target ?? setlist.songbookId);
     if (!folder) {
       complete = false;
       continue;
@@ -524,7 +547,15 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
       // A new file has nothing to be in conflict with.
       dropConflict(s, setlist.id);
       record = records[setlist.id] = created;
-      await s.save();
+      // Synkroniser: the setlist follows its new file to the target at once, as a song does (#170 2).
+      if (manual && target) {
+        const moved: Setlist = {...setlist, songbookId: target};
+        record.base = {...record.base!, songbookId: target};
+        s.snapshot.setlists = s.snapshot.setlists.map(other => (other.id === moved.id ? moved : other));
+        setlist = moved;
+        content = setlistContent(moved);
+        await s.save({setlists: [moved]});
+      } else await s.save();
       if (same(record.base, content)) continue;
     }
     const current = s.index.find(record.fileId!);

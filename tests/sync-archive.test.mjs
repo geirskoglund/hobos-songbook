@@ -5,8 +5,9 @@ import {syncEngine} from '../src/sync/engine.ts';
 import {BatchStatusUnconfirmed, RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {archiveBooks} from '../src/sync/archive.ts';
 import {inspectRemovals} from '../src/sync/removals.ts';
+import {trashFiles} from '../src/sync/setlists.ts';
 import {mergeManifest} from '../src/sync/model.ts';
-import {emptyManifest} from '../src/sync/state.ts';
+import {emptyManifest, offeredConflict} from '../src/sync/state.ts';
 
 async function run(f, files = f.files, manual = true) {
   for (let i = 0; i < 5; i++)
@@ -1261,4 +1262,251 @@ test('#169 7: an automatic run on the device that deleted the songbook waits for
   assert.equal(after.setlists['b-list'].fileId, setlist.fileId);
   assert.equal(file(setlist.fileId), '/Songbooks/Standard/Private/Fra B.setlist');
   assert.equal(after.books.band.archive?.done, true);
+});
+
+// #170: svaret på spørsmålet om innhold i en slettet sangbok gis til run som resolution.
+/** The device answers the post it has for Band (or the given post, as the dialog showed it). */
+const answer = (device, cloud, choice, conflict = posts(device.data.state)[0]) =>
+  syncEngine(device.storage, cloud.files, 'account', {valid: () => true, changed() {}}).run(true, {conflict, choice});
+/** Situation 1 without a target: B has uploaded a song and a setlist in Band, and A deletes Band and has the post. */
+async function postOnA() {
+  const found = await uploadedInBand();
+  deleteBandOn(found.a, false);
+  assert.equal(posts(await syncOn(found.a, found.a)).length, 1);
+  return found;
+}
+/** The song and the setlist are in Standard on the device, and their files in Standard's Private. */
+function inStandard(f, cloud, song, setlist) {
+  const standard = bookOf(f, 'Standard');
+  assert.equal(f.data.songs.find(x => x.id === 'b-two')?.songbookId, standard);
+  assert.equal(f.data.setlists.find(x => x.id === 'b-list')?.songbookId, standard);
+  assert.match(fileOf(cloud, song.fileId).path, /^\/Songbooks\/Standard\/Private\/[^/]+\.cho$/);
+  assert.equal(fileOf(cloud, setlist.fileId).path, '/Songbooks/Standard/Private/Fra B.setlist');
+}
+
+test('#170 1: the answer Standard is stored as the target, the content follows it on both devices, and the folder is archived', async () => {
+  const {a, b, song, setlist} = await postOnA();
+  await answer(a, a, {songbookId: 'standard'});
+  const stateA = await settle(a);
+  const library = manifest(a);
+  assert.equal(library.books.band.target, 'standard');
+  assert.equal(library.songs['b-two'].songbookId, 'standard');
+  assert.equal(library.setlists['b-list'].songbookId, 'standard');
+  assert.equal(library.books.band.archive?.done, true);
+  assert.deepEqual(stateA.conflicts, []);
+  inStandard(a, a, song, setlist);
+  // Every state B saves, to see that B never has a post for Band.
+  const saved = [],
+    commit = b.storage.commit;
+  b.storage.commit = async (generation, state, changes) => {
+    saved.push(...posts(state));
+    return commit(generation, state, changes);
+  };
+  const stateB = await settle(b, a);
+  assert.deepEqual(saved, []);
+  assert.deepEqual(stateB.conflicts, []);
+  assert.equal(bookOf(b, 'Band'), undefined);
+  inStandard(b, a, song, setlist);
+});
+
+test('#170 2: content a third device never uploaded in Band follows the answer at its Synkroniser, without a post', async () => {
+  const {a} = await uploadedInBand();
+  const c = fixture();
+  await settle(c, a);
+  c.change(d => {
+    d.songs.push({
+      ...song('c-three', bookOf(c, 'Band'), '{t: Tre fra C}\n[C]Tre'),
+      origin: {kind: 'local', filename: 'tre-c.txt', importedAt: '2026-01-03'},
+    });
+    d.setlists.push({id: 'c-list', name: 'Fra C', createdAt: 1, songbookId: bookOf(c, 'Band'), items: []});
+  });
+  deleteBandOn(a, false);
+  assert.equal(posts(await syncOn(a, a)).length, 1);
+  await answer(a, a, {songbookId: 'standard'});
+  await settle(a);
+  const state = await settle(c, a);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(state.conflicts, []);
+  const standard = bookOf(c, 'Standard');
+  assert.equal(c.data.songs.find(x => x.id === 'c-three').songbookId, standard);
+  assert.equal(c.data.setlists.find(x => x.id === 'c-list').songbookId, standard);
+  const library = manifest(a);
+  assert.equal(library.songs['c-three'].songbookId, 'standard');
+  assert.match(fileOf(a, library.songs['c-three'].fileId).path, /^\/Songbooks\/Standard\/Private\/[^/]+\.cho$/);
+  assert.equal(fileOf(a, library.setlists['c-list'].fileId).path, '/Songbooks/Standard/Private/Fra C.setlist');
+  assert.equal(bookOf(c, 'Band'), undefined);
+});
+
+test('#170 3: the answer delete marks the content, moves its files to Deleted in the book folder, and archives the folder', async () => {
+  const {a, b, song, setlist} = await postOnA();
+  assert.ok(a.entries.get('/.app/songs/b-two.json'));
+  await answer(a, a, 'delete');
+  const state = await settle(a);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(state.conflicts, []);
+  const library = manifest(a);
+  assert.equal(library.deletedSongs['b-two'].fileId, song.fileId);
+  assert.equal(library.deletedSetlists['b-list'].fileId, setlist.fileId);
+  assert.equal(library.songs['b-two'], undefined);
+  assert.equal(library.setlists?.['b-list'], undefined);
+  // The files were in Band's Deleted when the folder was archived, with the same Dropbox ID.
+  const archive = library.books.band.archive;
+  assert.equal(archive?.done, true);
+  assert.equal(fileOf(a, song.fileId).path, `${archive.path}/Deleted/${song.path.split('/').at(-1)}`);
+  assert.equal(fileOf(a, setlist.fileId).path, `${archive.path}/Deleted/Fra B.setlist`);
+  assert.equal(a.entries.get('/.app/songs/b-two.json'), undefined);
+  const stateB = await settle(b, a);
+  assert.deepEqual(stateB.conflicts, []);
+  assert.ok(!b.data.songs.some(x => x.id === 'b-two'));
+  assert.ok(!b.data.setlists.some(x => x.id === 'b-list'));
+  assert.equal(bookOf(b, 'Band'), undefined);
+});
+
+test('#170 3: a song file with a deletion mark in a deleted songbook moves to its Deleted, but an imported copy is never moved', async () => {
+  const entries = [
+    {id: 'id:band', path: '/Songbooks/Band', folder: true},
+    {id: 'id:own', path: '/Songbooks/Band/Private/to.cho', rev: '1'},
+    {id: 'id:import', path: '/Songbooks/Band/Import/Viser/tre.cho', rev: '1'},
+  ];
+  const merged = emptyManifest();
+  merged.books.band = {id: 'band', name: 'Band', path: '/Songbooks/Band', folderId: 'id:band', deleted: true};
+  merged.deletedSongs = {
+    two: {id: 'two', fileId: 'id:own', songbookId: 'band'},
+    three: {id: 'three', fileId: 'id:import', songbookId: 'band'},
+  };
+  const moves = [];
+  const s = {
+    state: {},
+    snapshot: {setlists: []},
+    index: {find: key => entries.find(entry => entry.id === key || entry.path === key)},
+    folder: async path => ({id: 'id:deleted', path}),
+    namespace: {move: async batch => moves.push(...batch)},
+    save: async () => {},
+  };
+  await trashFiles(s, merged);
+  assert.deepEqual(
+    moves.map(move => [move.fileId, move.to]),
+    [['id:own', '/Songbooks/Band/Deleted/to.cho']],
+  );
+});
+
+test('#170 4: the answer delete for content never uploaded removes it and the songbook on the device, and leaves nothing in Dropbox', async () => {
+  const {a, b} = await addedInDeletedBand();
+  assert.equal(posts(await settle(b, a)).length, 1);
+  const before = new Set(a.entries.keys());
+  await answer(b, a, 'delete');
+  const state = await settle(b, a);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(state.conflicts, []);
+  assert.ok(!b.data.songs.some(x => x.id === 'b-two'));
+  assert.ok(!b.data.setlists.some(x => x.id === 'b-list'));
+  assert.equal(bookOf(b, 'Band'), undefined);
+  const added = [...a.entries.keys()].filter(
+    key => !before.has(key) && !key.startsWith('/.app/') && !key.startsWith('/deleted'),
+  );
+  assert.deepEqual(added, []);
+  assert.ok(![...a.entries.values()].some(entry => entry.text?.includes('{t: To}') || entry.text?.includes('Fra B')));
+  const library = manifest(a);
+  assert.equal(library.deletedSongs?.['b-two'], undefined);
+  assert.equal(library.deletedSetlists?.['b-list'], undefined);
+});
+
+test('#170 5: the answer delete applies to what the dialog showed; a song that came to Band since waits in a new post', async () => {
+  const {a, song, setlist} = await postOnA();
+  const shown = structuredClone(posts(a.data.state)[0]);
+  // Another device's Dropbox moves a known song file into Band before the answer is processed.
+  const one = manifest(a).songs.one;
+  await a.files.move(one.path, '/Songbooks/Band/Private/en.cho');
+  // The run that processes the answer.
+  const state = await answer(a, a, 'delete', shown);
+  const library = manifest(a);
+  assert.equal(library.deletedSongs['b-two'].fileId, song.fileId);
+  assert.equal(library.deletedSetlists['b-list'].fileId, setlist.fileId);
+  assert.equal(library.deletedSongs.one, undefined);
+  assert.equal(library.songs.one.songbookId, 'band');
+  assert.equal(fileOf(a, one.fileId).path, '/Songbooks/Band/Private/en.cho');
+  assert.deepEqual(posts(state), [
+    {kind: 'deleted-book', songbookId: 'band', name: 'Band', songs: ['one'], setlists: []},
+  ]);
+  assert.equal(library.books.band.archive, undefined);
+  assert.equal(a.entries.get('/songbooks/band')?.folder, true);
+});
+
+test('#170 6: content a device that has not synced since adds in Band after the answer follows the target, without a new post', async () => {
+  const {a, b} = await postOnA();
+  await answer(a, a, {songbookId: 'standard'});
+  await settle(a);
+  b.change(d => {
+    d.songs.push({
+      ...song('b-four', bookOf(b, 'Band'), '{t: Fire}\n[C]Fire'),
+      origin: {kind: 'local', filename: 'fire.txt', importedAt: '2026-01-04'},
+    });
+    d.setlists.push({id: 'b-list2', name: 'Fra B 2', createdAt: 1, songbookId: bookOf(b, 'Band'), items: []});
+  });
+  for (const manual of [false, true]) {
+    const state = await settle(b, a, manual);
+    assert.equal(state.failure, undefined);
+    assert.deepEqual(posts(state), []);
+  }
+  const standard = bookOf(b, 'Standard');
+  assert.equal(b.data.songs.find(x => x.id === 'b-four').songbookId, standard);
+  assert.equal(b.data.setlists.find(x => x.id === 'b-list2').songbookId, standard);
+  const library = manifest(a);
+  assert.equal(library.songs['b-four'].songbookId, 'standard');
+  assert.equal(library.setlists['b-list2'].songbookId, 'standard');
+  assert.equal(bookOf(b, 'Band'), undefined);
+});
+
+for (const [name, choice] of [
+  ['delete', () => 'delete'],
+  ['another songbook', b => ({songbookId: bookOf(b, 'Gamma')})],
+])
+  test(`#170 7: the answer that reached Dropbox first applies; B answering ${name} afterwards changes nothing`, async () => {
+    const {a, b, song, setlist} = await uploadedInBand();
+    a.change(d => d.songbooks.push({id: 'gamma', name: 'Gamma'}));
+    await settle(a);
+    deleteBandOn(a, false);
+    assert.equal(posts(await syncOn(a, a)).length, 1);
+    assert.equal(posts(await settle(b, a)).length, 1);
+    assert.ok(bookOf(b, 'Gamma'));
+    await answer(a, a, {songbookId: 'standard'});
+    await settle(a);
+    const answered = await answer(b, a, choice(b));
+    assert.equal(answered.failure, undefined);
+    const stateB = await settle(b, a),
+      stateA = await settle(a);
+    for (const state of [stateA, stateB]) {
+      assert.equal(state.failure, undefined);
+      assert.equal(state.pending, false);
+      assert.deepEqual(state.conflicts, []);
+    }
+    const library = manifest(a);
+    assert.equal(library.books.band.target, 'standard');
+    assert.equal(library.deletedSongs?.['b-two'], undefined);
+    assert.equal(library.deletedSetlists?.['b-list'], undefined);
+    inStandard(b, a, song, setlist);
+  });
+
+test('#170 8: without an answer nothing is moved, deleted or marked, the post stays, and Synkroniser offers it again', async () => {
+  const {a, song, setlist} = await postOnA();
+  for (let i = 0; i < 2; i++) {
+    const state = await settle(a);
+    assert.equal(state.failure, undefined);
+    const library = manifest(a);
+    assert.equal(library.books.band.target, undefined);
+    assert.equal(library.books.band.archive, undefined);
+    assert.deepEqual(library.songs['b-two'], song);
+    assert.deepEqual(library.setlists['b-list'], setlist);
+    assert.equal(library.deletedSongs?.['b-two'], undefined);
+    assert.equal(library.deletedSetlists?.['b-list'], undefined);
+    assert.equal(fileOf(a, song.fileId).path, song.path);
+    assert.equal(fileOf(a, setlist.fileId).path, setlist.path);
+    assert.deepEqual(offeredConflict(state.conflicts), {
+      kind: 'deleted-book',
+      songbookId: 'band',
+      name: 'Band',
+      songs: ['b-two'],
+      setlists: ['b-list'],
+    });
+  }
 });

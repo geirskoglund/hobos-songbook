@@ -105,11 +105,21 @@ export interface DeletedBookConflict {
 }
 export type Conflict = SongConflict | SetlistConflict | DeletedBookConflict;
 /**
+ * Brukerens valg i en konfliktdialog, gitt til kjøringen. For innhold i en slettet sangbok (#170) er
+ * valget sletting eller en sangbok (lokal ID).
+ */
+export type Resolution =
+  | {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'}
+  | {conflict: DeletedBookConflict; choice: 'delete' | {songbookId: string}};
+/**
  * Konflikten kontrolleren åpner en dialog for: den første av et slag som har dialog. Setlister får
- * dialog i #134, og innhold i en slettet sangbok i #170.
+ * dialog i #134. Posten for innhold i en slettet sangbok står bak de andre konfliktene (#170).
  */
 export const offeredConflict = (conflicts: Conflict[]) =>
-  conflicts.find((conflict): conflict is SongConflict => conflict.kind === 'content' || conflict.kind === 'personal');
+  conflicts.find(
+    (conflict): conflict is SongConflict | DeletedBookConflict =>
+      conflict.kind === 'content' || conflict.kind === 'personal' || conflict.kind === 'deleted-book',
+  );
 /** Setlisten slik den sammenlignes og lastes opp: uten tittel og toneart, som bare er enhetens egen kopi. */
 export interface SetlistContent {
   name: string;

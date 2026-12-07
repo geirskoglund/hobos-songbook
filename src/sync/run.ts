@@ -1,7 +1,7 @@
 import type {Song} from '../core/song.ts';
 import {awaitsChoice, hash, mergeManifest, ownSong, parseManifest, same, songLocation} from './model.ts';
 import type {FileValue, MoveEntry, PersonalFile, SetlistLink, SongLink, UploadIntent} from '../core/sync-model.ts';
-import {emptyManifest, type SongConflict, type Manifest} from './state.ts';
+import {emptyManifest, type Manifest, type Resolution, type SongConflict} from './state.ts';
 import {
   DeferredSync,
   failureCodes,
@@ -17,7 +17,7 @@ import {claimReady} from './bridge.ts';
 import {archiveBooks, needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
 import {hasLocalWork, hasUnconfirmedNamespaceChanges, localManifest, personalOf} from './local-work.ts';
-import {awaitChoices, inspectRemovals, removedChanges} from './removals.ts';
+import {answerChoice, awaitChoices, inspectRemovals, removedChanges} from './removals.ts';
 import {discover, ensureBooks, finishBookNames, refreshBookNames} from './books.ts';
 import {finishContent, prepareSong, songDestination, type SongPlan} from './song-plan.ts';
 import {
@@ -33,13 +33,14 @@ import {
   removeDeletedSetlists,
   setlistLinks,
   setlistMoves,
-  trashSetlists,
+  trashFiles,
   uploadSetlists,
 } from './setlists.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
-type Resolution = {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'};
+type SongResolution = Extract<Resolution, {conflict: SongConflict}>;
+type BookResolution = Exclude<Resolution, SongResolution>;
 type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
 
 /**
@@ -54,7 +55,7 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
  * 6. Manuelt fjernes setlister med slettemerke (removeDeletedSetlists), nye setlistefiler tas inn
  *    (discoverSetlists), og bokvalget følger koblingen (followLinks). Flytt filene til setlister med
- *    slettemerke til sangbokens Deleted (trashSetlists), og setlistefilene i slettede sangbøker til
+ *    slettemerke til sangbokens Deleted (trashFiles), og setlistefilene i slettede sangbøker til
  *    sangboken koblingen peker på, med sangenes flytter (moveSetlists): biblioteket er skrevet og
  *    godkjenner flyttingen. Planlegg hver setliste med fil (uploadSetlists): last opp, hent (bare
  *    manuelt) eller før konflikt. Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
@@ -62,6 +63,9 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
   s.manualRecovery = manual;
+  // The answer about content in a deleted songbook (#170), or a song conflict choice.
+  const answer = resolution?.conflict.kind === 'deleted-book' ? (resolution as BookResolution) : undefined,
+    songResolution = answer ? undefined : (resolution as SongResolution | undefined);
   await s.start();
   if (!manual && !resolution && !hasLocalWork(s)) {
     s.state.localGeneration = s.generation;
@@ -98,6 +102,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     )
       return s.state;
     const {manifestFile, remote, base, publishedIds} = await readRemoteLibrary(s, manual);
+    if (answer) await answerChoice(s, remote, answer);
     holdFirstJoinMatches(s);
     await adoptSetlistIds(s, remote);
     inspectSetlists(s, remote);
@@ -107,7 +112,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
     awaitChoices(s, merged);
     await reservePaths(s, merged);
-    const songs = await syncSongs(s, remote, merged, publishedIds, manual, resolution);
+    const songs = await syncSongs(s, remote, merged, publishedIds, manual, songResolution);
     const readySongs = songs.readySongs;
     let complete = songs.complete;
     merged.songs = readySongs;
@@ -118,7 +123,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) await applyLibrary(s, merged, local, removeDeletedSetlists(s, merged));
     if (manual) await discoverSetlists(s, merged);
     if (manual) await followLinks(s, merged);
-    const trashed = await trashSetlists(s, merged);
+    const trashed = await trashFiles(s, merged);
     const moved = await moveSetlists(s, merged);
     complete = (await uploadSetlists(s, merged, manual)) && complete;
     await linkSetlists(s, merged, local, base, trashed || moved);
@@ -477,7 +482,7 @@ async function syncSongs(
   merged: Manifest,
   publishedIds: Set<string>,
   manual: boolean,
-  resolution?: Resolution,
+  resolution?: SongResolution,
 ) {
   const batch = songBatch(s);
   const readySongs: Manifest['songs'] = Object.fromEntries(
@@ -547,7 +552,7 @@ async function planSongs(
     merged: Manifest;
     publishedIds: Set<string>;
     manual: boolean;
-    resolution?: Resolution;
+    resolution?: SongResolution;
     readySongs: Manifest['songs'];
   },
 ) {

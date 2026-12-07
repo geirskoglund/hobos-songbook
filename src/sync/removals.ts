@@ -1,6 +1,6 @@
 import {awaitsChoice, songLocation} from './model.ts';
 import type {BookLink, SongLink} from '../core/sync-model.ts';
-import type {DeletedBookConflict, Manifest} from './state.ts';
+import type {DeletedBookConflict, Manifest, Resolution} from './state.ts';
 import {pathKey} from './remote.ts';
 import type {SyncSession} from './session.ts';
 import {isBookPath} from '../core/paths.ts';
@@ -133,6 +133,48 @@ export function awaitChoices(s: SyncSession, merged: Manifest) {
     post.setlists.sort();
   }
   s.state.conflicts = [...s.state.conflicts.filter(conflict => conflict.kind !== 'deleted-book'), ...posts.values()];
+}
+/**
+ * Svaret på spørsmålet om innhold i en slettet sangbok (#170), tatt inn i det fjerne biblioteket før
+ * flettingen. En sangbok lagres som bokens målbok, og innholdet følger den som annet innhold i en
+ * slettet sangbok med målbok. Sletting gir slettemerke til sangene og setlistene dialogen viste og
+ * som fortsatt står i boken; filene flyttes til bokens Deleted etter skrivingen (trashFiles).
+ */
+export async function answerChoice(
+  s: SyncSession,
+  remote: Manifest,
+  {conflict, choice}: Extract<Resolution, {conflict: DeletedBookConflict}>,
+) {
+  const id = conflict.songbookId,
+    book = remote.books[id];
+  // The answer that reached Dropbox first applies: a book with a current target has its answer.
+  if (!book || !awaitsChoice(remote, id)) return;
+  if (choice !== 'delete') {
+    book.target = s.identities.wireId('books', choice.songbookId);
+    return;
+  }
+  for (const songId of conflict.songs) {
+    const link = remote.songs[songId];
+    if (link?.songbookId === id) deleteSong(remote, link);
+  }
+  for (const setlistId of conflict.setlists) {
+    const link = remote.setlists?.[setlistId];
+    if (link?.songbookId !== id) continue;
+    (remote.deletedSetlists ??= {})[setlistId] = {id: setlistId, fileId: link.fileId, songbookId: id};
+    delete remote.setlists![setlistId];
+  }
+  // Content that never reached the library leaves nothing behind: it is removed on the device.
+  const local = <T extends {id: string; songbookId: string}>(
+    items: T[],
+    ids: string[],
+    links?: Record<string, unknown>,
+  ) => items.filter(item => ids.includes(item.id) && item.songbookId === id && !links?.[item.id]).map(item => item.id);
+  const deleteSongs = local(s.snapshot.songs, conflict.songs, remote.songs),
+    deleteSetlists = local(s.snapshot.setlists, conflict.setlists, remote.setlists);
+  if (!deleteSongs.length && !deleteSetlists.length) return;
+  s.snapshot.songs = s.snapshot.songs.filter(song => !deleteSongs.includes(song.id));
+  s.snapshot.setlists = s.snapshot.setlists.filter(setlist => !deleteSetlists.includes(setlist.id));
+  await s.save({deleteSongs, deleteSetlists});
 }
 export function removedChanges(s: SyncSession, remote: Manifest) {
   const removed = Object.keys(remote.deletedSongs ?? {}),

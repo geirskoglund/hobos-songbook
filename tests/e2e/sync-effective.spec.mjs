@@ -997,3 +997,181 @@ test('#123: a sync that removes a song while a setlist row is dragged keeps the 
     release();
   }
 });
+
+// #170: spørsmålet om innhold i en slettet sangbok.
+/** A song and a setlist in Band, uploaded, and Band then deleted in Dropbox by another device without a target. */
+async function contentInDeletedBand(page, context) {
+  const mock = await setup(page, context, []);
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const r = indexedDB.open('hobos-songbook-test');
+        r.onsuccess = () => {
+          const db = r.result,
+            tx = db.transaction(['songs', 'personal', 'songbooks', 'setlists', 'sync'], 'readwrite'),
+            journal = tx.objectStore('sync').get('private-local-v1');
+          journal.onsuccess = () => {
+            const j = journal.result ?? {
+              id: 'private-local-v1',
+              version: 1,
+              generation: 0,
+              deletedBooks: {},
+              sessions: {},
+            };
+            tx.objectStore('sync').put({...j, generation: j.generation + 1});
+          };
+          tx.objectStore('songbooks').put({id: 'band', name: 'Band'});
+          tx.objectStore('songs').put({
+            id: 'band-song',
+            songbookId: 'band',
+            original: '{t: Bandsang}\nText',
+            title: 'Bandsang',
+            key: null,
+            origin: {kind: 'local', filename: 'bandsang.cho', importedAt: '2026-12-07'},
+          });
+          tx.objectStore('personal').put({songId: 'band-song', version: 3, chorus: {}});
+          tx.objectStore('setlists').put({id: 'band-list', name: 'Øving', createdAt: 1, songbookId: 'band', items: []});
+          tx.oncomplete = () => {
+            db.close();
+            document.dispatchEvent(new Event('library-local-change'));
+            resolve();
+          };
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+  );
+  await synchronize(page);
+  const library = () => JSON.parse(mock.find('/.app/library.json').text);
+  await expect
+    .poll(() => Boolean(library().songs['band-song']?.fileId && library().setlists?.['band-list']))
+    .toBe(true);
+  const value = library();
+  value.books.band.deleted = true;
+  mock.put('/.app/library.json', JSON.stringify(value));
+  return {mock, library, song: value.songs['band-song'], setlist: value.setlists['band-list']};
+}
+async function setlistsOf(page) {
+  return page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const r = indexedDB.open('hobos-songbook-test');
+        r.onsuccess = () => {
+          const db = r.result,
+            q = db.transaction('setlists').objectStore('setlists').getAll();
+          q.onsuccess = () => {
+            db.close();
+            resolve(q.result);
+          };
+          q.onerror = () => reject(q.error);
+        };
+      }),
+  );
+}
+const question =
+  '1 sang og 1 setliste er lagt til sangboken "Band", som er slettet. Skal de slettes eller legges i en annen sangbok?';
+
+test('#170 11: the question about content in a deleted songbook can be postponed, and Flytt moves the content to the chosen songbook', async ({
+  page,
+  context,
+}) => {
+  const {library} = await contentInDeletedBand(page, context);
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(question);
+  await expect(dialog.getByRole('heading', {name: 'Synkroniseringskonflikt'})).toBeFocused();
+  const move = dialog.getByRole('button', {name: 'Flytt', exact: true});
+  await expect(move).toBeDisabled();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  // Escape postpones; the next Synkroniser asks again.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  expect(library().books.band.target).toBeUndefined();
+  expect((await savedSongs(page)).find(s => s.id === 'band-song').songbookId).toBe('band');
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', {name: /^Sangbok:/}).click();
+  await expect(page.getByRole('option')).toHaveText(['Standard']);
+  await page.getByRole('option', {name: 'Standard', exact: true}).click();
+  await expect(move).toBeEnabled();
+  await move.click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => library().books.band.target).toBe('standard');
+  await expect.poll(async () => (await savedSongs(page)).find(s => s.id === 'band-song')?.songbookId).toBe('standard');
+  await synchronize(page);
+  await expect.poll(async () => (await setlistsOf(page)).find(s => s.id === 'band-list')?.songbookId).toBe('standard');
+  expect(library().songs['band-song'].path).toMatch(/^\/Songbooks\/Standard\/Private\//);
+  expect(library().setlists['band-list'].path).toMatch(/^\/Songbooks\/Standard\/Private\//);
+  await synchronize(page);
+  await expect(dialog).toHaveCount(0);
+  expect(account(await state(page)).conflicts).toEqual([]);
+});
+
+test('#170 11: Slett in the question removes the content from the lists and leaves its files in Deleted', async ({
+  page,
+  context,
+}) => {
+  const {mock, library, song, setlist} = await contentInDeletedBand(page, context);
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toContainText(question);
+  await dialog.getByRole('button', {name: 'Slett', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => Boolean(library().deletedSongs?.['band-song'] && library().deletedSetlists?.['band-list']))
+    .toBe(true);
+  await synchronize(page);
+  await expect.poll(async () => (await savedSongs(page)).some(s => s.id === 'band-song')).toBe(false);
+  expect((await setlistsOf(page)).some(s => s.id === 'band-list')).toBe(false);
+  const fileOf = id => [...mock.entries.values()].find(entry => entry.id === id)?.path_display;
+  await expect.poll(() => fileOf(song.fileId)).toMatch(/\/Deleted\/bandsang\.cho$/);
+  expect(fileOf(setlist.fileId)).toMatch(/\/Deleted\/Øving\.setlist$/);
+  await expect(dialog).toHaveCount(0);
+});
+
+test('#170 10: a songbook with another local ID than in Dropbox is still left out of the choices', async ({
+  page,
+  context,
+}) => {
+  const {library} = await contentInDeletedBand(page, context);
+  // As after a first connection that joined a local Band with the one in Dropbox.
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const r = indexedDB.open('hobos-songbook-test');
+        r.onsuccess = () => {
+          const db = r.result,
+            tx = db.transaction(['songs', 'songbooks', 'setlists', 'sync'], 'readwrite'),
+            sync = tx.objectStore('sync'),
+            all = sync.getAll();
+          all.onsuccess = () => {
+            const state = all.result.find(item => item.id.startsWith('private-account-v1:'));
+            sync.put({...state, bindings: {books: {'local-band': 'band'}, songs: {}}});
+          };
+          tx.objectStore('songbooks').delete('band');
+          tx.objectStore('songbooks').put({id: 'local-band', name: 'Band'});
+          const song = tx.objectStore('songs').get('band-song');
+          song.onsuccess = () => tx.objectStore('songs').put({...song.result, songbookId: 'local-band'});
+          const setlist = tx.objectStore('setlists').get('band-list');
+          setlist.onsuccess = () => tx.objectStore('setlists').put({...setlist.result, songbookId: 'local-band'});
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+  );
+  await page.reload();
+  await syncPage(page);
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toContainText(question);
+  await dialog.getByRole('button', {name: /^Sangbok:/}).click();
+  await expect(page.getByRole('option')).toHaveText(['Standard']);
+  await page.getByRole('option', {name: 'Standard', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Flytt', exact: true}).click();
+  await expect.poll(() => library().books.band.target).toBe('standard');
+});
