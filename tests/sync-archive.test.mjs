@@ -4,6 +4,7 @@ import {fixture, song} from './sync-fixture.mjs';
 import {syncEngine} from '../src/sync/engine.ts';
 import {BatchStatusUnconfirmed, RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {archiveBooks} from '../src/sync/archive.ts';
+import {inspectRemovals} from '../src/sync/removals.ts';
 import {mergeManifest} from '../src/sync/model.ts';
 import {emptyManifest} from '../src/sync/state.ts';
 
@@ -1131,6 +1132,33 @@ test('#173 11: archiving waits without a new attempt while the links to the book
   // A link the post does not name still gives a new attempt.
   const other = archiveWorld(bandLink(), [{...post, setlists: ['annen']}]);
   await assert.rejects(other.archive(), RetrySync);
+});
+
+test('#173 11: inspectRemovals gives no deletion mark because the songbook is deleted, without a file or a remote index', async () => {
+  for (const index of ['folder', 'none']) {
+    const remote = emptyManifest();
+    remote.books.band = {id: 'band', name: 'Band', path: '/Songbooks/Band', deleted: true};
+    remote.songs.two = structuredClone(bandSong);
+    const folder = {id: bandSong.fileId, path: bandSong.path, folder: true};
+    const s = {
+      state: {
+        held: {},
+        manifest: emptyManifest(),
+        folders: {},
+        reservations: {},
+        uploads: {},
+        ...(index === 'folder' ? {remote: {entries: {}}} : {}),
+      },
+      step: work => work(),
+      files: {locateFolder: async () => null},
+      index: {find: path => (path === folder.id || path === folder.path ? folder : undefined)},
+      snapshot: {songs: [], setlists: []},
+      uploads: {discardMany: async () => new Set()},
+    };
+    await inspectRemovals(s, remote);
+    assert.equal(remote.deletedSongs?.two, undefined, index);
+    assert.deepEqual(remote.songs.two, bandSong, index);
+  }
 });
 
 test('#169 7: a local song link in a deleted songbook keeps the book Dropbox gives it, also when that is not the target', () => {

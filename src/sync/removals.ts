@@ -90,7 +90,7 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
         remote.songs[link.id] = {...link, songbookId: place.book.id, path: entry.path};
       else if (place.kind === 'removed') deleteSong(remote, link);
       else s.state.held[link.id] = true;
-    } else if (remote.books[link.songbookId]?.deleted) deleteSong(remote, link);
+    }
   }
   // Songs on the device in a deleted songbook follow its current target, or wait for the user's choice
   // (#169, #173): the deletion of a songbook never deletes them.
