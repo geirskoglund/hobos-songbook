@@ -38,6 +38,7 @@ type Hooks = {
   moved(entry: MoveEntry, value: {id: string; path: string; rev?: string}): void;
 };
 const setlistFile = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;
+const setlistSource = /^(\/Songbooks\/[^/]+)\/Private\/[^/]+\.setlist$/i;
 const parentPath = (path: string) => path.slice(0, path.lastIndexOf('/'));
 class MissingCreatedFolder extends Error {}
 const publicationJob = (job: NamespaceJob) =>
@@ -311,7 +312,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             !link ||
             isSetlistLink(link) !== setlist ||
             known?.fileId !== entry.fileId ||
-            (setlist && known.songbookId !== link.songbookId) ||
+            (setlist && (known.songbookId !== link.songbookId || !entry.sourceBookFolderId)) ||
             !books[link.songbookId] ||
             (!setlist && !/^\/Songbooks\/[^/]+\/Private\/[^/]+\.cho$/i.test(entry.to)) ||
             !entry.toReference
@@ -666,9 +667,15 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
     } else if (job.kind === 'move')
       for (const entry of job.entries as MoveEntry[])
         if (entry.sourceBookFolderId) {
+          // A setlist file must still lie directly in Private of its source book (#168).
           const actual = await inspect(entry.fileId),
-            location = actual && !actual.folder && songLocation(actual.path);
-          const source = location && (await inspect(location.bookPath));
+            bookPath =
+              actual && !actual.folder
+                ? setlistFile.test(entry.to)
+                  ? setlistSource.exec(actual.path)?.[1]
+                  : songLocation(actual.path)?.bookPath
+                : undefined;
+          const source = bookPath && (await inspect(bookPath));
           if (!source || source.id !== entry.sourceBookFolderId) {
             delete state.namespaceJob;
             await hooks.save();

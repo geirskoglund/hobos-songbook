@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {namespaceQueue} from '../src/sync/namespace.ts';
+import {RetrySync} from '../src/core/failure.ts';
 
 // #167: en fil med slettemerke flyttes til Deleted. #168: en setlistefil flyttes av sanggrenen, med koblingen i biblioteket.
 
@@ -158,13 +159,18 @@ const linked = (w, file = w.byId('id:moving'), fields = {}) => {
   (w.state.library.value.setlists ??= {})[link.id] = link;
   return link;
 };
-const linkMove = (file, link, {name = file.path.split('/').at(-1), parent = 'id:std-private', folderPath} = {}) => ({
+const linkMove = (
+  file,
+  link,
+  {name = file.path.split('/').at(-1), parent = 'id:std-private', folderPath, source = 'id:band'} = {},
+) => ({
   key: 'setlist:' + link.id,
   from: file.id,
   fileId: file.id,
   to: `${folderPath ?? '/Songbooks/Standard/Private'}/${name}`,
   toReference: `${parent}/${name}`,
   link,
+  ...(source ? {sourceBookFolderId: source} : {}),
 });
 
 test('#168 1: a setlist link in the library moves its file to Private in the songbook it points to, by folder ID', async () => {
@@ -232,6 +238,7 @@ test('#168 1: the song move check refuses a setlist file without a setlist link,
     ],
     ['a target in Shared', w => linkMove(w.byId('id:moving'), linked(w), {parent: 'id:std-shared'})],
     ['a target in Deleted', w => linkMove(w.byId('id:moving'), linked(w), {parent: 'id:std-deleted'})],
+    ['a setlist move without its source book folder', w => linkMove(w.byId('id:moving'), linked(w), {source: null})],
     [
       'a target given by path, not folder ID',
       w => ({...linkMove(w.byId('id:moving'), linked(w)), toReference: undefined}),
@@ -274,4 +281,21 @@ test('#168 9: the archive check refuses a book folder while a setlist link point
   const w = world();
   await w.queue.move([archiveEntry(w)]);
   assert.equal(w.sent.length, 1);
+});
+
+test('#168 funn 4: a setlist file no longer directly in Private of its source book since the move was planned is left, and the job dropped', async () => {
+  for (const [name, path] of [
+    ['Originals', '/Songbooks/Standard/Originals/Øving.setlist'],
+    ['Private in another active book', '/Songbooks/Alfa/Private/Øving.setlist'],
+    ['a subfolder of Private', '/Songbooks/Band/Private/gammelt/Øving.setlist'],
+    ['outside the songbooks', '/Øving.setlist'],
+  ]) {
+    const w = world(),
+      file = w.byId('id:moving'),
+      entry = linkMove(file, linked(w));
+    file.path = path;
+    await assert.rejects(w.queue.move([entry]), RetrySync, name);
+    assert.deepEqual(w.sent, [], name);
+    assert.equal(w.state.namespaceJob, undefined, name);
+  }
 });

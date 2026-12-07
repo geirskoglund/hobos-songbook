@@ -698,7 +698,9 @@ async function moveSongs(
  */
 async function moveSetlists(s: SyncSession, merged: Manifest) {
   const moves = await setlistMoves(s, merged);
-  if (!(await moveFiles(s, moves))) return false;
+  // The queue checks that the file still lies directly in Private of the deleted book.
+  const source = (move: FileMove) => s.index.find(move.file.path.split('/').slice(0, 3).join('/'))?.id;
+  if (!(await moveFiles(s, moves, source))) return false;
   followMovedFiles(s, merged);
   return true;
 }

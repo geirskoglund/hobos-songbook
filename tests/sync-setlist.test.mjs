@@ -1466,6 +1466,7 @@ const lost = () => new SyncFailure({code: failureCodes.network, stage: 'dropbox.
 test("#168 4: the songs' mover moves the setlist file of a deleted songbook by ID to the target book, and the link follows", async () => {
   const {a, b} = await bandDevices({songInBand: false});
   const file = named(a, 'Øving'),
+    bandFolder = a.entries.get('/songbooks/band').id,
     moves = spy(a, 'moveBatch');
   deleteBand(a);
   const state = await settle(a);
@@ -1488,6 +1489,7 @@ test("#168 4: the songs' mover moves the setlist file of a deleted songbook by I
     to: path,
     toReference: `${privateId}/Øving.setlist`,
     link: {id: 'sl', songbookId: 'standard', fileId: file.id, path},
+    sourceBookFolderId: bandFolder,
   });
   // A deleted setlist moves by ID to the Deleted folder ID (#167).
   deleteSetlist(a);
