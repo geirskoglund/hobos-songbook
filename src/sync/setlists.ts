@@ -9,19 +9,24 @@ import type {Manifest, SetlistConflict, SetlistContent, SetlistDecision, Setlist
 import type {SyncSession} from './session.ts';
 
 /**
- * Setlister i sangbokens Private-mappe. Hver setliste er én fil, `<navn>.setlist`, med sangene
- * referert med sky-ID. Filnavnet settes når filen lages; navnet inne i filen gjelder.
+ * Setlister i sangbokens Private-mappe, ført som sanger. Hver setliste er én fil, `<navn>.setlist`,
+ * med sin egen ID og sangene referert med sky-ID. Filnavnet settes når filen lages; navnet inne i
+ * filen gjelder. Koblingen (setliste, sangbok, fil) og slettemerket står i biblioteket, grunnlaget i
+ * setlisteposten på enheten.
  *
- * Opplasting (#125): en fil som er endret i Dropbox siden siste opplasting, overskrives aldri.
- * Henting (#147, #166), bare ved Synkroniser: koblingen i biblioteket sier hvilken fil som er hvilken
- * setliste, og innholdet sammenlignes som for sanger. En kopi av en fil blir en egen setliste. En
- * lokal endring som ikke er lastet opp, overskrives aldri; begge versjoner står i konfliktlisten.
+ * Opplasting (#165): med filens versjonsmerke, så en fil som er endret i Dropbox, aldri overskrives.
+ * Første opplasting skrives direkte, fordi filen bærer setlistens ID.
+ * Henting (#166), bare ved Synkroniser: koblingen sier hvilken fil som er hvilken setliste, og
+ * innholdet sammenlignes som for sanger. En kopi av en fil blir en egen setliste. Endret begge steder
+ * gir en konflikt som løses i konfliktdialogen med Lokal versjon eller Dropbox (#134).
  * Plassering (#172), som for sanger: en fil som er borte eller tatt ut av appen, gir slettemerke, og
  * Synkroniser fjerner setlisten, også når den er endret på enheten. Bokvalget følger filen.
- * Sletting (#167): en slettet setliste får slettemerke i biblioteket, og filen flyttes til sangbokens
- * Deleted, også når den er endret et annet sted. Slettes en sangbok, følger setlistene den som sanger
- * (#168): koblingen får målboken, sangenes flytter flytter filen, og bokmappen arkiveres når ingen
- * kobling peker på boken. Andre enheter følger koblingen ved Synkroniser.
+ * Sletting (#167, #170): en slettet setliste får slettemerke i biblioteket, og filen flyttes til
+ * sangbokens Deleted, også når den er endret et annet sted.
+ * Sangbok som slettes (#168, #169, #173): koblingen får gjeldende målbok, sangenes flytter flytter
+ * filen, og bokmappen arkiveres når ingen kobling peker på boken. Uten målbok venter setlisten på
+ * svaret på spørsmålet om innhold i en slettet sangbok. Andre enheter følger koblingen ved
+ * Synkroniser.
  */
 
 interface SetlistFile {
@@ -420,7 +425,7 @@ export function inspectSetlists(s: SyncSession, remote: Manifest) {
 /**
  * Setlister slettet på enheten (#167): setlisten får slettemerke i biblioteket før det skrives, med
  * filen og sangboken den var koblet til, og koblingen går ut. Filen flyttes til sangbokens Deleted
- * etter skrivingen (trashSetlists). En setliste som aldri ble lastet opp, etterlater ingenting: en
+ * etter skrivingen (trashFiles). En setliste som aldri ble lastet opp, etterlater ingenting: en
  * reservert sti er setlistens fil bare når svaret på første opplasting gikk tapt. En fil biblioteket
  * har koblet til en annen setliste, er ikke denne setlistens og får ikke merket.
  */
@@ -792,58 +797,6 @@ export async function discoverSetlists(s: SyncSession, merged: Manifest) {
 
 const active = (merged: Manifest, id: string | undefined) =>
   Boolean(id && merged.books[id] && !merged.books[id].deleted);
-
-/**
- * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). Sangene og
- * setlistene enhetens egen sletting flyttet, og som ennå står i enhetens eget mål, flyttes dit,
- * også de som aldri er lastet opp. Annet innhold i boken røres ikke. Det skjer én gang per sletting;
- * senere flyttinger er brukerens egne. Har enheten selv slettet målboken, følges dens egen sletting
- * videre. Er målboken ny for enheten, venter setlistene til Synkroniser henter boken.
- */
-export async function followStoredTargets(s: SyncSession, library: Manifest, manual: boolean) {
-  const own = s.snapshot.journal.deletedBooks,
-    followed = new Set(s.state.followedDeletions ?? []),
-    known = new Set(s.snapshot.songbooks.map(book => book.id));
-  // The library as this device will write it: its own deletions not yet there are added.
-  const view = (id: string) => (library.books[id]?.deleted || !own[id] ? library.books[id] : own[id]);
-  const target = (id: string) => {
-    const seen = new Set<string>();
-    let book = view(id);
-    while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
-      seen.add(book.id);
-      const next = view(book.target);
-      if (next && !next.deleted) return book.target;
-      book = next;
-    }
-    return undefined;
-  };
-  // Item ID → the book this device's deletion moved it to, and the target stored first.
-  const moves = new Map<string, {from: string; to: string}>();
-  for (const [id, book] of Object.entries(own)) {
-    if (followed.has(id) || !library.books[id]?.deleted) continue;
-    const to = target(id);
-    // A setlist in a book the device does not have is placed in another book when the app reads it.
-    const setlistsToo = manual || !to || known.has(to);
-    if (setlistsToo) followed.add(id);
-    if (!book.target || !book.moved || !to || to === book.target) continue;
-    const items = setlistsToo ? [...book.moved.songs, ...book.moved.setlists] : book.moved.songs;
-    for (const itemId of items) moves.set(itemId, {from: book.target, to});
-  }
-  const follow = <T extends {id: string; songbookId: string}>(items: T[]) =>
-    items.flatMap(item => {
-      const move = moves.get(item.id);
-      return move && item.songbookId === move.from ? [{...item, songbookId: move.to}] : [];
-    });
-  const songs = follow(s.snapshot.songs),
-    setlists = follow(s.snapshot.setlists);
-  const replace = <T extends {id: string}>(items: T[], changed: T[]) =>
-    items.map(item => changed.find(other => other.id === item.id) ?? item);
-  s.snapshot.songs = replace(s.snapshot.songs, songs);
-  s.snapshot.setlists = replace(s.snapshot.setlists, setlists);
-  if (followed.size === (s.state.followedDeletions?.length ?? 0) && !songs.length && !setlists.length) return;
-  s.state.followedDeletions = [...followed];
-  await s.save({...(songs.length ? {songs} : {}), ...(setlists.length ? {setlists} : {})});
-}
 
 /**
  * Setlistefilene sangenes flytter skal flytte (#168): en `.setlist`-fil direkte i Private i en slettet

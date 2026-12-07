@@ -25,6 +25,8 @@ Dette er gjeldende beslutninger, ikke en kronologisk arbeidslogg. Produktgrunnla
 
 - **D24 – Sticky kan løsnes og festes igjen.** Samme pin-knapp veksler begge veier i fremføring. pin-on viser sticky på; pin-off viser sticky av og er fortsatt klikkbar. Fokus beholdes på knappen. Tilstanden gjelder aktuell åpning og bevares ved appoppdatering, men lagres ikke i personlig lag. Neste ordinære sangåpning starter med sticky på; under redigering er sticky av og pinnen skjult.
 
+- **D25 – Setlister følger sangenes synkregler, og sletting i appen arkiverer.** Setlister føres i biblioteket og synkes, flyttes ved sletting av sangbok og løses ved konflikt etter de samme reglene som sanger. Appen skal speile filene i Dropbox ut fra hva de er. Sletting i appen flytter filen til sangbokens `Deleted`-mappe i stedet for å slette den. Appen bare legger filer der, og det som ligger der, er tatt ut av appen. Det personlige laget arkiveres ikke: har du valgt å slette, har du valgt å slette. Forkastet: egne synkregler for setlister, som ga mange særtilfeller og en synk som ble hengende, og sletting for godt fra appen.
+
 ## Appskall og levering – tekniske valg
 
 - **D11 – Lite TypeScript/Vite-skall.** Direkte HTML/CSS/TypeScript, uten UI-rammeverk. Vite 8, TypeScript 7 og kompatibelt PWA-verktøy er låst i npm-filen. Node 24 LTS brukes. Dette holder oppstarten liten uten å forhåndsimplementere domene eller et generelt adapterrammeverk.

@@ -282,3 +282,55 @@ export async function discover(s: SyncSession, remote: Manifest, publishedIds: S
     }
   }
 }
+
+/**
+ * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). Sangene og
+ * setlistene enhetens egen sletting flyttet, og som ennå står i enhetens eget mål, flyttes dit,
+ * også de som aldri er lastet opp. Annet innhold i boken røres ikke. Det skjer én gang per sletting;
+ * senere flyttinger er brukerens egne. Har enheten selv slettet målboken, følges dens egen sletting
+ * videre. Er målboken ny for enheten, venter setlistene til Synkroniser henter boken.
+ */
+export async function followStoredTargets(s: SyncSession, library: Manifest, manual: boolean) {
+  const own = s.snapshot.journal.deletedBooks,
+    followed = new Set(s.state.followedDeletions ?? []),
+    known = new Set(s.snapshot.songbooks.map(book => book.id));
+  // The library as this device will write it: its own deletions not yet there are added.
+  const view = (id: string) => (library.books[id]?.deleted || !own[id] ? library.books[id] : own[id]);
+  const target = (id: string) => {
+    const seen = new Set<string>();
+    let book = view(id);
+    while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
+      seen.add(book.id);
+      const next = view(book.target);
+      if (next && !next.deleted) return book.target;
+      book = next;
+    }
+    return undefined;
+  };
+  // Item ID → the book this device's deletion moved it to, and the target stored first.
+  const moves = new Map<string, {from: string; to: string}>();
+  for (const [id, book] of Object.entries(own)) {
+    if (followed.has(id) || !library.books[id]?.deleted) continue;
+    const to = target(id);
+    // A setlist in a book the device does not have is placed in another book when the app reads it.
+    const setlistsToo = manual || !to || known.has(to);
+    if (setlistsToo) followed.add(id);
+    if (!book.target || !book.moved || !to || to === book.target) continue;
+    const items = setlistsToo ? [...book.moved.songs, ...book.moved.setlists] : book.moved.songs;
+    for (const itemId of items) moves.set(itemId, {from: book.target, to});
+  }
+  const follow = <T extends {id: string; songbookId: string}>(items: T[]) =>
+    items.flatMap(item => {
+      const move = moves.get(item.id);
+      return move && item.songbookId === move.from ? [{...item, songbookId: move.to}] : [];
+    });
+  const songs = follow(s.snapshot.songs),
+    setlists = follow(s.snapshot.setlists);
+  const replace = <T extends {id: string}>(items: T[], changed: T[]) =>
+    items.map(item => changed.find(other => other.id === item.id) ?? item);
+  s.snapshot.songs = replace(s.snapshot.songs, songs);
+  s.snapshot.setlists = replace(s.snapshot.setlists, setlists);
+  if (followed.size === (s.state.followedDeletions?.length ?? 0) && !songs.length && !setlists.length) return;
+  s.state.followedDeletions = [...followed];
+  await s.save({...(songs.length ? {songs} : {}), ...(setlists.length ? {setlists} : {})});
+}

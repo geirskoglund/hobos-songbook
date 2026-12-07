@@ -25,13 +25,12 @@ import {archiveBooks, needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
 import {hasLocalWork, hasUnconfirmedNamespaceChanges, localManifest, personalOf} from './local-work.ts';
 import {answerChoice, awaitChoices, inspectRemovals, removedChanges} from './removals.ts';
-import {discover, ensureBooks, finishBookNames, refreshBookNames} from './books.ts';
+import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
 import {finishContent, prepareSong, songDestination, type SongPlan} from './song-plan.ts';
 import {
   adoptSetlistIds,
   discoverSetlists,
   followMovedFiles,
-  followStoredTargets,
   followLinks,
   confirmTrashed,
   inspectSetlists,
