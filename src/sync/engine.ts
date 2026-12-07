@@ -1,6 +1,6 @@
 import type {syncStorage} from './store.ts';
 import type {RemoteFiles} from '../core/sync-model.ts';
-import type {Conflict} from './state.ts';
+import type {SongConflict} from './state.ts';
 import type {PublicationChoice} from './model.ts';
 import {PausedSync, SyncSession, type SyncHooks} from './session.ts';
 import {run} from './run.ts';
@@ -21,7 +21,7 @@ export function syncEngine(
 ) {
   const s = new SyncSession(storage, files, accountId, hooks);
   return {
-    run: (manual: boolean, resolution?: {conflict: Conflict; choice: 'local' | 'dropbox' | 'copy'}) =>
+    run: (manual: boolean, resolution?: {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'}) =>
       run(s, manual, resolution),
     refreshPublication: () => refreshPublication(s),
     executePublication: (choices: PublicationChoice[], retryConflicts?: boolean, confirmedMoves?: Set<string>) =>

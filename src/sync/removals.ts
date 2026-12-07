@@ -124,6 +124,6 @@ export function removedChanges(s: SyncSession, remote: Manifest) {
     delete s.state.decisions[`${id}:content`];
     delete s.state.decisions[`${id}:personal`];
   }
-  s.state.conflicts = s.state.conflicts.filter(c => !removed.includes(c.songId));
+  s.state.conflicts = s.state.conflicts.filter(c => c.kind === 'setlist' || !removed.includes(c.songId));
   return {deleteSongs: removed, deleteBooks: books};
 }

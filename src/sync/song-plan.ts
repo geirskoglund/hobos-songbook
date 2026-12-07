@@ -3,7 +3,7 @@ import {reconcilePersonal} from '../domain/annotations.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import {direction, hash, parsePersonal, personalData, same, songLocation} from './model.ts';
 import type {FileValue, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
-import type {Conflict, Manifest} from './state.ts';
+import type {SongConflict, Manifest} from './state.ts';
 import {failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {checkSize, textBytes} from '../core/limits.ts';
@@ -67,7 +67,7 @@ export async function prepareSong(
   link: SongLink,
   remoteKnown: boolean,
   manual: boolean,
-  resolution?: {conflict: Conflict; choice: 'local' | 'dropbox' | 'copy'},
+  resolution?: {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'},
 ) {
   const local = s.snapshot.songs.find(song => song.id === link.id),
     basis = s.state.bases[link.id];
@@ -123,8 +123,8 @@ export async function prepareSong(
     }
   if (contentDecision) contentChoice = contentDecision.choice === 'local' ? 'upload' : 'download';
   if (personDecision) personChoice = personDecision.choice === 'local' ? 'upload' : 'download';
-  s.state.conflicts = s.state.conflicts.filter(c => c.songId !== link.id);
-  const conflicts: Conflict[] = [];
+  s.state.conflicts = s.state.conflicts.filter(c => c.kind === 'setlist' || c.songId !== link.id);
+  const conflicts: SongConflict[] = [];
   if (local && remoteSong && content && person?.value) {
     for (const kind of ['content', 'personal'] as const)
       if ((kind === 'content' ? contentChoice : personChoice) === 'conflict')

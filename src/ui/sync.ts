@@ -1,7 +1,7 @@
 import {actionButton, controlHeading, dialogFooter, dialogFrame, type DialogAction} from './controls.ts';
 import {openDialog} from './dialog.ts';
 import type {syncController} from '../sync/controller.ts';
-import type {Conflict} from '../sync/state.ts';
+import type {SongConflict} from '../sync/state.ts';
 import {copyText} from './clipboard.ts';
 import {contextMenu, floatingAction, listRow} from './list-controls.ts';
 import {importDialog} from './import-dialog.ts';
@@ -273,7 +273,7 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
     const lifecycle = openDialog(box, {opener: disconnect, focus: footer.querySelector('button')!, outside: true});
   }
   controller.conflictHandler(
-    (conflict: Conflict) =>
+    (conflict: SongConflict) =>
       new Promise(resolve => {
         const opener = document.activeElement instanceof HTMLElement ? document.activeElement : sync;
         const box = dialogFrame('Synkroniseringskonflikt', 'name-dialog sync-dialog');

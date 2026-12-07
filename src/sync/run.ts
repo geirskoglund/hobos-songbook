@@ -1,7 +1,7 @@
 import type {Song} from '../core/song.ts';
 import {hash, mergeManifest, ownSong, parseManifest, same, songLocation} from './model.ts';
 import type {FileValue, MoveEntry, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
-import {emptyManifest, type Conflict, type Manifest} from './state.ts';
+import {emptyManifest, type SongConflict, type Manifest} from './state.ts';
 import {
   DeferredSync,
   failureCodes,
@@ -35,7 +35,7 @@ import {
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
-type Resolution = {conflict: Conflict; choice: 'local' | 'dropbox' | 'copy'};
+type Resolution = {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'};
 type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
 
 /**
@@ -110,7 +110,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) await applyLibrary(s, merged, local, followSetlists(s, merged, targets));
     if (manual) complete = (await fetchSetlists(s, merged)) && complete;
     await removeSetlists(s, merged);
-    complete = (await uploadSetlists(s, merged)) && complete;
+    complete = (await uploadSetlists(s, merged, manual)) && complete;
     await linkSetlists(s, merged, local, base);
     complete = (await settleNamespace(s, merged, relocation.waiting)) && complete;
     await clearReceipts(s, merged);

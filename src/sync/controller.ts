@@ -3,7 +3,7 @@ import type {songStorage} from '../storage/songs.ts';
 import {syncEngine, PausedSync} from './engine.ts';
 import {syncStorage} from './store.ts';
 import type {ApiEvent} from '../core/sync-model.ts';
-import type {Conflict, SyncState} from './state.ts';
+import {offeredConflict, type SongConflict, type SyncState} from './state.ts';
 import type {PublicationChoice, PublicationResult} from './model.ts';
 import {publicationError, publicationView} from './publication.ts';
 import {
@@ -89,7 +89,7 @@ export function syncController(
     error: FailureInfo | null = errorEntry?.failure ?? null,
     popup = false,
     opening = Promise.resolve();
-  let offer: (conflict: Conflict) => Promise<'local' | 'dropbox' | 'copy' | null> = async () => null;
+  let offer: (conflict: SongConflict) => Promise<'local' | 'dropbox' | 'copy' | null> = async () => null;
   const channel = new BroadcastChannel(`${env.namespace}:private-sync`);
   const notify = () => {
     hooks.notify();
@@ -181,7 +181,7 @@ export function syncController(
     } else state = undefined;
     notify();
   }
-  async function execute(manual = false, resolution?: {conflict: Conflict; choice: 'local' | 'dropbox' | 'copy'}) {
+  async function execute(manual = false, resolution?: {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'}) {
     if (manual && navigator.onLine === false) {
       notify();
       return;
@@ -335,7 +335,7 @@ export function syncController(
       await refresh();
       const user = account();
       if (!user || Object.keys((await syncStore.status()).journal.sessions).length) return;
-      const conflict = state?.conflicts[0];
+      const conflict = state && offeredConflict(state.conflicts);
       if (!conflict) return;
       const choice = await offer(conflict);
       if (choice) {

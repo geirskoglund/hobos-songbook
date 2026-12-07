@@ -154,7 +154,7 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 
 **Konflikter**
 
-15. Hver identitet vurderes treveis mot felles basis. Hele det personlige laget sammenlignes. Ulike versjoner krever uttrykkelig valg; uavhengige lag får ingen oppdiktet felles basis.
+15. Hver identitet, også setlister, vurderes treveis mot felles basis. Hele det personlige laget sammenlignes. Ulike versjoner krever uttrykkelig valg; uavhengige lag får ingen oppdiktet felles basis.
 16. Et original- og personvalg fra ulike grunnlag går én gang gjennom `reconcilePersonal`. Et kopivalg remapper ankrene.
 
 **Import**

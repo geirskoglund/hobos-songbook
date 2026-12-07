@@ -5,7 +5,7 @@ import {syncEngine} from '../src/sync/engine.ts';
 import {deletedBookTargets} from '../src/sync/setlists.ts';
 import {RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {mergeManifest, parseManifest} from '../src/sync/model.ts';
-import {emptyManifest} from '../src/sync/state.ts';
+import {emptyManifest, offeredConflict} from '../src/sync/state.ts';
 
 // #125: setlister lastes opp som én fil i sangbokens Private-mappe.
 const setlist = (id = 'sl', name = 'Øving') => ({
@@ -81,24 +81,49 @@ test('#125: a changed setlist updates its own file with the known revision; the 
   assert.equal(state.pending, false);
 });
 
+/** The setlist content as the sync compares it: without the remembered title and key. */
+const contentOf = (value, songbookId = 'standard') => ({
+  name: value.name,
+  createdAt: value.createdAt,
+  songbookId,
+  items: value.items.map(({title: _, key: __, ...item}) => item),
+});
+/**
+ * The file in Dropbox and the setlist here are both untouched, the base is unchanged, and the
+ * conflict is one post in the songs' conflict list (#165).
+ */
+async function assertSetlistConflict(f, state, {path, remote, local, base}) {
+  const file = await f.files.read(path);
+  assert.equal(file.text, remote);
+  assert.deepEqual(f.data.setlists, local);
+  assert.equal(state.pending, true);
+  assert.deepEqual(state.setlists.sl.base, base);
+  assert.deepEqual(state.conflicts, [
+    {
+      kind: 'setlist',
+      setlistId: 'sl',
+      name: local[0].name,
+      local: contentOf(local[0]),
+      remote: contentOf(JSON.parse(remote)),
+      rev: file.rev,
+      generation: state.conflicts[0].generation,
+    },
+  ]);
+}
+
 test('#125: a file changed in Dropbox since the last upload is kept, and the local change waits', async () => {
   const f = await connected();
   f.change(d => d.setlists.push(setlist()));
   await f.run(false);
   const path = '/Songbooks/Standard/Private/Øving.setlist',
-    uploaded = await f.files.read(path);
+    uploaded = await f.files.read(path),
+    base = structuredClone(f.data.state.setlists.sl.base);
   const remote = JSON.stringify({...JSON.parse(uploaded.text), name: 'Fra en annen enhet'});
   await f.files.write(path, remote, uploaded.rev);
   f.change(d => (d.setlists[0].name = 'Lokalt'));
+  const local = structuredClone(f.data.setlists);
   const state = await f.run(false);
-  assert.equal((await f.files.read(path)).text, remote);
-  assert.equal(state.pending, true);
-  assert.equal(state.setlists.sl.base.name, 'Øving');
-  // The local change is kept and still waits on the next run.
-  f.calls.length = 0;
-  await f.run(false);
-  assert.equal((await f.files.read(path)).text, remote);
-  assert.equal(f.data.setlists[0].name, 'Lokalt');
+  await assertSetlistConflict(f, state, {path, remote, local, base});
 });
 
 test('#125: a lost answer to the first upload gives no second file', async () => {
@@ -156,6 +181,7 @@ test('#125: a file changed in Dropbox just before the write is kept (409), and t
   f.change(d => d.setlists.push(setlist()));
   await f.run(false);
   const path = '/Songbooks/Standard/Private/Øving.setlist',
+    base = structuredClone(f.data.state.setlists.sl.base),
     write = f.files.write;
   let remote;
   f.files.write = async (target, text, rev) => {
@@ -167,11 +193,170 @@ test('#125: a file changed in Dropbox just before the write is kept (409), and t
     return write(target, text, rev);
   };
   f.change(d => (d.setlists[0].name = 'Lokalt'));
+  const local = structuredClone(f.data.setlists);
   const state = await f.run(false);
-  assert.equal((await f.files.read(path)).text, remote);
-  assert.equal(state.pending, true);
-  assert.equal(state.setlists.sl.base.name, 'Øving');
+  await assertSetlistConflict(f, state, {path, remote, local, base});
 });
+
+// #165: opplastingen avgjøres av sangenes sammenligning (`direction`).
+const uploadedPath = '/Songbooks/Standard/Private/Øving.setlist';
+/** A with an uploaded setlist, and the file changed in Dropbox to the given name. */
+async function changedInDropbox(name) {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  await f.run(false);
+  const uploaded = await f.files.read(uploadedPath);
+  await f.files.write(uploadedPath, JSON.stringify({...JSON.parse(uploaded.text), name}), uploaded.rev);
+  return f;
+}
+
+test('#165 1a: the same content locally and in Dropbox writes nothing, and the file is the new base', async () => {
+  const f = await changedInDropbox('Ny');
+  f.change(d => (d.setlists[0].name = 'Ny'));
+  f.calls.length = 0;
+  const state = await f.run(false);
+  const file = await f.files.read(uploadedPath);
+  assert.equal(f.calls.filter(([name, path]) => name === 'write' && String(path).endsWith('.setlist')).length, 0);
+  assert.equal(state.setlists.sl.rev, file.rev);
+  assert.equal(state.setlists.sl.base.name, 'Ny');
+  assert.deepEqual(state.conflicts, []);
+  assert.equal(state.pending, false);
+});
+
+test('#165 1b: a setlist changed only here is uploaded with the revision of the file', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  await f.run(false);
+  const before = await f.files.read(uploadedPath);
+  const write = f.files.write,
+    revs = [];
+  f.files.write = async (path, text, rev) => {
+    if (path === uploadedPath) revs.push(rev);
+    return write(path, text, rev);
+  };
+  f.change(d => (d.setlists[0].name = 'Lokalt'));
+  const state = await f.run(false);
+  assert.deepEqual(revs, [before.rev]);
+  assert.equal(JSON.parse((await f.files.read(uploadedPath)).text).name, 'Lokalt');
+  assert.equal(state.pending, false);
+});
+
+test('#165 1c: a setlist changed only in Dropbox is left alone by an automatic run, which stays pending', async () => {
+  const f = await changedInDropbox('Fra Dropbox');
+  const remote = (await f.files.read(uploadedPath)).text,
+    local = structuredClone(f.data.setlists);
+  // A song change makes the automatic run do work.
+  f.change(d => (d.songs[0].original += '\nNy linje'));
+  const state = await f.run(false);
+  assert.equal((await f.files.read(uploadedPath)).text, remote);
+  assert.deepEqual(f.data.setlists, local);
+  assert.equal(state.pending, true);
+  assert.deepEqual(state.conflicts, []);
+});
+
+test('#165 4: the conflict is one post, the file is not read again, and the post goes when the content is the same', async () => {
+  const f = await changedInDropbox('Fra Dropbox');
+  f.change(d => (d.setlists[0].name = 'Lokalt'));
+  await f.run(false);
+  const file = await f.files.read(uploadedPath);
+  for (let i = 0; i < 2; i++) {
+    f.calls.length = 0;
+    const state = await f.run(false);
+    assert.equal(state.conflicts.length, 1);
+    assert.equal(setlistReads(f, file), 0);
+  }
+  f.change(d => (d.setlists[0].name = 'Fra Dropbox'));
+  const state = await f.run(false);
+  assert.deepEqual(state.conflicts, []);
+  assert.equal(state.setlists.sl.rev, file.rev);
+  assert.equal(state.pending, false);
+});
+
+/** A song and a setlist, each changed both here and in Dropbox. */
+async function songAndSetlistConflict(setlistId = 'sl') {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist(setlistId)));
+  await f.run(false);
+  const songPath = f.data.state.manifest.songs.one.path,
+    songFile = f.entries.get(songPath.toLowerCase());
+  await f.files.write(songPath, '{t: En sang}\nFra Dropbox', songFile.rev);
+  const uploaded = await f.files.read(uploadedPath);
+  await f.files.write(uploadedPath, JSON.stringify({...JSON.parse(uploaded.text), name: 'Fra Dropbox'}), uploaded.rev);
+  f.change(d => {
+    d.songs[0].original += '\nLokalt';
+    d.setlists[0].name = 'Lokalt';
+  });
+  const state = await f.run(false);
+  assert.deepEqual(state.conflicts.map(conflict => conflict.kind).sort(), ['content', 'setlist']);
+  return {f, songPath};
+}
+const kinds = state => state.conflicts.map(conflict => conflict.kind).sort();
+
+test('#165 5: a song conflict and a setlist conflict leave each other alone', async () => {
+  const {f} = await songAndSetlistConflict();
+  // Both are planned again.
+  assert.deepEqual(kinds(await f.run(false)), ['content', 'setlist']);
+  // The song is decided; the setlist conflict stays.
+  const song = structuredClone(f.data.state.conflicts.find(conflict => conflict.kind === 'content'));
+  let state = await settleWith(f, {conflict: song, choice: 'dropbox'});
+  assert.deepEqual(kinds(state), ['setlist']);
+  // The song is in conflict again; the setlist's content becomes the same, and the song conflict stays.
+  const songPath = f.data.state.manifest.songs.one.path,
+    songFile = f.entries.get(songPath.toLowerCase());
+  await f.files.write(songPath, '{t: En sang}\nIgjen fra Dropbox', songFile.rev);
+  f.change(d => {
+    d.songs[0].original += '\nIgjen lokalt';
+    d.setlists[0].name = 'Fra Dropbox';
+  });
+  state = await f.run(false);
+  assert.deepEqual(kinds(state), ['content']);
+});
+
+test('#165 5: a deleted song does not remove a setlist conflict, also with the same ID', async () => {
+  const {f, songPath} = await songAndSetlistConflict('one');
+  f.entries.delete(songPath.toLowerCase());
+  const state = await settleWith(f);
+  assert.ok(!f.data.songs.some(song => song.id === 'one'));
+  assert.deepEqual(kinds(state), ['setlist']);
+  assert.equal(state.conflicts[0].setlistId, 'one');
+});
+
+test('#165 6: a setlist conflict opens no dialog before #134; a song conflict behind it opens as before', async () => {
+  const {f} = await songAndSetlistConflict();
+  const setlistFirst = [...f.data.state.conflicts].sort((a, b) =>
+    a.kind === 'setlist' ? -1 : b.kind === 'setlist' ? 1 : 0,
+  );
+  assert.equal(offeredConflict(setlistFirst)?.kind, 'content');
+  assert.equal(offeredConflict(setlistFirst.filter(conflict => conflict.kind === 'setlist')), undefined);
+});
+
+test('#165 7: a stored record with the old change mark is compared again, and the local change is uploaded', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  await f.run(false);
+  // The same content with a new revision, which an earlier version marked as changed.
+  const uploaded = await f.files.read(uploadedPath),
+    rewritten = await f.files.write(uploadedPath, uploaded.text, uploaded.rev);
+  f.change(d => {
+    d.state.setlists.sl.changed = rewritten.rev;
+    d.setlists[0].name = 'Lokalt';
+  });
+  const state = await f.run(false);
+  assert.equal(JSON.parse((await f.files.read(uploadedPath)).text).name, 'Lokalt');
+  assert.equal(state.pending, false);
+  assert.deepEqual(state.conflicts, []);
+  assert.ok(!('changed' in state.setlists.sl));
+});
+
+/** Runs Synkroniser until the sync no longer asks for another attempt, as the controller does. */
+async function settleWith(f, resolution) {
+  for (let i = 0; ; i++)
+    try {
+      return await f.run(true, resolution);
+    } catch (error) {
+      if (!(error instanceof RetrySync) || i === 4) throw error;
+    }
+}
 
 // #147: Synkroniser henter setlister fra andre enheter.
 const syncOn = (device, cloud, manual = true) =>

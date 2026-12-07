@@ -189,7 +189,7 @@ export function syncIdentities(source: SyncSnapshot) {
       delete state.originals?.[id];
       delete state.decisions[`${id}:content`];
       delete state.decisions[`${id}:personal`];
-      state.conflicts = state.conflicts.filter(conflict => conflict.songId !== id);
+      state.conflicts = state.conflicts.filter(conflict => conflict.kind === 'setlist' || conflict.songId !== id);
       for (const [key, job] of Object.entries(state.uploads ?? {})) if (job.songId === id) delete state.uploads![key];
       state.reservations[link.id] = {...link};
       changed = true;
@@ -228,7 +228,7 @@ export function syncIdentities(source: SyncSnapshot) {
       delete state.decisions[`${id}:content`];
       delete state.decisions[`${id}:personal`];
       for (const [key, job] of Object.entries(state.uploads ?? {})) if (job.songId === id) delete state.uploads![key];
-      state.conflicts = state.conflicts.filter(conflict => conflict.songId !== id);
+      state.conflicts = state.conflicts.filter(conflict => conflict.kind === 'setlist' || conflict.songId !== id);
       state.reservations[winner.id] = {...winner};
       changed = true;
     }

@@ -68,7 +68,7 @@ interface SongBase {
   contentRev: string;
   personalRev: string;
 }
-export interface Conflict {
+export interface SongConflict {
   songId: string;
   kind: 'content' | 'personal';
   title: string;
@@ -82,6 +82,21 @@ export interface Conflict {
   personalFile: PersonalFile;
   generation: number;
 }
+/** En setliste som er endret både på enheten og i Dropbox (#165). Dialogen kommer med #134. */
+export interface SetlistConflict {
+  kind: 'setlist';
+  setlistId: string;
+  name: string;
+  local: SetlistContent;
+  remote: SetlistContent;
+  /** Versjonsmerket til filen slik den ble lest. */
+  rev: string;
+  generation: number;
+}
+export type Conflict = SongConflict | SetlistConflict;
+/** Konflikten kontrolleren åpner en dialog for: den første av et slag som har dialog. Setlister får dialog i #134. */
+export const offeredConflict = (conflicts: Conflict[]) =>
+  conflicts.find((conflict): conflict is SongConflict => conflict.kind !== 'setlist');
 /** Setlisten slik den sammenlignes og lastes opp: uten tittel og toneart, som bare er enhetens egen kopi. */
 export interface SetlistContent {
   name: string;
@@ -101,8 +116,6 @@ export interface SetlistRecord {
   rev?: string;
   /** Sist opplastede innhold. */
   base?: SetlistContent;
-  /** Rev-en til filen slik den sist ble lest, når innholdet var endret siden siste opplasting. */
-  changed?: string;
 }
 /** One file in an import's shared folder and the song it was fetched to (#101 F13). */
 export interface ImportSourceFile {
@@ -140,7 +153,7 @@ export interface SyncState {
   lastManual?: string;
   failure?: FailureInfo;
   // Durable reservations make retry after a lost response use the same names/identities.
-  decisions: Record<string, {conflict: Conflict; choice: 'local' | 'dropbox' | 'copy'}>;
+  decisions: Record<string, {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'}>;
   renames?: Record<string, {from: string; to: string}>;
   reservations: Record<string, SongLink>;
   folders: Record<string, BookLink>;
