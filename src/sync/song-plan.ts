@@ -3,7 +3,7 @@ import {reconcilePersonal} from '../domain/annotations.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import {direction, hash, parsePersonal, personalData, same, songLocation} from './model.ts';
 import type {FileValue, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
-import type {SongConflict, SongDecision, Manifest} from './state.ts';
+import {withConflicts, type SongConflict, type SongDecision, type Manifest} from './state.ts';
 import {failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {checkSize, textBytes} from '../core/limits.ts';
@@ -145,7 +145,7 @@ export async function prepareSong(
         });
   }
   if (conflicts.length) {
-    s.state.conflicts.push(...conflicts);
+    s.state.conflicts = withConflicts(s.state.conflicts, conflicts);
     await s.save();
   }
   // A content choice must not silently dispose of a separate personal conflict.

@@ -121,6 +121,12 @@ export type SetlistDecision = {conflict: SetlistConflict; choice: 'local' | 'dro
  */
 export const offeredConflict = (conflicts: Conflict[], manual = false) =>
   conflicts.find(conflict => conflict.kind !== 'deleted-book' || manual);
+/** Konfliktlisten med nye sang- eller setlistekonflikter foran postene for slettede sangbøker (#170). */
+export const withConflicts = (conflicts: Conflict[], added: Conflict[]) => [
+  ...conflicts.filter(conflict => conflict.kind !== 'deleted-book'),
+  ...added,
+  ...conflicts.filter(conflict => conflict.kind === 'deleted-book'),
+];
 /** Setlisten slik den sammenlignes og lastes opp: uten tittel og toneart, som bare er enhetens egen kopi. */
 export interface SetlistContent {
   name: string;

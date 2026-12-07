@@ -5,7 +5,14 @@ import {direction, same, songLocation, storedTarget, validId} from './model.ts';
 import {pathKey} from './remote.ts';
 import {filePlacement} from './removals.ts';
 import {numberedPath, setlistFilename} from './filenames.ts';
-import type {Manifest, SetlistConflict, SetlistContent, SetlistDecision, SetlistRecord} from './state.ts';
+import {
+  withConflicts,
+  type Manifest,
+  type SetlistConflict,
+  type SetlistContent,
+  type SetlistDecision,
+  type SetlistRecord,
+} from './state.ts';
 import type {SyncSession} from './session.ts';
 
 /**
@@ -234,15 +241,17 @@ async function prepareSetlist(
       const previous = conflictOf(s, setlist.id);
       if (previous?.rev === remote.rev && same(previous.local, content)) return false;
       dropPost(s, setlist.id);
-      s.state.conflicts.push({
-        kind: 'setlist',
-        setlistId: setlist.id,
-        name: setlist.name,
-        local: content,
-        remote: remote.content,
-        rev: remote.rev,
-        generation: s.generation,
-      });
+      s.state.conflicts = withConflicts(s.state.conflicts, [
+        {
+          kind: 'setlist',
+          setlistId: setlist.id,
+          name: setlist.name,
+          local: content,
+          remote: remote.content,
+          rev: remote.rev,
+          generation: s.generation,
+        },
+      ]);
       await s.save();
       return false;
     }
@@ -500,8 +509,13 @@ export async function trashFiles(s: SyncSession, merged: Manifest) {
     ...Object.values(merged.deletedSetlists ?? {}).map(mark => ({mark, song: false})),
     ...Object.values(merged.deletedSongs ?? {}).map(mark => ({mark, song: true})),
   ];
+  // En fil biblioteket har koblet til en levende sang eller setliste, er ikke merkets (#170 8): et
+  // gammelt merke beholder fil-ID-en når filen legges tilbake for hånd.
+  const linked = new Set(
+    [...Object.values(merged.songs), ...Object.values(merged.setlists ?? {})].map(link => link.fileId),
+  );
   for (const {mark, song} of marks) {
-    if (!mark.fileId || mark.trashed) continue;
+    if (!mark.fileId || mark.trashed || linked.has(mark.fileId)) continue;
     const entry = s.index.find(mark.fileId),
       book = entry && !entry.folder ? trashSource(s, merged, entry, song) : undefined;
     if (!entry || !book?.path) continue;

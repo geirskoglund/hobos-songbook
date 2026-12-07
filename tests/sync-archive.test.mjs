@@ -1623,3 +1623,83 @@ test('#170 5: uploaded content the answer delete marks is removed on the device 
   assert.ok(!b.data.setlists.some(x => x.id === 'b-list'));
   assert.ok(manifest(a).deletedSongs['b-two'] && manifest(a).deletedSetlists['b-list']);
 });
+
+/** B deletes the songbook as the dialog does when it has nothing in it on B: without a target. */
+const deleteEmptyOnB = (b, name) =>
+  b.change(d => {
+    const id = bookOf(b, name);
+    d.songbooks = d.songbooks.filter(x => x.id !== id);
+    d.journal.deletedBooks[id] = {id, name, deleted: true};
+  });
+/**
+ * A has put the song file with the old deletion mark for b-two back in the songbook `name`, and it is a
+ * living song with the same file. B, that has not synced since, deletes the songbook without a target:
+ * the file stays where it is, the song keeps its link and waits in the post, and A keeps the song.
+ */
+async function livingAfterOldMark(a, b, name, fileId, path) {
+  const back = Object.values(manifest(a).songs).find(link => link.fileId === fileId);
+  assert.ok(back && back.id !== 'b-two');
+  assert.equal(manifest(a).deletedSongs['b-two'].fileId, fileId);
+  deleteEmptyOnB(b, name);
+  for (let i = 0; i < 2; i++) {
+    const state = await settle(b, a);
+    assert.equal(state.failure, undefined);
+    assert.equal(fileOf(a, fileId).path, path);
+    assert.deepEqual(manifest(a).songs[back.id], back);
+    assert.equal(manifest(a).deletedSongs[back.id], undefined);
+    assert.deepEqual(
+      posts(state).map(post => post.songs),
+      [[back.id]],
+    );
+  }
+  await settle(a);
+  assert.ok(a.data.songs.some(x => x.id === back.id));
+  assert.equal(fileOf(a, fileId).path, path);
+}
+
+test('#170 8: a song file taken out by hand and put back is not moved to Deleted by its old deletion mark when its songbook is deleted', async () => {
+  const {a, b} = await devices();
+  a.change(d => d.songs.push(newSong('band')));
+  await settle(a);
+  const {fileId, path} = manifest(a).songs['b-two'];
+  await a.files.move(path, '/Songbooks/Band/Originals/ut.cho');
+  await settle(a);
+  await settle(b, a);
+  await a.files.move('/Songbooks/Band/Originals/ut.cho', path);
+  await settle(a);
+  await livingAfterOldMark(a, b, 'Band', fileId, path);
+});
+
+test('#170 8: a song deleted by the answer and put back by hand from Deleted is not moved to Deleted again when its songbook is deleted', async () => {
+  const {a, b} = await devices([{id: 'gamma', name: 'Gamma'}]);
+  b.change(d => d.songs.push(newSong(bookOf(b, 'Band'))));
+  await settle(b, a, false);
+  const {fileId} = manifest(a).songs['b-two'];
+  deleteBandOn(a, false);
+  assert.equal(posts(await syncOn(a, a)).length, 1);
+  await answer(a, a, 'delete');
+  await settle(a);
+  const deleted = fileOf(a, fileId).path;
+  assert.match(deleted, /\/Deleted\/to\.cho$/);
+  await settle(b, a);
+  const path = '/Songbooks/Gamma/Private/to.cho';
+  await a.files.move(deleted, path);
+  await settle(a);
+  await livingAfterOldMark(a, b, 'Gamma', fileId, path);
+});
+
+test('#170 8: the post for a deleted songbook stays behind a song conflict at every Synkroniser, which offers the song conflict', async () => {
+  const {a, b} = await addedInDeletedBand();
+  await settle(b, a);
+  editSong(a, 'one', '{t: En sang}\n[C]Fra A');
+  await settle(a);
+  editSong(b, 'b-one', '{t: En sang}\n[C]Fra B');
+  for (let i = 0; i < 3; i++) {
+    const state = await settle(b, a);
+    assert.deepEqual(
+      state.conflicts.map(conflict => conflict.kind),
+      ['content', 'deleted-book'],
+    );
+    assert.equal(offeredConflict(state.conflicts, true).kind, 'content');
+  }
+});
