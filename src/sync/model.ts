@@ -157,7 +157,8 @@ function readManifest(text: string): Manifest {
         !validId(id) ||
         entry?.id !== id ||
         (entry.fileId !== undefined && typeof entry.fileId !== 'string') ||
-        (entry.songbookId !== undefined && typeof entry.songbookId !== 'string')
+        (entry.songbookId !== undefined && typeof entry.songbookId !== 'string') ||
+        (entry.trashed !== undefined && entry.trashed !== true)
       )
         throw new Error('Ugyldig slettemarkering.');
   }

@@ -1661,16 +1661,25 @@ test('#147: Synkroniser fetches a setlist made on another device', async ({page,
   await expect(page.locator('#setlist')).toContainText('Stem gitaren');
 });
 
-test('#148: deleting a setlist removes its file in Dropbox', async ({page, context}) => {
+test('#167: deleting a setlist moves its file to the songbook’s Deleted, and the library has the deletion mark', async ({
+  page,
+  context,
+}) => {
   const mock = await dropboxMock(context);
   await page.goto(url);
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-  const path = '/Songbooks/Standard/Private/Øving.setlist';
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    trashed = '/Songbooks/Standard/Deleted/Øving.setlist';
   await goSetlists(page);
   await create(page, 'Øving');
   await expect.poll(() => Boolean(mock.find(path))).toBe(true);
+  const id = mock.find(path).id;
   await menu(page);
   await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
   await page.getByRole('button', {name: 'Slett', exact: true}).click();
-  await expect.poll(() => Boolean(mock.find(path))).toBe(false);
+  await expect.poll(() => mock.find(trashed)?.id).toBe(id);
+  expect(mock.find(path)).toBeFalsy();
+  const library = JSON.parse(mock.find('/.app/library.json').text);
+  expect(Object.values(library.deletedSetlists ?? {}).map(mark => mark.fileId)).toEqual([id]);
+  expect(Object.keys(library.setlists ?? {})).toEqual([]);
 });

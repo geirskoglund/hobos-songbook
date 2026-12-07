@@ -21,6 +21,8 @@ export interface DeletedSong {
   id: string;
   fileId?: string;
   songbookId?: string;
+  /** Filen er funnet i en sangboks Deleted etter slettingen (#167), og flyttes ikke igjen. */
+  trashed?: true;
 }
 export interface Manifest {
   version: 1;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {namespaceQueue} from '../src/sync/namespace.ts';
 import {RetrySync} from '../src/core/failure.ts';
 
-// #155: setlistefiler flyttes og slettes gjennom køen, med egne kontroller.
+// #155: setlistefiler flyttes gjennom køen, med egne kontroller. #167: en fil med slettemerke flyttes til Deleted.
 
 const folder = (id, path) => ({id, path, folder: true});
 function world() {
@@ -17,6 +17,10 @@ function world() {
     folder('id:std-private', '/Songbooks/Standard/Private'),
     folder('id:std-shared', '/Songbooks/Standard/Shared'),
     folder('id:std-originals', '/Songbooks/Standard/Originals'),
+    folder('id:std-deleted', '/Songbooks/Standard/Deleted'),
+    folder('id:std-bin', '/Songbooks/Standard/Papirkurv'),
+    folder('id:root-deleted', '/Deleted'),
+    folder('id:alfa-deleted', '/Songbooks/Alfa/Deleted'),
     folder('id:alfa', '/Songbooks/Alfa'),
     folder('id:alfa-private', '/Songbooks/Alfa/Private'),
     {id: 'id:moving', path: '/Songbooks/Band/Private/Øving.setlist', rev: 'r1'},
@@ -31,7 +35,7 @@ function world() {
     standard: {id: 'standard', name: 'Standard', path: '/Songbooks/Standard', folderId: 'id:std'},
     alfa: {id: 'alfa', name: 'Alfa', path: '/Songbooks/Alfa', folderId: 'id:alfa'},
   };
-  const manifest = {books, songs: {}};
+  const manifest = {books, songs: {}, deletedSetlists: {sl: {id: 'sl', fileId: 'id:sl', songbookId: 'standard'}}};
   const state = {
     manifest: structuredClone(manifest),
     library: {value: manifest},
@@ -40,12 +44,10 @@ function world() {
     setlistTargets: {band: {bookId: 'standard'}},
     setlists: {
       sl: {path: '/Songbooks/Standard/Private/Konsert.setlist', fileId: 'id:sl', rev: 'r4'},
-      local: {path: '/Songbooks/Standard/Private/Lokal.setlist', fileId: 'id:own-song', rev: 'r5'},
     },
   };
   const sent = [],
-    moved = [],
-    local = new Set(['local']);
+    moved = [];
   const byId = id => entries.find(entry => entry.id === id);
   const files = {
     metadataSnapshot: async () => structuredClone(entries),
@@ -61,16 +63,6 @@ function world() {
         }),
       };
     },
-    async deleteBatch(batch) {
-      sent.push(['delete', structuredClone(batch)]);
-      return {
-        entries: batch.map(entry => {
-          const file = byId(entry.fileId);
-          entries.splice(entries.indexOf(file), 1);
-          return {value: {id: file.id, path: file.path}};
-        }),
-      };
-    },
   };
   const noop = () => {};
   const queue = namespaceQueue(files, state, {
@@ -81,9 +73,8 @@ function world() {
     find: noop,
     removed: noop,
     moved: (entry, value) => moved.push([entry.key, value]),
-    localSetlist: id => local.has(id),
   });
-  return {entries, books, state, sent, moved, local, queue, byId};
+  return {entries, books, state, sent, moved, queue, byId};
 }
 
 const move = (file, {name = file.path.split('/').at(-1), parent = 'id:std-private', ...extra} = {}) => ({
@@ -95,16 +86,82 @@ const move = (file, {name = file.path.split('/').at(-1), parent = 'id:std-privat
   setlist: {bookId: 'band', targetBookId: 'standard', sourcePath: file.path, rev: file.rev},
   ...extra,
 });
-const remove = (file, {id = 'sl', ...extra} = {}) => ({
-  key: 'setlist:' + id,
-  path: file.id,
+const invalid = /Ugyldig fullmakt/;
+/** #167: a file with a deletion mark, to Deleted in the songbook it lies in. */
+const trash = (
+  file,
+  {
+    name = file.path.split('/').at(-1),
+    parent = 'id:std-deleted',
+    folderPath = '/Songbooks/Standard/Deleted',
+    ...extra
+  } = {},
+) => ({
+  key: 'trash:' + file.id,
+  from: file.id,
   fileId: file.id,
-  rev: file.rev,
-  sourcePath: file.path,
-  category: 'setlist',
+  to: `${folderPath}/${name}`,
+  toReference: `${parent}/${name}`,
+  trash: true,
   ...extra,
 });
-const invalid = /Ugyldig fullmakt/;
+
+test('#167: a file with a deletion mark moves by ID to Deleted in the songbook it lies in', async () => {
+  const w = world(),
+    file = w.byId('id:sl');
+  await w.queue.move([trash(file)]);
+  assert.equal(w.sent.length, 1);
+  assert.equal(w.sent[0][1][0].toReference, 'id:std-deleted/Konsert.setlist');
+  assert.equal(file.id, 'id:sl');
+  assert.equal(file.path, '/Songbooks/Standard/Deleted/Konsert.setlist');
+});
+
+test('#167: the check does not ask what kind of file it is: a song file with a deletion mark moves the same way', async () => {
+  const w = world(),
+    file = w.byId('id:own-song');
+  w.state.library.value.deletedSongs = {song: {id: 'song', fileId: 'id:own-song', songbookId: 'standard'}};
+  // The device's setlist records are not asked.
+  delete w.state.setlists;
+  await w.queue.move([trash(file)]);
+  assert.equal(w.sent.length, 1);
+  assert.equal(file.path, '/Songbooks/Standard/Deleted/Egen.cho');
+});
+
+test('#167: the song move check still refuses a move to Deleted', async () => {
+  const w = world(),
+    file = w.byId('id:own-song'),
+    link = {id: 'song', songbookId: 'standard', fileId: file.id, path: file.path};
+  w.state.manifest.songs.song = link;
+  w.state.library.value.songs.song = link;
+  w.state.library.value.deletedSongs = {song: {id: 'song', fileId: file.id, songbookId: 'standard'}};
+  const {trash: _, ...entry} = trash(file, {link});
+  await assert.rejects(w.queue.move([entry]), invalid);
+  assert.deepEqual(w.sent, []);
+});
+
+test('#167: a move to Deleted is refused without a deletion mark, to another songbook, to the root Deleted, to another folder, and for a folder', async () => {
+  const cases = [
+    ['a file without a deletion mark', w => trash(w.byId('id:own-song'))],
+    [
+      'Deleted in another songbook',
+      w => trash(w.byId('id:sl'), {parent: 'id:alfa-deleted', folderPath: '/Songbooks/Alfa/Deleted'}),
+    ],
+    ['the root Deleted', w => trash(w.byId('id:sl'), {parent: 'id:root-deleted'})],
+    ['a folder with another name', w => trash(w.byId('id:sl'), {parent: 'id:std-bin'})],
+    [
+      'a folder entry',
+      w => {
+        w.state.library.value.deletedSetlists.band = {id: 'band', fileId: 'id:std-private'};
+        return trash(w.byId('id:std-private'), {name: 'Private', folder: true});
+      },
+    ],
+  ];
+  for (const [name, entry] of cases) {
+    const w = world();
+    await assert.rejects(w.queue.move([entry(w)]), name);
+    assert.deepEqual(w.sent, [], name);
+  }
+});
 
 test('#155: a setlist file in a deleted songbook moves by ID to the target book Private, and the new rev is passed on', async () => {
   const w = world(),
@@ -177,82 +234,6 @@ test('#155: a setlist file moved or changed, or a target book or folder changed,
     assert.equal(w.state.namespaceJob, undefined);
   }
 });
-
-test('#155: the file of a setlist deleted on this device is deleted by ID with its rev', async () => {
-  const w = world();
-  await w.queue.remove([remove(w.byId('id:sl'))]);
-  assert.deepEqual(w.sent, [
-    [
-      'delete',
-      [
-        {
-          key: 'setlist:sl',
-          path: 'id:sl',
-          fileId: 'id:sl',
-          rev: 'r4',
-          sourcePath: '/Songbooks/Standard/Private/Konsert.setlist',
-          category: 'setlist',
-        },
-      ],
-    ],
-  ]);
-});
-
-test('#155: the setlist delete check refuses anything but the own file of a setlist deleted on this device', async () => {
-  const cases = [
-    ['a file that is not the setlist’s', w => remove(w.byId('id:moving'))],
-    ['an unknown setlist', w => remove(w.byId('id:sl'), {id: 'other'})],
-    [
-      'a song file',
-      w => {
-        w.state.setlists.sl.fileId = 'id:own-song';
-        return remove(w.byId('id:own-song'));
-      },
-    ],
-    [
-      'a file in a subfolder of Private',
-      w => {
-        w.state.setlists.sl.fileId = 'id:deep';
-        return remove(w.byId('id:deep'));
-      },
-    ],
-    [
-      'a file in Originals',
-      w => {
-        w.state.setlists.sl.fileId = 'id:original';
-        return remove(w.byId('id:original'));
-      },
-    ],
-    ['no rev', w => remove(w.byId('id:sl'), {rev: undefined})],
-    ['a folder', w => remove(w.byId('id:sl'), {folder: true})],
-  ];
-  for (const [name, entry] of cases) {
-    const w = world();
-    await assert.rejects(w.queue.remove([entry(w)]), invalid, name);
-    assert.deepEqual(w.sent, [], name);
-  }
-});
-
-test('#155: the song delete checks refuse a setlist file', async () => {
-  const w = world(),
-    file = w.byId('id:sl');
-  for (const category of ['personal', 'staging'])
-    await assert.rejects(w.queue.remove([{...remove(file), key: 'personal:sl', category}]), invalid, category);
-  assert.deepEqual(w.sent, []);
-});
-
-for (const [name, change] of [
-  ['a setlist file moved by hand', w => (w.byId('id:sl').path = '/Songbooks/Standard/Originals/Konsert.setlist')],
-  ['a setlist that exists on this device again', w => w.local.add('sl')],
-])
-  test(`#155: ${name} since the deletion was planned is left, and the job dropped`, async () => {
-    const w = world(),
-      entry = remove(w.byId('id:sl'));
-    change(w);
-    await assert.rejects(w.queue.remove([entry]), RetrySync);
-    assert.deepEqual(w.sent, []);
-    assert.equal(w.state.namespaceJob, undefined);
-  });
 
 test('#156: a setlist move to another book than the journaled target is left, and the job dropped', async () => {
   for (const change of [

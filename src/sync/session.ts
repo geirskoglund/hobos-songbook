@@ -178,7 +178,6 @@ export class SyncSession {
               if (value.rev && record.rev === entry.setlist.rev) record.rev = value.rev;
             }
       },
-      localSetlist: id => this.snapshot.setlists.some(setlist => setlist.id === id),
     });
     this.files = {
       ...this.index.files,

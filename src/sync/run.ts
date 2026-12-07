@@ -28,11 +28,13 @@ import {
   followStoredTargets,
   followLinks,
   followSetlists,
+  confirmTrashed,
   inspectSetlists,
+  markDeletedSetlists,
   newFiles,
   relocateSetlists,
-  removeSetlists,
   setlistLinks,
+  trashSetlists,
   uploadSetlists,
 } from './setlists.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
@@ -45,15 +47,17 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * Vanlig synkronisering. Fasene i rekkefølge:
  * 1. Ingen lokalt arbeid, eller manuell kontroll uten endringer i Dropbox: avslutt tidlig.
  * 2. Les biblioteket og flettegrunnlaget fra Dropbox under den delte låsen (readRemoteLibrary), og
- *    la plasseringen av setlistefilene avgjøre koblinger og slettemerker (inspectSetlists).
+ *    la plasseringen av setlistefilene avgjøre koblinger og slettemerker (inspectSetlists). Setlister
+ *    slettet her får slettemerke (markDeletedSetlists), og en fil funnet i Deleted gir kvittering.
  * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper og reserver nye stier (mergeLibrary).
  * 4. Synkroniser hver sang: persondata, innhold, flytting og originaler (syncSongs).
  * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
  * 6. Flytt setlistefilene i slettede sangbøker til målboken (relocateSetlists). Manuelt fjernes
  *    setlister med slettemerke, setlistene får målboken og tas inn sammen med sangbøkene
  *    (followSetlists), nye setlistefiler tas inn (discoverSetlists), og bokvalget følger filen
- *    (followLinks). Slett filene til slettede setlister (removeSetlists), og planlegg
- *    hver setliste med fil (uploadSetlists): last opp, hent (bare manuelt) eller før konflikt.
+ *    (followLinks). Flytt filene til setlister med slettemerke til sangbokens Deleted
+ *    (trashSetlists): slettemerket er skrevet og godkjenner flyttingen. Planlegg hver setliste med
+ *    fil (uploadSetlists): last opp, hent (bare manuelt) eller før konflikt.
  *    Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
  * 7. Fullfør arkivering og navneendringer.
  */
@@ -98,6 +102,8 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     holdFirstJoinMatches(s);
     await adoptSetlistIds(s, remote);
     inspectSetlists(s, remote);
+    await markDeletedSetlists(s, remote);
+    confirmTrashed(s, remote);
     await followStoredTargets(s, remote, manual);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
     await reservePaths(s, merged);
@@ -117,9 +123,9 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) await applyLibrary(s, merged, local, followSetlists(s, merged, targets));
     if (manual) await discoverSetlists(s, merged);
     if (manual) await followLinks(s, merged);
-    await removeSetlists(s, merged);
+    const trashed = await trashSetlists(s, merged);
     complete = (await uploadSetlists(s, merged, manual)) && complete;
-    await linkSetlists(s, merged, local, base);
+    await linkSetlists(s, merged, local, base, trashed);
     complete = (await settleNamespace(s, merged, relocation.waiting)) && complete;
     await clearReceipts(s, merged);
     complete &&=
@@ -773,9 +779,9 @@ async function writeLibrary(s: SyncSession, manifestFile: FileValue | null, merg
  * (lastet opp, hentet eller flyttet i denne kjøringen), eller fra det biblioteket sist bekreftet (en
  * tidligere skriving ble avbrutt). En kobling lik begge deler er ikke endret her, og Dropbox gjelder.
  */
-async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest, base: Manifest) {
+async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest, base: Manifest, trashed: boolean) {
   const links = setlistLinks(s, merged.books);
-  let changed = false;
+  let changed = trashed;
   for (const [id, link] of Object.entries(links))
     if (
       !merged.deletedSetlists?.[id] &&
@@ -792,6 +798,7 @@ async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest, b
   }
   for (const [id, link] of Object.entries(links))
     if (same(link, merged.setlists?.[id])) (s.state.manifest.setlists ??= {})[id] = link;
+  if (merged.deletedSetlists) s.state.manifest.deletedSetlists = {...merged.deletedSetlists};
 }
 
 /** Lagrer i synktilstanden hva det skrevne biblioteket bekrefter. */

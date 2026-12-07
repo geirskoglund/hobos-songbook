@@ -35,8 +35,6 @@ type Hooks = {
   removed(entry: DeleteEntry): void;
   /** `rev` only from Dropbox's own answer to the move, never from a later lookup. */
   moved(entry: MoveEntry, value: {id: string; path: string; rev?: string}): void;
-  /** The setlist still exists on this device. Without it no setlist file is deleted. */
-  localSetlist?(id: string): boolean;
 };
 const setlistFile = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;
 const parentPath = (path: string) => path.slice(0, path.lastIndexOf('/'));
@@ -198,34 +196,6 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             await hooks.save();
             throw new RetrySync();
           }
-        } else if (entry.category === 'setlist') {
-          // #155: only the own file of a setlist deleted on this device, directly in a songbook's Private.
-          // The setlist ID comes from the setlist file, so its form is not checked; the record must exist.
-          const id = entry.key.startsWith('setlist:') ? entry.key.slice('setlist:'.length) : undefined;
-          if (
-            !id ||
-            entry.folder ||
-            !entry.rev ||
-            entry.path !== entry.fileId ||
-            typeof entry.sourcePath !== 'string' ||
-            !setlistFile.test(entry.sourcePath) ||
-            !Object.hasOwn(state.setlists ?? {}, id) ||
-            state.setlists![id].fileId !== entry.fileId ||
-            !hooks.localSetlist
-          )
-            throw invalid();
-          // A setlist that exists on this device again keeps its file.
-          if (hooks.localSetlist(id)) throw await drop();
-          const actual = await inspect(entry.fileId),
-            owner = actual && (await privateOwner(actual.path));
-          // A file moved since the deletion was planned is left; the next run plans again.
-          if (
-            actual &&
-            (actual.folder ||
-              pathKey(actual.path) !== pathKey(entry.sourcePath) ||
-              !Object.values(books).some(book => book.folderId && book.folderId === owner))
-          )
-            throw await drop();
         } else throw invalid();
       } else if (job.kind === 'move') {
         const entry = item as MoveEntry;
@@ -259,7 +229,34 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             throw invalid();
           continue;
         }
-        if (entry.setlist) {
+        if (entry.trash) {
+          // #167: a file whose ID has a deletion mark in the library, to the Deleted folder of the
+          // songbook folder it lies in. The check does not ask what kind of file it is.
+          const reference = entry.toReference?.split('/'),
+            marks = [...Object.values(manifest?.deletedSetlists ?? {}), ...Object.values(manifest?.deletedSongs ?? {})];
+          if (
+            entry.folder ||
+            entry.link ||
+            entry.book ||
+            entry.archive ||
+            entry.setlist ||
+            entry.sourceBookFolderId ||
+            !marks.some(mark => mark.fileId === entry.fileId) ||
+            !/^\/Songbooks\/[^/]+\/Deleted\/[^/]+$/i.test(entry.to) ||
+            reference?.length !== 2 ||
+            !reference[0].startsWith('id:') ||
+            reference[1] !== entry.to.split('/').at(-1)
+          )
+            throw invalid();
+          const parent = await inspect(reference[0]);
+          if (!parent?.folder || parent.path.split('/').at(-1)!.toLowerCase() !== 'deleted') throw invalid();
+          const book = parentPath(parent.path),
+            actual = await inspect(entry.fileId);
+          if (!isBookPath(book)) throw invalid();
+          // A file moved to another songbook, gone, or replaced by a folder since the move was planned is
+          // left; the next run plans again from a fresh listing.
+          if (!actual || actual.folder || !pathKey(actual.path).startsWith(pathKey(book) + '/')) throw await drop();
+        } else if (entry.setlist) {
           // #155: only a setlist file directly in the Private folder of a deleted songbook, to the
           // Private folder of the active songbook journaled as its target (#156).
           const setlist = entry.setlist,

@@ -118,6 +118,8 @@ export interface MoveEntry {
   publication?: {sourcePath: string; rev: string};
   /** A setlist file moved from the Private folder of a deleted songbook to the target book (#155). */
   setlist?: {bookId: string; targetBookId: string; sourcePath: string; rev: string};
+  /** A file with a deletion mark in the library, to Deleted in the songbook folder it lies in (#167). */
+  trash?: true;
 }
 export type MoveResult =
   | {value: {id: string; path: string; rev?: string; folder?: boolean}}
@@ -129,11 +131,8 @@ export interface DeleteEntry {
   fileId: string;
   rev?: string;
   folder?: boolean;
-  /**
-   * `import`: an import's copy folder `Import/<import>`, deleted with its content (#101 F17).
-   * `setlist`: the file of a setlist deleted on this device (#155).
-   */
-  category: 'personal' | 'staging' | 'folder' | 'import' | 'setlist';
+  /** `import`: an import's copy folder `Import/<import>`, deleted with its content (#101 F17). */
+  category: 'personal' | 'staging' | 'folder' | 'import';
   sourcePath?: string;
   bookId?: string;
 }
