@@ -149,7 +149,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         } else if (entry.category === 'folder') {
           if (!entry.folder || entry.rev || entry.path !== entry.fileId || typeof entry.sourcePath !== 'string')
             throw invalid();
-          if (!/^\/Songbooks\/[^/]+(?:\/(?:Private|Shared|Import|Originals))?$/i.test(entry.sourcePath))
+          if (!/^\/Songbooks\/[^/]+(?:\/(?:Private|Shared|Import|Originals|Deleted))?$/i.test(entry.sourcePath))
             throw invalid();
           const rootPath = entry.sourcePath.split('/').slice(0, 3).join('/'),
             root = await inspect(rootPath);
@@ -383,7 +383,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         const entry = item as FolderEntry;
         if (
           typeof entry.path !== 'string' ||
-          !/^\/(?:Deleted|\.app(?:\/(?:songs|uploads))?|Songbooks(?:\/[^/]+(?:\/(?:Private|Shared|Import|Originals))?)?)$/i.test(
+          !/^\/(?:Deleted|\.app(?:\/(?:songs|uploads))?|Songbooks(?:\/[^/]+(?:\/(?:Private|Shared|Import|Originals|Deleted))?)?)$/i.test(
             entry.path,
           )
         )

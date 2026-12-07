@@ -167,6 +167,29 @@ test('AK37-08: rename and deletion preserve unknown Originals and book tombstone
     false,
   );
 });
+test('#163: the book Deleted folder follows the book folder to the archive', async () => {
+  const f = fixture();
+  await f.run(true);
+  await f.files.write('/Songbooks/Standard/Deleted/Gammel.cho', '{t: Gammel}\nOrd', null);
+  const kept = f.entries.get('/songbooks/standard/deleted/gammel.cho');
+  f.change(d => {
+    d.songbooks.push({id: 'target', name: 'Mål'});
+    d.songs[0].songbookId = 'target';
+    d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
+    d.songbooks = d.songbooks.filter(b => b.id !== 'standard');
+  });
+  // Moving the song and archiving the folder take two runs (#158).
+  await f.run(true);
+  await f.run(true);
+  assert.equal(f.data.state.pending, false);
+  const manifest = JSON.parse((await f.files.read('/.app/library.json')).text);
+  assert.ok(manifest.books.standard.archive?.done);
+  const archived = await f.files.list(manifest.books.standard.archive.path + '/Deleted');
+  assert.deepEqual(
+    archived.map(e => [e.id, e.path.split('/').at(-1)]),
+    [[kept.id, 'Gammel.cho']],
+  );
+});
 test('AK37-04: independent personal upload does not accept remotely changed content', async () => {
   const f = fixture();
   await f.run();
@@ -516,7 +539,28 @@ test('AK37-08: a new empty Dropbox folder becomes exactly one book only on manua
   assert.ok(book);
   await f.run();
   assert.equal(f.data.songbooks.filter(b => b.name === book.name).length, 1);
-  assert.equal((await f.files.list('/Songbooks/Tom fra Dropbox')).length, 4);
+  assert.equal((await f.files.list('/Songbooks/Tom fra Dropbox')).length, 5);
+});
+test('#163: a new songbook gets the Deleted folder beside the other areas', async () => {
+  const f = fixture();
+  await f.run(true);
+  assert.equal(f.entries.get('/songbooks/standard/deleted')?.folder, true);
+});
+test('#163: a book folder discovered in Dropbox gets the Deleted folder', async () => {
+  const f = fixture();
+  await f.run(true);
+  await f.files.folder('/Songbooks/Ny');
+  await f.run(true);
+  assert.equal(f.entries.get('/songbooks/ny/deleted')?.folder, true);
+});
+test('#163: an existing songbook gets the Deleted folder on the next run that has work', async () => {
+  const f = fixture();
+  await f.run(true);
+  f.entries.delete('/songbooks/standard/deleted');
+  f.change(d => (d.songs[0].original = '{t: Lokal}\nOrd'));
+  await f.run(false);
+  assert.equal(f.entries.get('/songbooks/standard/deleted')?.folder, true);
+  assert.equal(f.data.state.pending, false);
 });
 test('AK37-08: interrupted case rename resumes its recorded operation instead of adopting the temporary name', async () => {
   const f = fixture();

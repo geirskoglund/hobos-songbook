@@ -227,6 +227,59 @@ test('moving a private file to Originals removes the local song and preserves th
   assert.ok(f.entries.has(target.toLowerCase()));
   assert.equal(f.entries.has(link.path.toLowerCase()), false);
 });
+test('#163: a song file moved by hand to the book Deleted folder is removed and the file is left untouched', async () => {
+  const f = fixture();
+  await f.run(true);
+  const link = f.data.state.manifest.songs.one,
+    target = '/Songbooks/Standard/Deleted/en.cho';
+  assert.ok(f.entries.has('/.app/songs/one.json'));
+  await f.files.move(link.fileId, target);
+  const before = structuredClone(f.entries.get(target.toLowerCase()));
+  await f.run(true);
+  assert.equal(f.data.songs.length, 0);
+  assert.equal(f.data.personal.length, 0);
+  const library = JSON.parse((await f.files.read('/.app/library.json')).text);
+  assert.ok(library.deletedSongs.one);
+  assert.equal(library.songs.one, undefined);
+  assert.equal(f.entries.has('/.app/songs/one.json'), false);
+  const after = f.entries.get(target.toLowerCase());
+  assert.deepEqual([after.id, after.rev, after.text], [before.id, before.rev, before.text]);
+  assert.equal(after.id, link.fileId);
+});
+test('#163: sync never looks for new songs or setlists in the book Deleted folder', async () => {
+  const f = fixture();
+  await f.run(true);
+  const folder = '/Songbooks/Standard/Deleted/',
+    setlist = JSON.stringify({version: 1, id: 'sl', name: 'Ny', createdAt: 1, items: []});
+  await f.files.write(folder + 'Ny.cho', '{t: Ny}\n[C]Ord', null);
+  await f.files.write(folder + 'Ny.setlist', setlist, null);
+  const files = () => [...f.entries.values()].filter(e => e.path.startsWith(folder)).map(e => structuredClone(e)),
+    before = files(),
+    ids = before.map(e => e.id),
+    library = () => JSON.parse(f.entries.get('/.app/library.json').text);
+  const songs = Object.keys(library().songs);
+  f.calls.length = 0;
+  await f.run(true);
+  await f.run(true);
+  assert.deepEqual(
+    f.data.songs.map(s => s.id),
+    ['one'],
+  );
+  assert.deepEqual(f.data.setlists, []);
+  assert.deepEqual(Object.keys(library().songs), songs);
+  assert.deepEqual(library().setlists ?? {}, {});
+  assert.deepEqual(
+    f.calls.filter(
+      ([name, path]) =>
+        ['read', 'list'].includes(name) &&
+        typeof path === 'string' &&
+        (path.toLowerCase().startsWith(folder.toLowerCase()) || ids.includes(path)),
+    ),
+    [],
+  );
+  assert.deepEqual(files(), before);
+  assert.equal(f.data.state.pending, false);
+});
 test('F21/F31: choosing an automatic conflict version updates only that song and never records a manual sync', async () => {
   const f = fixture();
   f.change(d => {

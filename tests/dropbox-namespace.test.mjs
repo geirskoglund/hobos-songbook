@@ -341,6 +341,52 @@ test('namespace recovery: a rejected empty-folder delete checks for new contents
   assert.deepEqual(calls, ['snapshot', '/2/files/delete_batch', '/oauth2/token', 'snapshot']);
   assert.deepEqual(entries, [folder, added]);
 });
+for (const area of ['Originals', 'Deleted'])
+  test(`#163: the queue deletes an empty ${area} folder in a deleted songbook`, async () => {
+    const root = {id: 'id:retired', path: '/Songbooks/Retired', folder: true};
+    const folder = {id: 'id:area', path: `${root.path}/${area}`, folder: true};
+    const entries = [root, folder],
+      calls = [];
+    const book = {id: 'retired', name: 'Retired', path: root.path, folderId: root.id, deleted: true};
+    const manifest = {books: {retired: book}, songs: {}},
+      state = {manifest, library: {value: manifest}, folders: {}, reservations: {}};
+    const noop = () => {};
+    await adapterTest(
+      async (url, init) => {
+        const route = new URL(url).pathname;
+        calls.push(route);
+        assert.equal(route, '/2/files/delete_batch');
+        assert.deepEqual(JSON.parse(init.body), {entries: [{path: folder.id}]});
+        entries.splice(entries.indexOf(folder), 1);
+        return Response.json({
+          '.tag': 'complete',
+          entries: [{'.tag': 'success', metadata: {'.tag': 'folder', id: folder.id, path_display: folder.path}}],
+        });
+      },
+      async adapter => {
+        const files = {
+          ...adapter.files,
+          async metadataSnapshot() {
+            calls.push('snapshot');
+            return structuredClone(entries);
+          },
+        };
+        const queue = namespaceQueue(files, state, {
+          check: noop,
+          save: noop,
+          receipt: noop,
+          freshList: async () => [],
+          find: noop,
+          removed: noop,
+          moved: noop,
+        });
+        await queue.remove([{...deletion('area', true), sourcePath: folder.path, bookId: book.id}]);
+        assert.equal(state.namespaceJob, undefined);
+      },
+    );
+    assert.deepEqual(calls, ['snapshot', '/2/files/delete_batch']);
+    assert.deepEqual(entries, [root]);
+  });
 
 test('namespace recovery: a rejected folder create checks its parent identity after token renewal', async () => {
   const root = {id: 'id:book', path: '/Songbooks/Book', folder: true};

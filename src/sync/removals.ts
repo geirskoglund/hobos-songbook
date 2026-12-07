@@ -1,9 +1,34 @@
 import {songLocation} from './model.ts';
-import type {SongLink} from '../core/sync-model.ts';
+import type {BookLink, SongLink} from '../core/sync-model.ts';
 import type {Manifest} from './state.ts';
 import {pathKey} from './remote.ts';
 import type {SyncSession} from './session.ts';
 import {isBookPath} from '../core/paths.ts';
+/** Hvor en sang- eller setlistefil ligger, sett fra appen. */
+export type FilePlacement =
+  | {kind: 'active'; book: BookLink; area: 'Private' | 'Shared' | 'Import'}
+  | {kind: 'deleted'; book: BookLink}
+  | {kind: 'removed'}
+  | {kind: 'unknown'};
+/**
+ * Plasseringsregelen: en sangfil eller setlistefil i en sangboks område hører til den boken,
+ * aktiv eller slettet. Utenfor en sangbok, i `Originals` eller i bokens `Deleted` er filen tatt ut
+ * av appen. Alt annet under `/Songbooks/` er et ukjent sted. En aktiv bok går foran en slettet bok
+ * med samme sti.
+ */
+export function filePlacement(path: string, books: BookLink[]): FilePlacement {
+  if (!/^\/Songbooks\/[^/]+\//i.test(path) || /^\/Songbooks\/[^/]+\/(?:Originals|Deleted)\//i.test(path))
+    return {kind: 'removed'};
+  const setlist = /^(\/Songbooks\/[^/]+)\/Private\/[^/]+\.setlist$/i.exec(path),
+    location = songLocation(path) ?? (setlist ? {bookPath: setlist[1], area: 'Private' as const} : undefined);
+  if (!location) return {kind: 'unknown'};
+  const owners = books.filter(book => book.path && pathKey(book.path) === pathKey(location.bookPath)),
+    active = owners.find(book => !book.deleted),
+    deleted = owners.find(book => book.deleted);
+  if (active) return {kind: 'active', book: active, area: location.area};
+  if (deleted) return {kind: 'deleted', book: deleted};
+  return {kind: 'unknown'};
+}
 export function deleteSong(remote: Manifest, link: SongLink) {
   (remote.deletedSongs ??= {})[link.id] = {
     id: link.id,
@@ -38,10 +63,8 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
       .map(link => [link.id, link]),
   );
   const knownSongs = {...s.state.manifest.songs, ...confirmed, ...remote.songs};
-  const booksByPath = new Map(
-    Object.values(knownBooks)
-      .filter(book => book.path && !book.deleted && !remote.books[book.id]?.deleted)
-      .map(book => [pathKey(book.path!), book]),
+  const books = Object.values(knownBooks).map(book =>
+    remote.books[book.id]?.deleted ? {...book, deleted: true} : book,
   );
   for (const link of Object.values(knownSongs)) {
     if (remote.deletedSongs?.[link.id]) {
@@ -54,18 +77,17 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
       continue;
     }
     if (entry && !entry.folder) {
-      const location = songLocation(entry.path),
-        owner = location && booksByPath.get(pathKey(location.bookPath));
-      if (owner) {
+      const place = filePlacement(entry.path, books);
+      // A song file renamed to another kind of file by hand is no song placement.
+      if (place.kind === 'active' && songLocation(entry.path)) {
         if (link.fileId === entry.id) activeFiles.add(link.id);
         // A manually relocated initial upload is still waiting for its
         // private first-upload receipt and sidecar. It has no active link yet.
-        if (location?.area === 'Shared' && !s.state.manifest.songs[link.id] && !s.state.library?.value.songs[link.id])
+        if (place.area === 'Shared' && !s.state.manifest.songs[link.id] && !s.state.library?.value.songs[link.id])
           s.state.held[link.id] = true;
-        else remote.songs[link.id] = {...link, songbookId: owner.id, path: entry.path};
+        else remote.songs[link.id] = {...link, songbookId: place.book.id, path: entry.path};
       } else if (remote.books[link.songbookId]?.deleted) deleteSong(remote, link);
-      else if (!/^\/Songbooks\/[^/]+\//i.test(entry.path) || /^\/Songbooks\/[^/]+\/Originals\//i.test(entry.path))
-        deleteSong(remote, link);
+      else if (place.kind === 'removed') deleteSong(remote, link);
       else s.state.held[link.id] = true;
     } else if (remote.books[link.songbookId]?.deleted) deleteSong(remote, link);
   }

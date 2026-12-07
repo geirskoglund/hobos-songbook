@@ -100,6 +100,7 @@ Begge Dropbox-appene er App Folder med `account_info.read`, `files.metadata.read
 /Songbooks/<sangbok>/Import/              opprettes for hver sangbok
 /Songbooks/<sangbok>/Import/<import>/     kopi av importens delte mappe med kildens undermapper
 /Songbooks/<sangbok>/Originals/<fil>      uendret kopi av importert fil med annen endelse
+/Songbooks/<sangbok>/Deleted/             arkiv for filer som er tatt ut av appen
 /Deleted/<sangbok> YYYY-MM-DD HHmm/       arkiv av slettet bokmappe
 /.app/library.json                        manifest: bøker, sanger, fil- og mappekoblinger, slettemarkører, målbok for slettede bøker
 /.app/songs/<sang-ID>.json                personlig lag og original-rev/SHA-256
@@ -133,7 +134,7 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 1. Første samordning kobler bare entydige par: bøker med samme normaliserte navn, sanger med samme ikke-tomme opprinnelige filnavn i samme bok. Ingen matching på tittel og ingen gjetning ved flere kandidater.
 2. Fravær er ikke slettingsbevis. Tilgangsfeil, ufullstendig paginering, store filer og manglende manifestoppføring sletter aldri lokale data.
 3. Bekreftet fysisk sletting av en kjent sangfil eller bokmappe fjerner sangen og dens personlige lag lokalt, med mindre samme sang-ID er bekreftet i en aktiv bok.
-4. Flytting mellom Private og Shared beholder identiteten. Flytting til Originals tar sangen ut av appen, men filen beholdes.
+4. Flytting mellom Private og Shared beholder identiteten. Flytting til `Originals` eller bokens `Deleted` tar sangen ut av appen, men filen beholdes. Appen leser aldri innhold i `Deleted`, og endrer, flytter eller sletter aldri noe der.
 5. En slettet bokmappe arkiveres i `/Deleted/` først når alle sangoverføringer er bekreftet i manifestet og ingen setlistefil ligger direkte i bokens `Private`.
 
 **Skriving**
