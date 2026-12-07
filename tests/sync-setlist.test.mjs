@@ -348,6 +348,33 @@ test('#165 7: a stored record with the old change mark is compared again, and th
   assert.ok(!('changed' in state.setlists.sl));
 });
 
+test('#165 1a: a file with a new revision and the same content is no change; an automatic run completes', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  await f.run(false);
+  const uploaded = await f.files.read(uploadedPath),
+    rewritten = await f.files.write(uploadedPath, uploaded.text, uploaded.rev);
+  // A song change makes the automatic run do work.
+  f.change(d => (d.songs[0].original += '\nNy linje'));
+  const state = await f.run(false);
+  assert.equal(state.pending, false);
+  assert.equal(state.setlists.sl.rev, rewritten.rev);
+  assert.deepEqual(state.conflicts, []);
+});
+
+test('#165 10: a file renamed by hand in the same Private folder still gets the local change', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  await f.run(false);
+  await f.files.move(uploadedPath, '/Songbooks/Standard/Private/Øving.txt');
+  f.change(d => (d.setlists[0].name = 'Lokalt'));
+  for (const manual of [false, true]) {
+    const state = await f.run(manual);
+    assert.equal(JSON.parse((await f.files.read('/Songbooks/Standard/Private/Øving.txt')).text).name, 'Lokalt');
+    assert.equal(state.pending, false);
+  }
+});
+
 /** Runs Synkroniser until the sync no longer asks for another attempt, as the controller does. */
 async function settleWith(f, resolution) {
   for (let i = 0; ; i++)

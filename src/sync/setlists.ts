@@ -298,16 +298,16 @@ async function createFile(s: SyncSession, setlist: Setlist, folder: string): Pro
   return undefined;
 }
 
-/** Hvor filen ligger etter plasseringsregelen, med sangbøkenes mapper slik de heter i Dropbox nå. */
-function placement(s: SyncSession, merged: Manifest, path: string) {
+/**
+ * Den aktive sangboken (sky-ID) hvis Private-mappe filen ligger direkte i, etter plasseringsregelen og
+ * med sangbøkenes mapper slik de heter i Dropbox nå. Mappen avgjør, ikke filnavnet: en setlistefil
+ * omdøpt for hånd i samme Private er fortsatt setlistens.
+ */
+function activeBook(s: SyncSession, merged: Manifest, path: string) {
   const books = Object.values(merged.books).flatMap(book =>
     book.folderId ? [{...book, path: s.index.find(book.folderId)?.path ?? book.path}] : [],
   );
-  return filePlacement(path, books);
-}
-/** Sangboken (sky-ID) filen ligger i, når den ligger i en aktiv sangbok. */
-function activeBook(s: SyncSession, merged: Manifest, path: string) {
-  const place = placement(s, merged, path);
+  const place = filePlacement(`${parent(path)}/${setlistFilename('')}`, books);
   return place.kind === 'active' ? place.book.id : undefined;
 }
 
@@ -322,10 +322,10 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
   for (const setlist of s.snapshot.setlists) {
     const content = setlistContent(setlist);
     let record: SetlistRecord | undefined = records[setlist.id];
-    if (record?.fileId && same(record.base, content)) {
+    // Unchanged here, and the file has the revision of the last upload: nothing to do. Another
+    // revision is read and compared below.
+    if (record?.fileId && same(record.base, content) && s.index.find(record.fileId)?.rev === record.rev) {
       if (dropConflict(s, setlist.id)) await s.save();
-      // Changed in Dropbox since the last upload: Synkroniser fetches it.
-      if (s.index.find(record.fileId)?.rev !== record.rev) complete = false;
       continue;
     }
     const folder = privateFolder(s, merged, setlist.songbookId);
