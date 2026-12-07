@@ -1110,6 +1110,34 @@ test('#154 punkt 4: a file deleted elsewhere while the setlist waits on a first-
   await assertDeleted(b, a, file, await syncOn(b, a));
 });
 
+// #172 10: en post uten fil-ID er en reservert sti, med og uten grunnlag.
+const reservedPath = '/Songbooks/Standard/Private/Gammel.setlist';
+const storedWithBase = d => (d.state.setlists = {sl: {path: reservedPath, base: contentOf(setlist())}});
+
+test('#172 10: a stored record with a base and no file ID uploads to its reserved path, as one without a base', async () => {
+  const f = await connected();
+  f.change(d => {
+    d.setlists.push(setlist());
+    storedWithBase(d);
+  });
+  const state = await f.run(false);
+  assert.deepEqual(
+    setlistFiles(f).map(entry => entry.path),
+    [reservedPath],
+  );
+  assert.equal(state.setlists.sl.path, reservedPath);
+  assert.equal(state.pending, false);
+});
+
+test('#172 10: a deleted setlist with a stored record with a base and no file ID removes its file at that path', async () => {
+  const f = await connected();
+  await f.files.write(reservedPath, JSON.stringify({version: 1, ...setlist(), songbookId: undefined}), null);
+  f.change(storedWithBase);
+  const state = await f.run(false);
+  assert.equal(setlistFiles(f).length, 0);
+  assert.equal(state.setlists?.sl, undefined);
+});
+
 // #172 6: slettemerket gjelder på alle enheter.
 test('#172 6: the deletion mark removes the setlist on the other device too, and it is never uploaded again', async () => {
   const {a, b, file} = await fileGone();

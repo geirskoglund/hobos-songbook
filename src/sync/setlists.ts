@@ -254,8 +254,8 @@ async function prepareSetlist(
 async function createFile(s: SyncSession, setlist: Setlist, folder: string): Promise<SetlistRecord | undefined> {
   const records = (s.state.setlists ??= {});
   const record = records[setlist.id];
-  // A record that only keeps the last upload (#154) reserves no path.
-  let reserved = record && !record.base ? record.path : undefined;
+  // A record without a file ID reserves its path.
+  let reserved: string | undefined = record?.path;
   // A reservation in another folder is dropped while no file exists there.
   if (reserved && pathKey(parent(reserved)) !== pathKey(folder)) {
     if (s.index.find(reserved)) return undefined;
@@ -570,11 +570,10 @@ export async function discoverSetlists(s: SyncSession, merged: Manifest) {
       record = records[id],
       here = local(id);
     if (here) {
-      // The file at the path reserved for the first upload is our own write whose answer was lost, and a
-      // record whose file left Private keeps the last upload (#154). Without either, the same content
-      // is the base.
-      const ownWrite = Boolean(record && !record.base && pathKey(record.path) === pathKey(value.path));
-      const base = record?.base ?? (ownWrite || same(setlistContent(here), content) ? content : undefined);
+      // The file at the path reserved for the first upload is our own write whose answer was lost.
+      // Otherwise the same content is the base.
+      const ownWrite = Boolean(record && pathKey(record.path) === pathKey(value.path));
+      const base = ownWrite || same(setlistContent(here), content) ? content : undefined;
       records[id] = {path: value.path, fileId: value.id, rev: value.rev, ...(base ? {base} : {})};
       continue;
     }
@@ -614,7 +613,7 @@ export async function removeSetlists(s: SyncSession, merged: Manifest) {
         );
         if (remote && (remote.rev === record.rev || same(remote.content, record.base))) file = remote;
       }
-    } else if (!record.base) {
+    } else {
       // A reserved path holds our file only when the answer to the first upload was lost.
       const existing = await s.step(() => (s.files.inspectFile ?? s.files.read)(record.path));
       if (existing && readFile(existing.text)?.id === id && inPrivate(existing.path)) {

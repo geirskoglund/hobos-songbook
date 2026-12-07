@@ -134,7 +134,7 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 1. Første samordning kobler bare entydige par: bøker med samme normaliserte navn, sanger med samme ikke-tomme opprinnelige filnavn i samme bok. Ingen matching på tittel og ingen gjetning ved flere kandidater.
 2. Fravær er ikke slettingsbevis, verken for sangfiler eller setlistefiler. Tilgangsfeil, ufullstendig paginering, store filer og manglende manifestoppføring sletter aldri lokale data.
 3. Bekreftet fysisk sletting av en kjent sangfil eller setlistefil, eller av en bokmappe med sanger, gir slettemarkør og fjerner sangen med dens personlige lag, eller setlisten, lokalt ved Synkroniser, også når den er endret lokalt, med mindre samme ID er bekreftet i en aktiv bok.
-4. Flytting mellom Private og Shared beholder identiteten, og en fil flyttet til en annen sangboks `Private` tar sangen eller setlisten med til den boken. Flytting til `Originals`, bokens `Deleted` eller ut av `Songbooks` tar sangen eller setlisten ut av appen med slettemarkør, men filen beholdes. Appen leser aldri innhold i `Deleted`, og endrer, flytter eller sletter aldri noe der.
+4. Flytting mellom Private og Shared beholder identiteten, og en fil flyttet til en annen sangboks `Private` tar sangen eller setlisten med til den boken. Flytting til `Originals`, bokens `Deleted` eller ut av sangbøkene (utenfor en sangboks mappe) tar sangen eller setlisten ut av appen med slettemarkør, men filen beholdes. Appen leser aldri innhold i `Deleted`, og endrer, flytter eller sletter aldri noe der.
 5. En slettet bokmappe arkiveres i `/Deleted/` først når alle sangoverføringer er bekreftet i manifestet og ingen setlistefil ligger direkte i bokens `Private`.
 
 **Skriving**
