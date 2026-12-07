@@ -67,7 +67,7 @@ export async function hash(text: string) {
   return [...new Uint8Array(bytes)].map(n => n.toString(16).padStart(2, '0')).join('');
 }
 /** Samme form for sang-, setliste- og bok-ID-er. */
-const validId = (id: string) =>
+export const validId = (id: string) =>
   /^[a-zA-Z0-9_-]{1,128}$/.test(id) && !['__proto__', 'constructor', 'prototype'].includes(id);
 /** En `.setlist`-fil direkte i en sangboks Private. */
 const setlistPath = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;

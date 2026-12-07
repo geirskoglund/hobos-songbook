@@ -23,8 +23,8 @@ import {finishContent, prepareSong, songDestination, type SongPlan} from './song
 import {
   clearSetlistTargets,
   deletedBookTargets,
+  discoverSetlists,
   followStoredTargets,
-  fetchSetlists,
   followSetlists,
   relocateSetlists,
   removeSetlists,
@@ -46,10 +46,10 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 4. Synkroniser hver sang: persondata, innhold, flytting og originaler (syncSongs).
  * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
  * 6. Flytt setlistefilene i slettede sangbøker til målboken (relocateSetlists). Manuelt følger
- *    setlistene filene sine og tas inn sammen med sangbøkene (followSetlists). Hent setlister fra
- *    Dropbox (bare manuelt, fetchSetlists), slett filene til slettede setlister (removeSetlists) og
- *    last opp nye og endrede (uploadSetlists). Hentingen kommer etter sangbøkene, så setlistene har
- *    en bok å stå i.
+ *    setlistene filene sine og tas inn sammen med sangbøkene (followSetlists), og nye setlistefiler
+ *    tas inn (discoverSetlists). Slett filene til slettede setlister (removeSetlists), og planlegg
+ *    hver setliste med fil (uploadSetlists): last opp, hent (bare manuelt) eller før konflikt.
+ *    Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
  * 7. Fullfør arkivering og navneendringer.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
@@ -108,7 +108,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     const relocation = await relocateSetlists(s, merged, targets);
     complete = relocation.complete && complete;
     if (manual) await applyLibrary(s, merged, local, followSetlists(s, merged, targets));
-    if (manual) complete = (await fetchSetlists(s, merged)) && complete;
+    if (manual) await discoverSetlists(s, merged);
     await removeSetlists(s, merged);
     complete = (await uploadSetlists(s, merged, manual)) && complete;
     await linkSetlists(s, merged, local, base);

@@ -162,7 +162,7 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 ### Levert del: Henting fra andre enheter (#147)
 
-- **[IMPLEMENTERT]** Synkroniser henter nye og endrede setlister fra sangbøkenes `Private`-mapper, med navn, sangbok og elementer. Automatisk opplasting henter ingenting. Sangene peker på de samme sangene som på enheten som lagde setlisten; en sang som ikke finnes på enheten, vises som sang som mangler. Første tilkobling kobler en lokal setliste og en fil med samme setliste uansett filnavn, så alle beholdes uten dubletter. En lokal endring som ikke er lastet opp, overskrives aldri: er setlisten endret begge steder, beholdes den lokale versjonen på enheten og den andre i Dropbox til konflikten kan løses.
+- **[IMPLEMENTERT]** Synkroniser henter nye og endrede setlister fra sangbøkenes `Private`-mapper, med navn, sangbok og elementer. Automatisk opplasting henter ingenting. Sangene peker på de samme sangene som på enheten som lagde setlisten; en sang som ikke finnes på enheten, vises som sang som mangler. Første tilkobling kobler en lokal setliste og en fil med samme setliste uansett filnavn, så alle beholdes uten dubletter. En kopi av en setlistefil blir en egen setliste, slik en kopiert sangfil blir en ny sang. En lokal endring som ikke er lastet opp, overskrives aldri: er setlisten endret begge steder, beholdes den lokale versjonen på enheten og den andre i Dropbox til konflikten kan løses.
 
 ### Levert del: Sletting og sangbok som slettes (#148)
 
