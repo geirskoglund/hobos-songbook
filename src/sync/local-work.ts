@@ -80,7 +80,7 @@ export function hasLocalWork(s: SyncSession) {
       if (
         s.state.manifest[kind.deletedField]?.[item.id] ||
         s.state.manifest.books[item.songbookId]?.deleted ||
-        s.state.held?.[item.id]
+        s.state.held?.[kind.itemKey(item.id)]
       )
         continue;
       const base = kind.bases(s.state)[item.id] as never,

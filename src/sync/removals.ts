@@ -114,14 +114,14 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
           !kind.links(s.state.manifest)[link.id] &&
           !(s.state.library && kind.links(s.state.library.value)[link.id])
         )
-          s.state.held[link.id] = true;
+          s.state.held[kind.itemKey(link.id)] = true;
         else links[link.id] = {...link, songbookId: place.book.id, path: entry.path};
       }
       // A file in a deleted songbook keeps its link: it follows the target, or waits (#173).
       else if (place.kind === 'deleted' && kind.isFile(entry.path))
         links[link.id] = {...link, songbookId: place.book.id, path: entry.path};
       else if (place.kind === 'removed') markDeleted(kind, remote, {...link, songbookId}, true);
-      else s.state.held[link.id] = true;
+      else s.state.held[kind.itemKey(link.id)] = true;
     }
   }
   // Items on the device in a deleted songbook follow its current target, or wait for the user's choice
@@ -229,7 +229,7 @@ const currentBooks = (s: SyncSession, library: Manifest) =>
 function forget(s: SyncSession, kind: FileKind, id: string) {
   delete kind.reservations(s.state)[id];
   delete kind.bases(s.state)[id];
-  delete s.state.held?.[id];
+  delete s.state.held?.[kind.itemKey(id)];
   for (const key of kind.decisions(id)) delete s.state.decisions[key];
   s.state.conflicts = s.state.conflicts.filter(conflict => kind.conflict(conflict) !== id);
   kind.forgetDeleted?.(s.state, id);

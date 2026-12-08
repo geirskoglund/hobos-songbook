@@ -5,7 +5,7 @@ import type {FileValue, RemoteFiles, UploadIntent, UploadJob, UploadResult} from
 import {type SyncState, emptyManifest, type Manifest} from './state.ts';
 import {creationQueue} from './creations.ts';
 import {uploadBridge, claimReady} from './bridge.ts';
-import {fileKind, namedKind, type FileKind} from './kinds.ts';
+import {fileKind, namedKind, songKind, type FileKind} from './kinds.ts';
 
 const batchSize = 100,
   sessionLifetime = 7 * 24 * 60 * 60 * 1000;
@@ -266,7 +266,7 @@ export function uploadQueue(
       if (job.status === 'done' || (!used.has(key) && !job.creation)) delete journal[key];
   }
   function originalPending(id: string) {
-    const own = journal[`original:${id}`]?.creation?.file?.id;
+    const own = journal[songKind.jobKey('original', id)]?.creation?.file?.id;
     return Object.values(state.uploadIndex?.value.entries ?? {}).some(
       claim =>
         claim.role === 'original' && claim.song.id === id && claim.fileId !== own && !claimReady(claim, published),
@@ -286,7 +286,7 @@ export function uploadQueue(
     return (await discardMany(field, [id])).has(id);
   }
   async function discardOriginal(id: string) {
-    const job = journal[`original:${id}`];
+    const job = journal[songKind.jobKey('original', id)];
     if (!job) return;
     await creations.discard('songs', id, 'original');
     await bridge.release([job]);

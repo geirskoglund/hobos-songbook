@@ -27,7 +27,16 @@ import {
 } from './removals.ts';
 import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
 import {finishFile, prepareFile} from './song-plan.ts';
-import {fileKinds, type FileDecision, type FileKind, type FileLink, type FilePlan, type Published} from './kinds.ts';
+import {
+  fileKind,
+  fileKinds,
+  songKind,
+  type FileDecision,
+  type FileKind,
+  type FileLink,
+  type FilePlan,
+  type Published,
+} from './kinds.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
@@ -405,7 +414,7 @@ function holdFirstJoinMatches(s: SyncSession) {
       );
       if (new Set(matches.map(claim => claim.song.id)).size === 1) {
         s.state.held ??= {};
-        s.state.held[item.id] = true;
+        s.state.held[kind.itemKey(item.id)] = true;
         s.state.awaitingDownload = true;
       }
     }
@@ -488,7 +497,7 @@ function songBatch(s: SyncSession) {
       batch.complete = false;
       failed.add(`${field}:${id}`);
       if (error instanceof SkippedFile) {
-        (s.state.skipped ??= {})[id] = true;
+        (s.state.skipped ??= {})[fileKind(field).itemKey(id)] = true;
         return;
       }
       s.state.failure = failureInfo(error, 'sync.song');
@@ -575,7 +584,7 @@ async function seedPersonalFiles(s: SyncSession, batch: SongBatch, entries: Song
   // these defaults in a batch rather than one upload per discovered match.
   const seeds: UploadIntent[] = [];
   await s.parallel(entries, async entry => {
-    if (publishedIds.has(entry.id) || s.state.held?.[entry.id]) return;
+    if (publishedIds.has(entry.id) || s.state.held?.[songKind.itemKey(entry.id)]) return;
     if (
       !s.snapshot.songs.some(song => song.id === entry.id) ||
       !Object.values(s.state.bindings?.songs ?? {}).includes(entry.id)
@@ -619,7 +628,7 @@ async function planFiles(
   const plans: FilePlan[] = [];
   await s.parallel(entries, async entry => {
     const current = kind.items(s.snapshot).find(item => item.id === entry.id);
-    if (s.state.held?.[entry.id] || batch.failed(kind.field, entry.id)) return;
+    if (s.state.held?.[kind.itemKey(entry.id)] || batch.failed(kind.field, entry.id)) return;
     if (!manual && !current) return;
     // A file this device has as another item's file is that item's (#174), unless that item is deleted.
     if (

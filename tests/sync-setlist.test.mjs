@@ -3974,3 +3974,224 @@ test('#177 9: a setlist deleted during its interrupted first upload discards onl
   assert.deepEqual(state.uploads ?? {}, {});
   assert.equal(state.pending, false);
 });
+
+// #177 11: tilbakeholdte og overhoppede filer føres etter filtype, så en sang og en setliste med samme
+// ID holder ikke hverandre tilbake.
+for (const held of ['songs', 'setlists'])
+  test(`#177 11: a ${held === 'songs' ? 'song' : 'setlist'} file held back does not hold back the ${held === 'songs' ? 'setlist' : 'song'} with the same ID: its change is uploaded in the same run`, async () => {
+    const f = await connected();
+    sameIdItems(f, 'one');
+    await retried(() => f.run(false));
+    const before = await linkedFiles(f, 'one');
+    const moved = held === 'songs' ? before.songFile : before.setlistFile;
+    await f.files.folder('/Songbooks/Standard/Private/sub');
+    await f.files.move(moved.path, `/Songbooks/Standard/Private/sub/${moved.path.split('/').pop()}`);
+    f.change(d => {
+      d.songs[0].original += '\nNy linje';
+      d.setlists[0].name = 'Nytt navn';
+    });
+    const state = await retried(() => f.run(false));
+    assert.equal(state.failure, undefined);
+    const byId = id => [...f.entries.values()].find(entry => entry.id === id);
+    const songFile = byId(before.songFile.id),
+      setlistFile = byId(before.setlistFile.id);
+    if (held === 'songs') {
+      assert.equal(JSON.parse(setlistFile.text).name, 'Nytt navn');
+      assert.equal(songFile.rev, before.songFile.rev);
+    } else {
+      assert.match(songFile.text, /Ny linje/);
+      assert.equal(setlistFile.rev, before.setlistFile.rev);
+    }
+    assert.equal(state.pending, true);
+  });
+
+test('#177 11: a held-back list stored without a file kind, as older code stored it, gives no failure: the song and the setlist with the same ID are both updated', async () => {
+  const f = await connected();
+  sameIdItems(f, 'one');
+  await retried(() => f.run(false));
+  const before = await linkedFiles(f, 'one');
+  f.change(d => {
+    d.state.held = {one: true};
+    d.state.skipped = {one: true};
+    d.songs[0].original += '\nNy linje';
+    d.setlists[0].name = 'Nytt navn';
+  });
+  const state = await retried(() => f.run(false));
+  assert.equal(state.failure, undefined);
+  const after = await linkedFiles(f, 'one');
+  assert.equal(after.songFile.id, before.songFile.id);
+  assert.equal(after.setlistFile.id, before.setlistFile.id);
+  assert.match(after.songFile.text, /Ny linje/);
+  assert.equal(JSON.parse(after.setlistFile.text).name, 'Nytt navn');
+  assert.equal(state.pending, false);
+});
+
+/** The staged file of the unfinished first upload of the song or the setlist, by its content. */
+const stagedOf = (f, field) => staged(f).find(entry => entry.text.startsWith('{"version"') === (field === 'setlists'));
+/** The setlist is placed from the file it staged, once, and nothing is left in the staging folder. */
+async function assertSetlistPlacedFrom(cloud, stagedSetlist, id) {
+  const value = await library(cloud);
+  assert.equal(value.setlists?.[id]?.fileId, stagedSetlist.id);
+  assert.equal(setlistFiles(cloud).length, 1);
+  assert.equal(JSON.parse(setlistFiles(cloud)[0].text).id, id);
+  assert.deepEqual(staged(cloud), []);
+}
+
+test('#177 11: a new song another device linked first, with the setlist with the same ID interrupted in its first upload, keeps only its own upload: the setlist is placed from the file it staged', async () => {
+  const a = fixture();
+  await settle(a);
+  const b = fixture();
+  b.change(d => {
+    d.songs = [song('b-one')];
+    d.personal = [{songId: 'b-one', version: 3, chorus: {}, capo: 2}];
+  });
+  await settle(b, a);
+  // B uploads a new song, and the run stops before the library with its link is written.
+  b.change(d => {
+    d.songs.push({...song('mine'), origin: {kind: 'local', filename: 'min.txt', importedAt: '2026-01-01'}});
+    d.personal.push({songId: 'mine', version: 3, chorus: {}});
+  });
+  const write = a.files.write;
+  a.files.write = async (path, ...rest) => {
+    if (path === '/.app/library.json') throw lost();
+    return write(path, ...rest);
+  };
+  await assert.rejects(syncOn(b, a, false));
+  a.files.write = write;
+  // B's new setlist with the same ID stops after the write to the staging folder.
+  b.change(d => d.setlists.push({...setlist('mine'), items: [{id: 'i2', type: 'pause', minutes: 15}]}));
+  stopBeforePlacing(a);
+  await syncOn(b, a, false).catch(() => {});
+  const stagedSetlist = stagedOf(a, 'setlists');
+  assert.ok(stagedSetlist);
+  // Another device links the song file first, with an ID of its own.
+  const path = '/Songbooks/Standard/Private/min.cho',
+    file = await a.files.read(path),
+    current = await a.files.read('/.app/library.json'),
+    value = JSON.parse(current.text);
+  value.songs.theirs = {
+    id: 'theirs',
+    songbookId: 'standard',
+    origin: {kind: 'local', filename: 'min.txt', importedAt: '2026-01-01'},
+    path,
+    fileId: file.id,
+  };
+  const personal = JSON.parse((await a.files.read('/.app/songs/mine.json')).text);
+  await a.files.write(
+    '/.app/songs/theirs.json',
+    JSON.stringify({...personal, songId: 'theirs', data: {...personal.data, songId: 'theirs'}}),
+    null,
+  );
+  await a.files.write('/.app/library.json', JSON.stringify(value), current.rev);
+  const state = await settle(b, a);
+  assert.equal(state.failure, undefined);
+  await assertSetlistPlacedFrom(a, stagedSetlist, 'mine');
+});
+
+test("#177 11: a first join that links a new song to another device's file keeps the first upload of the setlist with the same ID: the setlist is placed from the file it staged", async () => {
+  const a = fixture();
+  a.change(d => {
+    d.songs = [];
+    d.personal = [];
+  });
+  await settle(a);
+  const b = fixture();
+  b.change(d => {
+    d.songs = [{...song('mine'), origin: {kind: 'local', filename: 'min.txt', importedAt: '2026-01-01'}}];
+    d.personal = [{songId: 'mine', version: 3, chorus: {}}];
+    d.setlists = [{...setlist('mine'), items: [{id: 'i2', type: 'pause', minutes: 15}]}];
+  });
+  // B's first Synkroniser stops after the write to the staging folder.
+  stopBeforePlacing(a);
+  await syncOn(b, a).catch(() => {});
+  const stagedSetlist = stagedOf(a, 'setlists');
+  assert.ok(stagedSetlist);
+  assert.ok(stagedOf(a, 'songs'));
+  // Another device uploads a song with the same imported file name first.
+  a.change(d => {
+    d.songs = [{...song('theirs'), origin: {kind: 'local', filename: 'min.txt', importedAt: '2026-01-01'}}];
+    d.personal = [{songId: 'theirs', version: 3, chorus: {}}];
+  });
+  await settle(a);
+  const state = await settle(b, a);
+  assert.equal(state.failure, undefined);
+  assert.equal(b.data.state.bindings?.songs?.mine, 'theirs');
+  await assertSetlistPlacedFrom(a, stagedSetlist, 'mine');
+  assert.equal(state.pending, false);
+});
+
+test('#177 11: a setlist another device has deleted during its interrupted first upload here discards only its own staged file: the song with the same ID is placed from the file it staged', async () => {
+  const f = await connected();
+  sameIdItems(f, 'two');
+  stopBeforePlacing(f);
+  await f.run(false).catch(() => {});
+  const songStaged = stagedOf(f, 'songs');
+  assert.ok(songStaged);
+  assert.ok(stagedOf(f, 'setlists'));
+  const current = await f.files.read('/.app/library.json');
+  const value = {...JSON.parse(current.text), deletedSetlists: {two: {id: 'two'}}};
+  await f.files.write('/.app/library.json', JSON.stringify(value), current.rev);
+  const state = await retried(() => f.run(false));
+  assert.equal(state.failure, undefined);
+  assert.equal((await library(f)).songs.two.fileId, songStaged.id);
+  assert.equal(setlistFiles(f).length, 0);
+  assert.deepEqual(staged(f), []);
+  assert.deepEqual(state.uploads ?? {}, {});
+});
+
+test('#177 11: a setlist whose update was sent and not confirmed does not hold back the publication of the song with the same ID', async () => {
+  const f = await connected();
+  sameIdItems(f, 'one');
+  f.change(d => {
+    d.songs.push({...song('other'), origin: {kind: 'local', filename: 'annen.txt', importedAt: '2026-01-01'}});
+    d.personal.push({songId: 'other', version: 3, chorus: {}});
+  });
+  await retried(() => f.run(false));
+  // The setlist and another song are updated together, and the answer is not handled.
+  f.change(d => {
+    d.setlists[0].name = 'Nytt navn';
+    d.songs.find(x => x.id === 'other').original += '\nNy linje';
+  });
+  const commitBatch = f.files.commitBatch;
+  f.files.commitBatch = async (...args) => {
+    f.files.commitBatch = commitBatch;
+    await commitBatch(...args);
+    throw new Error('stopped');
+  };
+  await f.run(false).catch(() => {});
+  assert.ok(
+    Object.values(f.data.state.uploads ?? {}).some(
+      job => job.field === 'setlists' && job.songId === 'one' && job.status === 'committing',
+    ),
+  );
+  const engine = syncEngine(f.storage, f.files, 'account', {valid: () => true, changed() {}});
+  const result = await engine.executePublication([{id: 'one', published: true}]);
+  assert.deepEqual(result.completed, ['one'], result.message);
+  const value = await library(f);
+  assert.match(value.songs.one.path, /^\/Songbooks\/Standard\/Shared\//);
+});
+
+test('#177 11: a song waiting for the choice for its deleted songbook keeps the first upload of the setlist with the same ID in another songbook: the setlist is placed from the file it staged', async () => {
+  const f = await connected();
+  f.change(d => d.songbooks.push({id: 'band', name: 'Band'}));
+  await retried(() => f.run());
+  f.change(d => {
+    d.songs.push(song('two', 'band'));
+    d.personal.push({songId: 'two', version: 3, chorus: {}});
+    d.setlists.push({...setlist('two'), items: [{id: 'i2', type: 'pause', minutes: 15}]});
+  });
+  stopBeforePlacing(f);
+  await f.run(false).catch(() => {});
+  const stagedSetlist = stagedOf(f, 'setlists');
+  assert.ok(stagedSetlist);
+  assert.ok(stagedOf(f, 'songs'));
+  // Another device deletes Band without a target: the song waits for the user's choice.
+  const current = await f.files.read('/.app/library.json'),
+    value = JSON.parse(current.text);
+  value.books.band = {...value.books.band, deleted: true};
+  await f.files.write('/.app/library.json', JSON.stringify(value), current.rev);
+  const state = await retried(() => f.run());
+  assert.equal(state.failure, undefined);
+  assert.ok(state.conflicts.some(conflict => conflict.kind === 'deleted-book'));
+  await assertSetlistPlacedFrom(f, stagedSetlist, 'two');
+});

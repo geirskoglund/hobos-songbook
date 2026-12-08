@@ -1,7 +1,7 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {SyncSnapshot, syncStorage} from './store.ts';
 import type {Manifest} from './state.ts';
-import {fileKinds} from './kinds.ts';
+import {fileKinds, songKind} from './kinds.ts';
 
 const nameKey = (name: string) => name.normalize('NFC').toLocaleLowerCase('nb');
 const filenameKey = (name: string) => name.normalize('NFC');
@@ -157,7 +157,7 @@ export function syncIdentities(source: SyncSnapshot) {
           (link.fileId || state.library?.value.songs[link.id] || state.manifest.songs[link.id]) &&
           !remote.books[link.songbookId]?.deleted &&
           !remote.deletedSongs?.[link.id] &&
-          !state.held?.[link.id],
+          !state.held?.[songKind.itemKey(link.id)],
       );
     const remoteIds = new Set(remotes.map(link => link.id));
     const key = (book: string, filename: string) => JSON.stringify([book, filenameKey(filename)]);
@@ -166,7 +166,7 @@ export function syncIdentities(source: SyncSnapshot) {
       if (!original.origin.filename) continue;
       const id = wireId('songs', original.id),
         reserved = state.reservations[id];
-      const staged = state.uploads?.[`content:${id}`]?.creation;
+      const staged = state.uploads?.[songKind.jobKey('content', id)]?.creation;
       const legacyPath = reserved && /--[a-f0-9]{64}\.cho$/i.test(reserved.path);
       const ownsFile =
         reserved &&

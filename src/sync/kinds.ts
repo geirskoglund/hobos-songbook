@@ -158,6 +158,12 @@ export interface FileKind {
    */
   jobKey(role: UploadIntent['kind'], id: string): string;
   /**
+   * Nøkkelen filtypens element med ID-en `id` føres under når filen holdes tilbake (`held`) eller hoppes
+   * over (`skipped`) (#177): en sang og en setliste kan ha samme sky-ID. Sangene beholder nøklene eldre
+   * kode lagret, så en lagret nøkkel uten filtype leses som en sangs (avgjørelse 7 i #152).
+   */
+  itemKey(id: string): string;
+  /**
    * Navnet et element eller en kobling kjennes igjen på ved første tilkobling (trinn 5), før filen har
    * en kobling: sangens importerte filnavn. Setlister har ikke navnet: ID-en i filen gjør jobben (F1 b).
    */
@@ -215,6 +221,7 @@ export const songKind: FileKind = {
   claimable: link => typeof (link as Partial<SongLink>).origin?.filename === 'string',
   unnamed: true,
   jobKey: (role, id) => `${role}:${id}`,
+  itemKey: id => id,
   joinName: item => (item as Partial<SongLink>).origin?.filename?.normalize('NFC') || undefined,
   optional: false,
   own: item => ownSong(item as SongLink),
@@ -281,6 +288,7 @@ const setlistKind: FileKind = {
   claimable: (_, role) => role === 'content',
   unnamed: false,
   jobKey: (role, id) => `setlist:${role}:${id}`,
+  itemKey: id => `setlist:${id}`,
   joinName: () => undefined,
   optional: true,
   own: () => true,
