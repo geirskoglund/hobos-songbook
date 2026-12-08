@@ -1,14 +1,7 @@
 import type {Song} from '../core/song.ts';
 import {awaitsChoice, hash, mergeManifest, ownSong, parseManifest, same, songLocation} from './model.ts';
 import type {FileValue, MoveEntry, PersonalFile, SetlistLink, SongLink, UploadIntent} from '../core/sync-model.ts';
-import {
-  emptyManifest,
-  type DeletedBookConflict,
-  type Manifest,
-  type Resolution,
-  type SetlistDecision,
-  type SongConflict,
-} from './state.ts';
+import {emptyManifest, type DeletedBookConflict, type Manifest, type Resolution} from './state.ts';
 import {
   DeferredSync,
   failureCodes,
@@ -19,31 +12,31 @@ import {
 } from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {maxFileBytes, SkippedFile} from '../core/limits.ts';
-import {songFilename, originalFilename, numberedPath} from './filenames.ts';
+import {songFilename, numberedPath} from './filenames.ts';
 import {claimReady} from './bridge.ts';
 import {archiveBooks, needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
-import {hasLocalWork, hasUnconfirmedNamespaceChanges, localManifest, personalOf} from './local-work.ts';
+import {hasLocalWork, hasUnconfirmedNamespaceChanges, localManifest} from './local-work.ts';
 import {answerChoice, awaitChoices, inspectRemovals, removedChanges} from './removals.ts';
 import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
-import {finishContent, prepareSong, songDestination, type SongPlan} from './song-plan.ts';
+import {finishFile, prepareFile, songDestination} from './song-plan.ts';
 import {
+  createSetlistFiles,
   discoverSetlists,
   followMovedFiles,
-  followLinks,
   confirmTrashed,
   markDeletedSetlists,
   newFiles,
   recordLinks,
   removeDeletedSetlists,
+  sendSetlists,
   setlistMoves,
   trashFiles,
-  uploadSetlists,
 } from './setlists.ts';
+import {setlistKind, songKind, type FileDecision, type FileKind, type FileLink, type FilePlan} from './kinds.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
-type SongResolution = Extract<Resolution, {conflict: SongConflict}>;
 type BookResolution = Extract<Resolution, {conflict: DeletedBookConflict}>;
 type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
 
@@ -57,22 +50,23 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper, ta inn nye sang- og setlistefiler
  *    (discover) og reserver nye stier (mergeLibrary). Innhold i en sangbok slettet uten gjeldende
  *    målbok venter i én post per sangbok (awaitChoices).
- * 4. Synkroniser hver sang: persondata, innhold, flytting og originaler (syncSongs).
+ * 4. Synkroniser hver sang med planen og lagringen alle filtyper har (syncFiles): innhold,
+ *    persondata, flytting og originaler.
  * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
  * 6. Manuelt fjernes setlister med slettemerke (removeDeletedSetlists). Flytt filene til setlister med
  *    slettemerke til sangbokens Deleted (trashFiles), og setlistefilene i slettede sangbøker til
  *    sangboken koblingen peker på, med sangenes flytter (moveSetlists): biblioteket er skrevet og
  *    godkjenner flyttingen. Manuelt hentes koblede setlistefiler enheten ikke har (discoverSetlists),
- *    også der flyttingen la dem, og bokvalget følger koblingen (followLinks). Planlegg hver setliste
- *    med fil (uploadSetlists): last opp, hent (bare manuelt) eller før konflikt.
+ *    også der flyttingen la dem. Nye setlister får fil (createSetlistFiles), og setlistene med fil går
+ *    gjennom planen og lagringen sangene har (syncFiles); bokvalget følger koblingen ved Synkroniser.
+ *    Midlertidig etter skrivingen (#176, #177, #178).
  * 7. Fullfør arkivering og navneendringer.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
   // The answer about content in a deleted songbook (#170), or a song conflict choice. The answer is
   // given at Synkroniser and is processed as Synkroniser.
   const answer = resolution?.conflict.kind === 'deleted-book' ? (resolution as BookResolution) : undefined,
-    setlistResolution = resolution?.conflict.kind === 'setlist' ? (resolution as SetlistDecision) : undefined,
-    songResolution = answer || setlistResolution ? undefined : (resolution as SongResolution | undefined);
+    fileResolution = answer ? undefined : (resolution as FileDecision | undefined);
   if (answer) manual = true;
   s.manualRecovery = manual;
   await s.start();
@@ -120,7 +114,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
     awaitChoices(s, merged);
     await reservePaths(s, merged);
-    const songs = await syncSongs(s, remote, merged, publishedIds, manual, songResolution);
+    const songs = await syncSongs(s, remote, merged, publishedIds, manual, fileResolution);
     const readySongs = songs.readySongs;
     let complete = songs.complete;
     merged.songs = readySongs;
@@ -134,8 +128,23 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     // Temporarily after the library is written (#176): a linked setlist file never fetched here is
     // taken in, also where the move put it in the same run (#170 1).
     if (manual) await discoverSetlists(s, merged);
-    if (manual) await followLinks(s, merged);
-    complete = (await uploadSetlists(s, merged, manual, setlistResolution)) && complete;
+    complete = (await createSetlistFiles(s, merged, manual)) && complete;
+    // Temporarily after the library is written (#176, #177, #178): the setlists with a file go through
+    // the plan and the storage of songs, uploaded directly and without moves.
+    const setlists = await syncFiles(
+      s,
+      setlistKind,
+      {
+        remote,
+        merged,
+        publishedIds: new Set(Object.keys(remote.setlists ?? {})),
+        manual,
+        resolution: fileResolution,
+        ready: {},
+      },
+      {transfer: (batch, plans) => sendSetlists(s, batch, plans, merged.books)},
+    );
+    complete = setlists && complete;
     await linkSetlists(s, merged, local, base, trashed || moved);
     complete = (await settleNamespace(s, merged)) && complete;
     await clearReceipts(s, merged);
@@ -492,20 +501,62 @@ async function syncSongs(
   merged: Manifest,
   publishedIds: Set<string>,
   manual: boolean,
-  resolution?: SongResolution,
+  resolution?: FileDecision,
 ) {
-  const batch = songBatch(s);
   const readySongs: Manifest['songs'] = Object.fromEntries(
     Object.entries(remote.songs).filter(([id]) => publishedIds.has(id)),
   );
-  // A song in a songbook deleted without a current target waits for the user's choice (#173).
-  const entries = Object.values(merged.songs).filter(link => !awaitsChoice(merged, link.songbookId));
-  await seedPersonalFiles(s, batch, entries, publishedIds);
-  const plans = await planSongs(s, batch, entries, {remote, merged, publishedIds, manual, resolution, readySongs});
-  const contentResults = await batch.send(plans.flatMap(plan => (plan.contentIntent ? [plan.contentIntent] : [])));
-  await moveSongs(s, batch, plans, contentResults, merged);
-  await finishSongs(s, batch, plans, contentResults, manual, readySongs);
-  return {complete: batch.complete, readySongs};
+  const complete = await syncFiles(
+    s,
+    songKind,
+    {remote, merged, publishedIds, manual, resolution, ready: readySongs},
+    {
+      before: (batch, entries) => seedPersonalFiles(s, batch, entries as SongLink[], publishedIds),
+      async transfer(batch, plans) {
+        const contentResults = await batch.send(
+          plans.flatMap(plan => (plan.contentIntent ? [plan.contentIntent] : [])),
+        );
+        await moveSongs(s, batch, plans, contentResults, merged);
+        return contentResults;
+      },
+    },
+  );
+  return {complete, readySongs};
+}
+
+interface SyncContext {
+  remote: Manifest;
+  merged: Manifest;
+  publishedIds: Set<string>;
+  manual: boolean;
+  resolution?: FileDecision;
+  /** Koblingene som er klare til publisering. */
+  ready: Record<string, FileLink>;
+}
+
+/**
+ * Synkroniserer filene av én filtype i det flettede biblioteket, med samme plan og lagring for alle
+ * filtyper (#176): planlegg, last opp og flytt (`transfer`), og lagre. Svarer om alle er ferdige.
+ */
+async function syncFiles(
+  s: SyncSession,
+  kind: FileKind,
+  context: SyncContext,
+  steps: {
+    before?(batch: SongBatch, entries: FileLink[]): Promise<void>;
+    transfer(batch: SongBatch, plans: FilePlan[]): Promise<UploadResults>;
+  },
+) {
+  const batch = songBatch(s);
+  // Content in a songbook deleted without a current target waits for the user's choice (#173).
+  const entries = Object.values(kind.links(context.merged)).filter(
+    link => !awaitsChoice(context.merged, link.songbookId),
+  );
+  await steps.before?.(batch, entries);
+  const plans = await planFiles(s, kind, batch, entries, context);
+  const contentResults = await steps.transfer(batch, plans);
+  await finishFiles(s, kind, batch, plans, contentResults, context.manual, context.ready);
+  return batch.complete;
 }
 
 async function seedPersonalFiles(s: SyncSession, batch: SongBatch, entries: SongLink[], publishedIds: Set<string>) {
@@ -545,73 +596,69 @@ async function seedPersonalFiles(s: SyncSession, batch: SongBatch, entries: Song
   await batch.send(seeds);
 }
 
-/** Planlegger hver sang som er endret lokalt eller i Dropbox. Uendrede sanger blir klare med en gang. */
-async function planSongs(
+/** Planlegger hver fil som er endret lokalt eller i Dropbox. Uendrede filer blir klare med en gang. */
+async function planFiles(
   s: SyncSession,
+  kind: FileKind,
   batch: SongBatch,
-  entries: SongLink[],
-  {
-    remote,
-    merged,
-    publishedIds,
-    manual,
-    resolution,
-    readySongs,
-  }: {
-    remote: Manifest;
-    merged: Manifest;
-    publishedIds: Set<string>;
-    manual: boolean;
-    resolution?: SongResolution;
-    readySongs: Manifest['songs'];
-  },
+  entries: FileLink[],
+  {remote, merged, publishedIds, manual, resolution, ready}: SyncContext,
 ) {
-  const plans: SongPlan[] = [];
+  const plans: FilePlan[] = [];
   await s.parallel(entries, async entry => {
+    const current = kind.items(s.snapshot).find(item => item.id === entry.id);
+    // A file held back by its placement waits, and so does the item on the device (#172 5).
+    if (s.state.held?.[entry.id] && current) batch.complete = false;
     if (s.state.held?.[entry.id] || batch.failed.has(entry.id)) return;
-    if (!manual && !s.snapshot.songs.some(song => song.id === entry.id)) return;
-    const current = s.snapshot.songs.find(song => song.id === entry.id),
-      base = s.state.bases[entry.id],
-      prior = s.state.manifest.songs[entry.id];
-    const desired = `${songDestination(s, entry, merged.books)}/${entry.path.split('/').at(-1)}`;
+    if (!manual && !current) return;
+    // A file this device has as another item's file is that item's (#174).
+    if (
+      Object.values(kind.reservations(s.state)).some(
+        other => entry.fileId && other.fileId === entry.fileId && other.id !== entry.id,
+      )
+    )
+      return;
+    const base = kind.bases(s.state)[entry.id] as never,
+      prior = kind.links(s.state.manifest)[entry.id];
+    const desired = `${kind.plan.destination(s, entry, merged.books)}/${entry.path.split('/').at(-1)}`;
     const localSame = Boolean(
       current &&
       base &&
       prior &&
-      base.personal.original.rev === base.contentRev &&
-      current.original === base.original &&
-      same(personalOf(s.snapshot, entry.id), base.personal.data) &&
+      kind.plan.unchanged(s, current, entry, base) &&
       current.songbookId === entry.songbookId &&
-      same(current.origin, entry.origin) &&
       entry.path === desired,
     );
     const remoteSame = Boolean(
       base &&
-      s.index.unchangedFile(entry.fileId, base.contentRev, entry.path) &&
-      s.index.unchangedFile(undefined, base.personalRev, personalPath(entry.id)),
+      s.index.unchangedFile(entry.fileId, kind.plan.rev(base), entry.path) &&
+      (kind.plan.settled?.(s, entry, base) ?? true),
     );
     const unfinished = Object.values(s.state.uploads ?? {}).some(
       job => job.songId === entry.id && job.status !== 'done',
     );
-    const needsOriginal = current && originalFilename(current) && !entry.originalFile && !s.state.originals?.[entry.id];
-    if (localSame && !unfinished && !needsOriginal && (!resolution || resolution.conflict.songId !== entry.id)) {
+    const chosen = resolution && kind.conflict(resolution.conflict) === entry.id ? resolution : undefined;
+    if (localSame && !unfinished && !chosen) {
       if (remoteSame) {
-        readySongs[entry.id] = entry;
+        ready[entry.id] = entry;
         return;
       }
       if (!manual) {
+        // Changed only in Dropbox: Synkroniser fetches it.
         s.state.awaitingDownload = true;
-        readySongs[entry.id] = entry;
+        batch.complete = false;
+        ready[entry.id] = entry;
         return;
       }
     }
     try {
-      const plan = await prepareSong(
+      const plan = await prepareFile(
         s,
+        kind,
         entry,
-        publishedIds.has(entry.id) && Boolean(remote.songs[entry.id]),
+        publishedIds.has(entry.id) && Boolean(kind.links(remote)[entry.id]),
         manual,
-        resolution?.conflict.songId === entry.id ? resolution : undefined,
+        chosen,
       );
       if (plan) plans.push(plan);
       else batch.complete = false;
@@ -669,7 +716,7 @@ async function moveFiles(s: SyncSession, moves: FileMove[], source?: (move: File
 async function moveSongs(
   s: SyncSession,
   batch: SongBatch,
-  plans: SongPlan[],
+  plans: FilePlan[],
   contentResults: UploadResults,
   merged: Manifest,
 ) {
@@ -685,7 +732,7 @@ async function moveSongs(
     if (plan.contentIntent?.rev === null) plan.link.path = plan.content.path;
     moves.push({
       key: 'song:' + plan.link.id,
-      link: plan.link,
+      link: plan.link as SongLink,
       file: plan.content,
       parent: songDestination(s, plan.link, merged.books),
     });
@@ -720,16 +767,20 @@ async function moveSetlists(s: SyncSession, merged: Manifest) {
   return true;
 }
 
-/** Laster opp persondata og originaler, lagrer nytt grunnlag og tar valgt versjon inn lokalt. */
-async function finishSongs(
+/**
+ * Lagrer filen og det sanger laster opp etterpå (persondata og originaler), lagrer nytt grunnlag og
+ * tar valgt versjon inn lokalt, med sangbøkene ved Synkroniser: bokvalget følger koblingen.
+ */
+async function finishFiles(
   s: SyncSession,
+  kind: FileKind,
   batch: SongBatch,
-  plans: SongPlan[],
+  plans: FilePlan[],
   contentResults: UploadResults,
   manual: boolean,
-  readySongs: Manifest['songs'],
+  ready: Record<string, FileLink>,
 ) {
-  const finishing: Awaited<ReturnType<typeof finishContent>>[] = [];
+  const finishing: Awaited<ReturnType<typeof finishFile>>[] = [];
   await s.parallel(plans, async plan => {
     if (batch.failed.has(plan.link.id)) return;
     if (plan.contentIntent) {
@@ -737,7 +788,7 @@ async function finishSongs(
       if (!result || !('value' in result)) return;
     }
     try {
-      finishing.push(await finishContent(s, plan));
+      finishing.push(await finishFile(s, kind, plan));
     } catch (error) {
       if (fatal(error)) throw error;
       batch.fail(plan.link.id, error);
@@ -746,23 +797,14 @@ async function finishSongs(
   });
   const finalResults = await batch.send(finishing.flatMap(plan => plan.intents));
   for (const plan of finishing) {
-    const {link, basis, chosenSong, chosenPersonal, contentChoice, personChoice, local} = plan;
+    const {link, local} = plan;
     if (batch.failed.has(link.id) || plan.intents.some(intent => !finalResults.has(intent.key))) continue;
-    const result = finalResults.get(`personal:${link.id}`),
-      savedPerson: FileValue | null = plan.savedPerson ?? (result && 'value' in result ? result.value : null);
-    if (!savedPerson) {
+    const item = {...plan.chosen, songbookId: manual ? link.songbookId : (local?.songbookId ?? link.songbookId)};
+    if (!kind.plan.store(s, plan, finalResults, item)) {
       batch.complete = false;
       continue;
     }
-    s.state.bases[link.id] = {
-      original: contentChoice === 'remote' ? basis!.original : chosenSong.original,
-      personal: personChoice === 'remote' ? basis!.personal : plan.nextPerson,
-      contentRev: plan.referenceRev,
-      personalRev: personChoice === 'remote' ? basis!.personalRev : savedPerson.rev,
-    };
-    if (s.state.reservations[link.id]?.originalFile) link.originalFile = s.state.reservations[link.id].originalFile;
-    delete s.state.decisions[`${link.id}:content`];
-    delete s.state.decisions[`${link.id}:personal`];
+    for (const key of kind.decisions(link.id)) delete s.state.decisions[key];
     if (plan.apply)
       await s.save({
         ...(manual
@@ -772,11 +814,11 @@ async function finishSongs(
                 .map(({id, name}) => ({id, name})),
             }
           : {}),
-        songs: [{...chosenSong, songbookId: manual ? link.songbookId : (local?.songbookId ?? link.songbookId)}],
-        personal: [chosenPersonal],
+        [kind.field]: [item],
+        ...kind.plan.saved?.(plan),
       });
     else await s.save();
-    if (!plan.waitingRemote) readySongs[link.id] = link;
+    if (!plan.waitingRemote) ready[link.id] = link;
     else batch.complete = false;
   }
 }

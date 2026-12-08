@@ -1,12 +1,91 @@
 import type {SyncSnapshot} from './store.ts';
-import type {Conflict, Manifest, SyncState} from './state.ts';
-import type {BookLink, SongLink} from '../core/sync-model.ts';
+import type {Conflict, Manifest, SetlistDecision, SongDecision, SyncState} from './state.ts';
+import type {BookLink, FileValue, SongLink, UploadIntent, UploadResult} from '../core/sync-model.ts';
 import type {SyncSession} from './session.ts';
-import {ownSong, setlistPath, songLocation} from './model.ts';
-import {adoptSetlistFile} from './setlists.ts';
+import {ownSong, setlistPath, songLocation, type Choice} from './model.ts';
+import {adoptSetlistFile, setlistPlan} from './setlists.ts';
+import {songPlan} from './song-plan.ts';
 
 /** En kobling slik den felles koden leser den: sangens eller setlistens. */
 export type FileLink = {id: string; songbookId: string; fileId?: string; path: string};
+/** Et element på enheten: en sang eller en setliste. */
+type FileItem = {id: string; songbookId: string};
+/** Brukerens valg i konfliktdialogen for en fil. */
+export type FileDecision = SongDecision | SetlistDecision;
+/** Ett lag i filen som sammenlignes for seg (F1 a): sangens innhold og persondata, setlistens innhold. */
+interface Layer {
+  name: string;
+  local: unknown;
+  remote: unknown;
+  base: unknown;
+}
+/** Det en lest fil gir planen: elementet i filen (F1 b), og for sanger personfilen (F1 c). */
+interface FileRead {
+  remote: FileItem;
+  person?: unknown;
+}
+/** Det som er felles for alle filtypene, slik planen ser det (#176). */
+export interface PlanContext {
+  link: FileLink;
+  local: (FileItem & Record<string, unknown>) | undefined;
+  content: FileValue | null;
+  read: FileRead | null;
+  basis: unknown;
+  layers: Layer[];
+}
+/** Planen for én fil: valget for hvert lag, det valgte elementet og opplastingen av innholdet. */
+export interface FilePlan {
+  link: FileLink;
+  local: PlanContext['local'];
+  basis: unknown;
+  content: FileValue | null;
+  read: FileRead | null;
+  choices: Choice[];
+  chosen: FileItem;
+  waitingRemote: boolean;
+  apply: boolean;
+  contentIntent?: UploadIntent;
+  intents?: UploadIntent[];
+  [extra: string]: unknown;
+}
+/**
+ * Det filtypen bidrar med i planen og lagringen (trinn 15 og 18): formatet, lagene som sammenlignes,
+ * konfliktpostens form, hvor posten og grunnlaget ligger, og det bare sanger har.
+ */
+export interface PlanHooks {
+  /** Elementet i filen, eller undefined når filen ikke kan leses som filtypen. */
+  read(s: SyncSession, link: FileLink, content: FileValue, fresh: boolean): Promise<FileRead | undefined>;
+  layers(s: SyncSession, context: PlanContext): Layer[];
+  /** Versjonene konfliktposten viste, er de samme nå (#134). */
+  shows(conflict: FileDecision['conflict'], context: PlanContext): boolean;
+  /** Konfliktposten for laget, i formen posten har. */
+  post(s: SyncSession, layer: string, context: PlanContext): Conflict | undefined;
+  /** Det valgte elementet, og det sanger legger til: persondata, originalen og valget «kopi». */
+  choose(
+    s: SyncSession,
+    context: PlanContext & {choices: Choice[]; decisions: (FileDecision | undefined)[]; chosen: FileItem},
+  ): Promise<{chosen: FileItem; base?: unknown; [extra: string]: unknown}>;
+  /** Teksten i filen for elementet. */
+  text(item: FileItem): string;
+  /** Reservasjonen for filen, i formen filtypen har. */
+  reserve(link: FileLink): never;
+  /** Det sanger laster opp når innholdet er på plass: persondata og originalen. */
+  finish?(s: SyncSession, plan: FilePlan): Promise<{intents: UploadIntent[]; [extra: string]: unknown}>;
+  /** Lagrer grunnlaget for elementet slik det lagres på enheten. Svarer false når filen venter. */
+  store(s: SyncSession, plan: FilePlan, results: Map<string, UploadResult>, item: FileItem): boolean;
+  /** Det sanger lagrer sammen med elementet: persondata. */
+  saved?(plan: FilePlan): Parameters<SyncSession['save']>[0];
+  /** Elementet er som grunnlaget sier, og det bare sanger har, er på plass. */
+  unchanged(s: SyncSession, item: FileItem, link: FileLink, base: never): boolean;
+  /** Filens rev i grunnlaget. */
+  rev(base: never): string;
+  /** Teksten i filen ved grunnlagets rev, så den ikke lastes ned på nytt. */
+  baseText(base: never, id: string): string | undefined;
+  /** Det bare sanger har i Dropbox, er som grunnlaget sier. */
+  settled?(s: SyncSession, link: FileLink, base: never): boolean;
+  /** Mappen filen skal ligge direkte i. */
+  destination(s: SyncSession, link: FileLink, books: Manifest['books']): string;
+}
 
 /**
  * Beskrivelsen av en filtype i synken. Sanger og setlister synkes likt (#152); den felles koden spør
@@ -58,6 +137,8 @@ export interface FileKind {
   ): Promise<FileLink | undefined>;
   /** Glemmer det bare sanger har: originalen og opplastingsjobbene. */
   forgetOwn?(state: SyncState, id: string): void;
+  /** Planen og lagringen (#176). */
+  plan: PlanHooks;
 }
 
 export const songKind: FileKind = {
@@ -94,6 +175,10 @@ export const songKind: FileKind = {
     delete state.originals?.[id];
     for (const [key, job] of Object.entries(state.uploads ?? {})) if (job.songId === id) delete state.uploads![key];
   },
+  // Read when used: the plan and the kinds import each other.
+  get plan() {
+    return songPlan;
+  },
 };
 
 /** En `.setlist`-fil direkte i en sangboks Private, med sangbokens sti. */
@@ -102,7 +187,7 @@ const setlistPathParts = /^(\/Songbooks\/[^/]+)\/Private\/[^/]+\.setlist$/i;
 /** Nøkkelen setlistens valg i konfliktdialogen lagres under i `decisions` (#134). */
 export const setlistDecision = (id: string) => `${id}:setlist`;
 
-const setlistKind: FileKind = {
+export const setlistKind: FileKind = {
   field: 'setlists',
   deletedField: 'deletedSetlists',
   removeField: 'deleteSetlists',
@@ -124,6 +209,9 @@ const setlistKind: FileKind = {
   own: () => true,
   extra: () => ({}),
   adopt: (s, file, book, library) => adoptSetlistFile(s, file, book, library),
+  get plan() {
+    return setlistPlan;
+  },
 };
 
 export const fileKinds = [songKind, setlistKind];
