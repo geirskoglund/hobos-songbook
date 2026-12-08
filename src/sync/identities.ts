@@ -225,7 +225,8 @@ export function syncIdentities(source: SyncSnapshot) {
       );
       if (!winner) continue;
       for (const local of source.songbooks) if (wireId('books', local.id) === id) bind('books', local.id, winner.id);
-      for (const link of Object.values(state.reservations)) if (link.songbookId === id) link.songbookId = winner.id;
+      for (const kind of fileKinds)
+        for (const record of kind.bookRecords(state)) if (record.songbookId === id) record.songbookId = winner.id;
       delete state.folders[id];
       state.folders[winner.id] = {...winner};
       changed = true;

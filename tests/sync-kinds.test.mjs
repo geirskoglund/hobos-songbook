@@ -4,7 +4,10 @@ import {fixture, song} from './sync-fixture.mjs';
 import {syncEngine} from '../src/sync/engine.ts';
 import {RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {mergeManifest} from '../src/sync/model.ts';
-import {emptyManifest} from '../src/sync/state.ts';
+import {emptyManifest, newSyncState} from '../src/sync/state.ts';
+import {syncIdentities} from '../src/sync/identities.ts';
+import {emptyJournal} from '../src/core/sync-model.ts';
+import {fileKinds} from '../src/sync/kinds.ts';
 import {creationQueue} from '../src/sync/creations.ts';
 import {trashFiles} from '../src/sync/removals.ts';
 
@@ -426,3 +429,41 @@ test('F1 trinn 23: a song file the library links to a living song is not moved t
     [['id:one', '/Songbooks/Standard/Deleted/en.cho']],
   );
 });
+
+// #174 6: når en annen enhet har publisert sangbokmappen med en egen ID, byttes sangbokens ID på enheten,
+// og sangboken filene hører til, rettes likt for begge filtyper: sangenes reservasjoner og setlistenes
+// grunnlag.
+for (const field of ['songs', 'setlists'])
+  test(`#174 6: a songbook another device published first with its own ID gives this device's ${field === 'songs' ? 'song' : 'setlist'} file that ID`, () => {
+    const state = newSyncState('account'),
+      folder = {name: 'Band', path: '/Songbooks/Band', folderId: 'id:band'};
+    state.folders.band = {id: 'band', ...folder};
+    if (field === 'songs')
+      state.reservations.mine = {
+        id: 'mine',
+        songbookId: 'band',
+        origin: {kind: 'local', filename: 'min.txt', importedAt: '2026-01-01'},
+        path: '/Songbooks/Band/Private/min.cho',
+        fileId: 'id:mine',
+      };
+    else {
+      state.setlistReservations = {
+        mine: {id: 'mine', path: '/Songbooks/Band/Private/Øving.setlist', fileId: 'id:mine'},
+      };
+      state.setlistBases = {mine: {rev: '1', content: {name: 'Øving', createdAt: 1, songbookId: 'band', items: []}}};
+    }
+    const source = {
+      songs: [],
+      songbooks: [{id: 'band', name: 'Band'}],
+      personal: [],
+      setlists: [],
+      journal: emptyJournal(),
+      state,
+    };
+    const remote = emptyManifest();
+    remote.books.theirs = {id: 'theirs', ...folder};
+    assert.equal(syncIdentities(source).reconcile(remote), true);
+    assert.equal(syncIdentities(source).wireId('books', 'band'), 'theirs');
+    const kind = fileKinds.find(kind => kind.field === field);
+    assert.equal(kind.reserved(state).mine.songbookId, 'theirs');
+  });
