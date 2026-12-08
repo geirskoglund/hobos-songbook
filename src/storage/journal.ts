@@ -1,15 +1,11 @@
 import {emptyJournal, type LocalJournal} from '../core/sync-model.ts';
 import {journalKey} from '../core/paths.ts';
 /**
- * Called inside every local data-write transaction: the outbox cannot miss a committed write.
- * `notify: false` leaves the sync request to the caller, and does not count as a song edit in an
- * open song session. Setlists ask for sync when the user leaves Rediger (#125).
+ * Called inside every local data-write transaction: the outbox cannot miss a committed write. The
+ * write counts as an edit in the open file's session, and the sync is told when it is committed, for
+ * songs and setlists alike (#180).
  */
-export function trackLocal(
-  tx: IDBTransaction,
-  change?: (journal: LocalJournal) => void,
-  {notify = true}: {notify?: boolean} = {},
-) {
+export function trackLocal(tx: IDBTransaction, change?: (journal: LocalJournal) => void) {
   const store = tx.objectStore('sync'),
     read = store.get(journalKey);
   read.onsuccess = () => {
@@ -19,14 +15,13 @@ export function trackLocal(
       return;
     }
     journal.generation++;
-    if (notify) for (const session of Object.values(journal.sessions)) session.edited = true;
+    for (const session of Object.values(journal.sessions)) session.edited = true;
     change?.(journal);
     store.put(journal);
   };
-  if (notify)
-    tx.addEventListener('complete', () => {
-      document.dispatchEvent(new Event('library-local-change'));
-    });
+  tx.addEventListener('complete', () => {
+    document.dispatchEvent(new Event('library-local-change'));
+  });
 }
 
 /** Fører en sang eller setliste slettet på enheten i slettejournalen for innhold (#179). */

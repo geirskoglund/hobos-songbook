@@ -942,7 +942,7 @@ for (const mode of ['deleted', 'Shared', 'Originals', 'rename'])
     }
   });
 
-test('#123: a sync that removes a song while a setlist row is dragged keeps the move and the row', async ({
+test('#123: a sync under way when a setlist is opened waits while a row is dragged, and the song it removes keeps its row and the move', async ({
   page,
   context,
 }) => {
@@ -984,14 +984,21 @@ test('#123: a sync that removes a song while a setlist row is dragged keeps the 
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - height * 1.3, {steps: 8});
     await expect(rows.nth(1)).toHaveClass(/row-dragging/);
     release();
-    // The sync finishes and removes the song while the row is still held.
-    await expect.poll(async () => (await savedSongs(page)).length).toBe(1);
-    await expect(page.locator('#header-sync-status')).not.toHaveText('Synkroniserer…');
+    // #180: the sync waits while the setlist is open, as while a song is open.
+    await page.waitForTimeout(500);
+    expect(await savedSongs(page)).toHaveLength(2);
     await expect(rows.nth(1)).toHaveClass(/row-dragging/);
     await page.mouse.up();
     await expect(page.locator('#setlist-items')).not.toHaveClass(/list-dragging/);
     await expect(rows.locator('.row-title')).toHaveText(['Beta', 'Alpha']);
-    // The missing song keeps its row, shown again after the drop.
+    // Leaving the setlist lets the sync finish, and it removes the song.
+    await page.locator('#back').click();
+    await expect.poll(async () => (await savedSongs(page)).length).toBe(1);
+    await expect(page.locator('#header-sync-status')).not.toHaveText('Synkroniserer…');
+    await page.locator('#setlist-list .row-choice').click();
+    await page.locator('#setlist-mode').click();
+    await expect(rows.locator('.row-title')).toHaveText(['Beta', 'Alpha']);
+    // The missing song keeps its row.
     await expect(rows.nth(1).locator('.row-handle')).toHaveAccessibleName('Flytt Alpha, plass 2 av 2');
   } finally {
     release();

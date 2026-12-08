@@ -272,7 +272,7 @@ export function songStorage(namespace: string) {
           store = tx.objectStore('setlists');
         // A deleted setlist is remembered in the journal, so the sync gives it a deletion mark (#179).
         const deleted = !create && normalized === undefined;
-        trackLocal(tx, deleted ? journal => rememberDeleted(journal, 'setlists', id) : undefined, {notify: false});
+        trackLocal(tx, deleted ? journal => rememberDeleted(journal, 'setlists', id) : undefined);
         const request = create ? store.getAll() : store.get(id),
           book = create ? tx.objectStore('songbooks').get(create.songbookId) : undefined;
         if (book)
@@ -340,7 +340,7 @@ export function songStorage(namespace: string) {
         const tx = db.transaction(['setlists', 'sync'], 'readwrite'),
           store = tx.objectStore('setlists'),
           request = store.get(id);
-        trackLocal(tx, undefined, {notify: false});
+        trackLocal(tx);
         request.onsuccess = () => {
           try {
             const current = request.result as StoredSetlist | undefined;

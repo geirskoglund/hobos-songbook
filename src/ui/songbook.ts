@@ -13,6 +13,7 @@ import {
 import {songStorage} from '../storage/songs.ts';
 import {startSetlists} from './setlists.ts';
 import {syncController} from '../sync/controller.ts';
+import {openFiles} from './open-files.ts';
 import {syncPage} from './sync.ts';
 import {startSongbooks} from './songbooks.ts';
 import {publicationPage} from './publication.ts';
@@ -70,7 +71,7 @@ export function startSongbook() {
     refreshBooks: library.refresh,
     chooseTarget: bookManager.chooseTarget,
     show: item => showEntry(item),
-    synchronize: () => cloud.localChanged(),
+    files: () => files,
   });
   const entryPage = setlistEntryPage();
   /**
@@ -102,7 +103,8 @@ export function startSongbook() {
   }
   setlistSwipe({active: showingFromSetlist, step});
   let pendingUpdateView = takeUpdateView(__APP_ENV__.namespace);
-  const restoredSongId = pendingUpdateView?.songId ?? null;
+  /** Filen, sang eller setliste, som var åpen før oppdateringen. */
+  const restoredId = pendingUpdateView?.songId ?? pendingUpdateView?.setlistId ?? null;
   const originalScrollRestoration = history.scrollRestoration;
   const app = byId('app');
   if (pendingUpdateView) {
@@ -115,7 +117,7 @@ export function startSongbook() {
     void navigate(page);
   });
   const cloud = syncController(storage, {
-    busy: () => songPage.busy() || importer.importing(),
+    busy: () => files.busy() || songPage.busy() || importer.importing(),
     downloaded: library.refresh,
     notify: updateDropbox,
     connected: () => {
@@ -134,11 +136,12 @@ export function startSongbook() {
       await bookManager.copyShare(consent.bookId, consent.authorized);
     },
   });
+  const files = openFiles(cloud);
   document.addEventListener('library-local-change', cloud.localChanged);
   window.addEventListener('online', cloud.online);
   window.addEventListener('offline', cloud.offline);
   window.addEventListener('storage', event => cloud.storageChanged(event.key));
-  const songPage = startSongPage(storage, library, bookManager, cloud, nav, {
+  const songPage = startSongPage(storage, library, bookManager, cloud, files, nav, {
     settingsRestored: view => (settingsReturn = view),
   });
   const importer = startSongImport(storage, library, bookManager, {
@@ -314,7 +317,7 @@ export function startSongbook() {
   byId('back').addEventListener('click', () => void back());
   showPage('library');
   nav.publicationAvailable(Boolean(cloud.account()));
-  void load().then(() => cloud.start(songPage.activeId() === restoredSongId ? restoredSongId : null));
+  void load().then(() => cloud.start(files.activeId() === restoredId ? restoredId : null));
   return {
     beforeUpdateReload: async (focusId: string | null) => {
       await setlists.beforeUpdate();

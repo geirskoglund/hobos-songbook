@@ -11,6 +11,7 @@ import {contextMenu, floatingAction, listRow, songbookFilter, songCount} from '.
 import {currentPage, setSetlistPlay, showPage} from './layout.ts';
 import {setlistPage} from './setlist-page.ts';
 import {captureView, focusUpdateView, restoreUpdateView, type SetlistView, type UpdateView} from './update-view.ts';
+import type {OpenFiles} from './open-files.ts';
 
 /**
  * Setlisteoversikten. Sangbokfilteret (D09) deler lagret valg med Sanger og Publisering, og en ny
@@ -43,8 +44,8 @@ export function startSetlists(
     ) => void;
     /** #119 F25: viser elementet i sangvisningen eller på elementsiden. */
     show: (item: SetlistItem) => Promise<void>;
-    /** #119 F29: ber om synkronisering av endrede setlister. */
-    synchronize: () => void;
+    /** Den åpne filen og redigeringsøkten, felles med sangene (#180). */
+    files: () => OpenFiles;
   },
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -74,8 +75,29 @@ export function startSetlists(
       draw();
     },
     open: item => void play(item),
-    synchronize: options.synchronize,
+    files: options.files,
   });
+  /**
+   * Endre info og Slett endrer setlisten fra oversikten. Setlisten er åpen for redigering mens den
+   * lagres, i samme redigeringsøkt som en åpen sang (#180).
+   */
+  async function editing<T>(id: string, work: () => Promise<T>): Promise<T> {
+    // Synken venter fra nå; lagringen venter ikke på at pausen er skrevet.
+    const files = options.files(),
+      opened = files.open('overview', id);
+    let changed = false;
+    try {
+      const result = await work();
+      changed = true;
+      return result;
+    } finally {
+      // Økten avsluttes når lagringen har svart; en feil i synkpausen hindrer ikke lagringen.
+      void opened
+        .then(() => (changed ? files.changed('overview') : undefined))
+        .finally(() => files.close('overview'))
+        .catch(() => {});
+    }
+  }
   async function play(item: SetlistItem) {
     playing = item.id;
     setSetlistPlay(true);
@@ -97,7 +119,7 @@ export function startSetlists(
     selected = id;
     // #119 F02: en tom setliste åpner i Rediger, også en som finnes fra før.
     const setlist = items.find(item => item.id === id)!;
-    detail.show(setlist, !setlist.items.length, newlyCreated);
+    detail.show(setlist, !setlist.items.length);
     showPage('setlist');
     query('setlist-title').focus({preventScroll: true});
     window.scrollTo(0, 0);
@@ -199,15 +221,15 @@ export function startSetlists(
       opener,
       validate: setlistName,
       save: async name => {
-        const saved = item ? await storage.renameSetlist(id, name) : await create(id, name, songbookId!);
+        const saved = item
+          ? await editing(id, () => storage.renameSetlist(id, name))
+          : await create(id, name, songbookId!);
         items = [...items.filter(current => current.id !== id), saved!];
         // Som for sanger viser filteret boken den nye setlisten ble opprettet i.
         if (!item && options.selected() !== saved!.songbookId) options.select(saved!.songbookId);
         else draw();
       },
       saved: () => {
-        // Endre info i oversikten lastes opp med en gang; en ny setliste når brukeren går ut av den.
-        if (item) options.synchronize();
         if (item) query(`setlist-menu-${id}`).focus({preventScroll: true});
         else openSetlist(id, true);
       },
@@ -265,8 +287,7 @@ export function startSetlists(
       });
       writing = (async () => {
         try {
-          await storage.deleteSetlist(item.id);
-          options.synchronize();
+          await editing(item.id, () => storage.deleteSetlist(item.id));
           // The index counts the visible rows, which the book filter may limit.
           const rows = [...list.querySelectorAll<HTMLButtonElement>('.row-choice')],
             index = rows.findIndex(row => row.dataset.setlistId === item.id);

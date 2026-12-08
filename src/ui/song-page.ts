@@ -19,6 +19,7 @@ import {newSong} from '../domain/original.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {songStorage} from '../storage/songs.ts';
 import type {syncController} from '../sync/controller.ts';
+import type {OpenFiles} from './open-files.ts';
 
 /**
  * Sangsiden: den åpne sangen, visningen av den og redigeringsløpet (Rediger/Visning, Råtekst,
@@ -29,6 +30,7 @@ export function startSongPage(
   library: SongLibrary,
   books: ReturnType<typeof startSongbooks>,
   cloud: ReturnType<typeof syncController>,
+  files: OpenFiles,
   nav: ReturnType<typeof navigation>,
   options: {
     /** Visningen som Tilbake fra Innstillinger skal gå til, hentet fra en gjenopprettet visning. */
@@ -98,8 +100,8 @@ export function startSongPage(
   function changed(source = false) {
     sessionEdited = true;
     if (active)
-      void cloud
-        .begin(active.id, true)
+      void files
+        .changed('song')
         .catch(error => notify(error instanceof Error ? error.message : 'Synkpausen kunne ikke lagres.', true));
     const state = session!.personal,
       key = JSON.stringify([state.capo, state.chordGrid]);
@@ -201,7 +203,7 @@ export function startSongPage(
   async function openSong(song: Song, resume?: UpdateView, draft = false) {
     openingSong = true;
     try {
-      if (active?.id !== song.id) await cloud.begin(song.id, sessionEdited || Boolean(editing));
+      if (active?.id !== song.id) await files.open('song', song.id, sessionEdited || Boolean(editing));
     } catch (error) {
       openingSong = false;
       notify(error instanceof Error ? error.message : 'Kunne ikke pause synkronisering.', true);
@@ -218,7 +220,7 @@ export function startSongPage(
           ? session.personal
           : ((await storage.personal(song.id)) ?? {songId: song.id, chorus: {}, version: 3});
     } catch (error) {
-      await cloud.end(false);
+      await files.close('song');
       notify(error instanceof Error ? error.message : 'Kunne ikke hente personlig tilstand.', true);
       return;
     }
@@ -288,7 +290,6 @@ export function startSongPage(
   }
   async function resetSong() {
     await Promise.all(chorusWrites);
-    const edited = sessionEdited;
     sessionEdited = false;
     cancelAnimationFrame(renderFrame);
     renderFrame = 0;
@@ -304,7 +305,7 @@ export function startSongPage(
     active = null;
     notify('');
     saver.hideRetry();
-    await cloud.end(edited);
+    await files.close('song');
   }
   return {
     editButton: editMenu,
