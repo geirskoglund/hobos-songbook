@@ -139,3 +139,45 @@ test('F1 trinn 10: a local setlist link in a deleted songbook keeps the book Dro
   sides.remote.setlists = {sl: {...link, songbookId: 'gamma', path: '/Songbooks/Gamma/Private/Øving.setlist'}};
   assert.equal(mergeManifest(sides.base, sides.local, sides.remote).setlists.sl.songbookId, 'gamma');
 });
+
+// Sangenes motstykke til «#134 funn 3» og «#134 funn 4»: svaret går bare til sangen konflikten gjelder
+// (trinn 0 i `run`), også når den andre sangens fil ikke kan leses i kjøringen.
+test('F1 trinn 0: the answer for one song goes only to that song, also when the other song in conflict cannot be read', async () => {
+  const f = fixture();
+  f.change(d => {
+    d.songs.push(song('two'));
+    d.personal.push({songId: 'two', version: 3, chorus: {}, capo: 2});
+  });
+  await f.run(true);
+  for (const id of ['one', 'two']) {
+    const link = f.data.state.manifest.songs[id],
+      content = await f.files.read(link.path);
+    await f.files.write(link.path, `{t: Sky ${id}}\nSky`, content.rev);
+  }
+  f.change(d => d.songs.forEach(x => (x.original = `{t: Lokal ${x.id}}\nLokal`)));
+  let state = await f.run(true);
+  assert.deepEqual(state.conflicts.map(c => c.songId).sort(), ['one', 'two']);
+  const conflict = structuredClone(state.conflicts.find(c => c.songId === 'one')),
+    other = structuredClone(state.conflicts.find(c => c.songId === 'two')),
+    two = f.data.state.manifest.songs.two,
+    otherFile = await f.files.read(two.path);
+  // The answer for one; the other song's file is first unreadable in the run, then readable again.
+  const read = f.files.read;
+  f.files.read = async path => {
+    if (path === two.fileId || path === two.path) throw Error('ulesbar');
+    return read(path);
+  };
+  state = await f.run(true, {conflict, choice: 'local'});
+  assert.deepEqual(state.decisions, {});
+  f.files.read = read;
+  state = await f.run(true);
+  assert.equal(f.data.songs.find(x => x.id === 'one').original, '{t: Lokal one}\nLokal');
+  assert.equal(f.data.songs.find(x => x.id === 'two').original, '{t: Lokal two}\nLokal');
+  assert.equal((await f.files.read(f.data.state.manifest.songs.one.path)).text, '{t: Lokal one}\nLokal');
+  assert.equal((await f.files.read(two.path)).rev, otherFile.rev);
+  assert.deepEqual(
+    state.conflicts.map(c => ({...c, generation: 0})),
+    [{...other, generation: 0}],
+  );
+  assert.deepEqual(state.decisions, {});
+});
