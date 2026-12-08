@@ -45,12 +45,16 @@ export function hasLocalWork(s: SyncSession) {
     return true;
   // Content added to a songbook deleted without a current target joins its post (#173).
   const posts = s.state.conflicts.flatMap(conflict => (conflict.kind === 'deleted-book' ? [conflict] : []));
-  const unlisted = (field: 'songs' | 'setlists', item: {id: string; songbookId: string}) =>
-    awaitsChoice(s.state.manifest, item.songbookId) &&
-    !posts.some(post => post.songbookId === item.songbookId && post[field].includes(item.id));
   if (
-    s.snapshot.songs.some(song => unlisted('songs', song)) ||
-    s.snapshot.setlists.some(setlist => unlisted('setlists', setlist))
+    fileKinds.some(kind =>
+      kind
+        .items(s.snapshot)
+        .some(
+          item =>
+            awaitsChoice(s.state.manifest, item.songbookId) &&
+            !posts.some(post => post.songbookId === item.songbookId && post[kind.field].includes(item.id)),
+        ),
+    )
   )
     return true;
   for (const book of s.snapshot.songbooks) {
@@ -61,11 +65,17 @@ export function hasLocalWork(s: SyncSession) {
   for (const book of Object.values(s.snapshot.journal.deletedBooks))
     if (!s.state.manifest.books[book.id]?.deleted) return true;
   // Every item synced as its own file, of every file kind (#176): new or changed here, or with a link
-  // the library does not have. A file this device has reserved whose item is gone, is a deletion.
+  // the library does not have. An item deleted here, in the journal, whose file this device has
+  // reserved and which has no deletion mark yet, is a deletion (#179); a link without content is not.
   for (const kind of fileKinds) {
     const items = kind.items(s.snapshot),
       here = new Set(items.map(item => item.id));
-    if (Object.values(kind.reservations(s.state)).some(reservation => !here.has(reservation.id))) return true;
+    if (
+      (s.snapshot.journal.deleted?.[kind.field] ?? []).some(
+        id => !here.has(id) && kind.reservations(s.state)[id] && !s.state.manifest[kind.deletedField]?.[id],
+      )
+    )
+      return true;
     for (const item of items.filter(kind.own)) {
       if (
         s.state.manifest[kind.deletedField]?.[item.id] ||

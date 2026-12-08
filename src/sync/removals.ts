@@ -214,20 +214,82 @@ export async function answerChoice(
     snapshot[kind.field] = snapshot[kind.field].filter(item => !local.includes(item.id));
   await s.save(Object.fromEntries(removed.map(({kind, local}) => [kind.removeField, local])));
 }
-export function removedChanges(s: SyncSession, remote: Manifest) {
-  const removed = Object.keys(remote.deletedSongs ?? {}),
-    books = Object.values(remote.books)
-      .filter(b => b.deleted)
-      .map(b => b.id);
-  for (const id of removed) {
-    delete s.state.bases[id];
-    delete s.state.reservations[id];
-    delete s.state.reservations[`copy:${id}`];
-    delete s.state.originals?.[id];
-    delete s.state.held?.[id];
-    delete s.state.decisions[`${id}:content`];
-    delete s.state.decisions[`${id}:personal`];
+/** Sangbøkene med mappene slik de heter i Dropbox nå. */
+export const currentBooks = (s: SyncSession, library: Manifest) =>
+  Object.values(library.books).flatMap(book =>
+    book.folderId ? [{...book, path: s.index.find(book.folderId)?.path ?? book.path}] : [],
+  );
+/**
+ * Glemmer elementet på enheten, likt for alle filtyper: filen det reserverte, grunnlaget, konfliktposten
+ * og valget i konfliktdialogen, og det bare sanger har (F1 c).
+ */
+function forget(s: SyncSession, kind: FileKind, id: string) {
+  delete kind.reservations(s.state)[id];
+  delete kind.bases(s.state)[id];
+  delete s.state.held?.[id];
+  for (const key of kind.decisions(id)) delete s.state.decisions[key];
+  s.state.conflicts = s.state.conflicts.filter(conflict => kind.conflict(conflict) !== id);
+  kind.forgetDeleted?.(s.state, id);
+}
+/**
+ * Sanger og setlister slettet på enheten (#167, #179), likt for alle filtyper: et element i
+ * slettejournalen som enheten har reservert en fil for, får slettemerke i biblioteket før det skrives,
+ * med filen og sangboken det var koblet til, og koblingen går ut. Bare journalen sier at brukeren har
+ * slettet noe: en kobling uten innhold på enheten (ikke hentet ennå) er ingen sletting. Et element som
+ * aldri ble lastet opp, etterlater ingenting: køen forkaster opplastingen og filen i mellomlageret
+ * (#177); et tapt svar er alt tatt fra journalen. En fil biblioteket har koblet til et annet element, er
+ * ikke dette elementets og får ikke merket.
+ */
+export async function markDeletedHere(s: SyncSession, remote: Manifest) {
+  if (!s.state.remote) return;
+  let changed = false;
+  for (const kind of fileKinds) {
+    const here = new Set(kind.items(s.snapshot).map(item => item.id));
+    for (const id of s.snapshot.journal.deleted?.[kind.field] ?? []) {
+      if (here.has(id) || remote[kind.deletedField]?.[id] || !kind.reservations(s.state)[id]) continue;
+      // Never uploaded: the upload is discarded with its staged file (#177). A file the queue finds
+      // placed after all is the item's file, and gets the mark.
+      if (!kind.reservations(s.state)[id].fileId) {
+        if (await s.uploads.discard(id)) {
+          for (const [key, job] of Object.entries(s.state.uploads ?? {}))
+            if (job.field === kind.field && job.songId === id) delete s.state.uploads![key];
+          forget(s, kind, id);
+          changed = true;
+          continue;
+        }
+        if (!kind.reservations(s.state)[id]?.fileId) continue;
+      }
+      const reservation = kind.reservations(s.state)[id],
+        fileId = reservation.fileId!;
+      if (Object.values(kind.links(remote)).some(link => link.fileId === fileId && link.id !== id)) {
+        forget(s, kind, id);
+        changed = true;
+        continue;
+      }
+      const place = filePlacement(reservation.path, currentBooks(s, remote)),
+        songbookId =
+          (kind.links(remote)[id] ?? kind.links(s.state.manifest)[id])?.songbookId ??
+          (place.kind === 'active' || place.kind === 'deleted'
+            ? place.book.id
+            : kind.reserved(s.state)[id]?.songbookId);
+      markDeleted(kind, remote, {id, fileId, songbookId});
+      changed = true;
+    }
   }
-  s.state.conflicts = s.state.conflicts.filter(c => !('songId' in c) || !removed.includes(c.songId));
-  return {deleteSongs: removed, deleteBooks: books};
+  if (changed) await s.save();
+}
+/**
+ * Synkroniser: sanger og setlister med slettemerke fjernes på enheten, også når de er endret her
+ * (#172), likt for alle filtyper (#179). Svarer med endringene som lagres sammen med sangbøkene.
+ */
+export function removeDeleted(s: SyncSession, merged: Manifest) {
+  const changes: Partial<Record<FileKind['removeField'], string[]>> = {},
+    snapshot = s.snapshot as unknown as Record<FileKind['field'], {id: string}[]>;
+  for (const kind of fileKinds) {
+    const removed = Object.keys(merged[kind.deletedField] ?? {});
+    for (const id of removed) forget(s, kind, id);
+    snapshot[kind.field] = snapshot[kind.field].filter(item => !merged[kind.deletedField]?.[item.id]);
+    changes[kind.removeField] = removed;
+  }
+  return changes;
 }

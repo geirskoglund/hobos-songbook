@@ -1160,7 +1160,14 @@ test('#147: a setlist in a songbook that is new to this device is fetched into t
 });
 
 // #148: sletting av setlister, og setlister i en sangbok som slettes.
-const deleteSetlist = (device, id = 'sl') => device.change(d => (d.setlists = d.setlists.filter(x => x.id !== id)));
+/** Remembers an item deleted here in the journal, as the storage does (#179). */
+const rememberDeleted = (journal, field, id) => ((journal.deleted ??= {})[field] ??= []).push(id);
+/** Deletes the setlist as the storage does: it goes, and the journal remembers it (#179). */
+const deleteSetlist = (device, id = 'sl') =>
+  device.change(d => {
+    d.setlists = d.setlists.filter(x => x.id !== id);
+    rememberDeleted(d.journal, 'setlists', id);
+  });
 
 const trashedPath = '/Songbooks/Standard/Deleted/Øving.setlist';
 /**
@@ -1267,6 +1274,136 @@ for (const reserved of [false, true])
     assert.equal((await library(f)).deletedSetlists, undefined);
     assert.equal(records(state)?.sl, undefined);
     assert.equal(state.pending, false);
+  });
+
+/** Deletes the song as the storage does: it goes with its personal layer, and the journal remembers it (#179). */
+const deleteSong = (device, id) =>
+  device.change(d => {
+    d.songs = d.songs.filter(x => x.id !== id);
+    d.personal = d.personal.filter(x => x.songId !== id);
+    rememberDeleted(d.journal, 'songs', id);
+  });
+/** The song files in the songbook folders. */
+const songFiles = f => [...f.entries.values()].filter(entry => /^\/Songbooks\/.*\.cho$/i.test(entry.path));
+
+for (const [when, interrupt] of [
+  [
+    'with only its path reserved',
+    f => {
+      const commitBatch = f.files.commitBatch;
+      f.files.commitBatch = async () => {
+        f.files.commitBatch = commitBatch;
+        throw lost();
+      };
+    },
+  ],
+  ['after its file was written to the staging folder, before it was placed', stopBeforePlacing],
+])
+  test(`#179 1b: a song never uploaded leaves nothing when it is deleted through the storage, ${when}`, async () => {
+    const f = await connected();
+    const before = songFiles(f).map(entry => entry.path);
+    f.change(d => {
+      d.songs.push({...song('two'), title: 'To', original: '{t: To}\n[C]To'});
+      d.personal.push({songId: 'two', version: 3, chorus: {}, capo: 1});
+    });
+    interrupt(f);
+    await f.run(false).catch(() => {});
+    assert.ok(f.data.state.reservations.two);
+    deleteSong(f, 'two');
+    const state = await retried(() => f.run(false));
+    assert.deepEqual(
+      songFiles(f).map(entry => entry.path),
+      before,
+    );
+    assert.deepEqual(staged(f), []);
+    assert.deepEqual(state.uploads ?? {}, {});
+    const index = await f.files.read('/.app/upload-index.json');
+    assert.deepEqual(index ? JSON.parse(index.text).entries : {}, {});
+    const value = await library(f);
+    assert.equal(value.songs.two, undefined);
+    assert.equal(value.deletedSongs?.two, undefined);
+    assert.equal(await f.files.read('/.app/songs/two.json'), null);
+    assert.equal(state.reservations.two, undefined);
+    assert.equal(state.pending, false);
+    // Nothing more to do.
+    f.calls.length = 0;
+    await f.run(false);
+    assert.equal(f.calls.length, 0);
+  });
+
+test('#179: a song deleted here under its local ID gets the deletion mark under the ID the library has for it', async () => {
+  const {a, b} = await twoDevices();
+  await syncOn(b, a);
+  assert.equal(b.data.state.bindings.songs['b-one'], 'one');
+  deleteSong(b, 'b-one');
+  await syncOn(b, a, false);
+  const value = await library(a);
+  assert.ok(value.deletedSongs?.one?.fileId);
+  assert.equal(value.deletedSongs['b-one'], undefined);
+});
+
+/**
+ * #179 3: an item this device has a link and a reserved file for, but no content (not fetched yet). A
+ * song gets it as the device takes a new file in: the reservation is written before the content is
+ * read, and here the read is interrupted. A setlist gets the same reservation as set up here.
+ */
+const unfetched = {
+  async songs(f) {
+    const path = '/Songbooks/Standard/Private/Hånd.cho',
+      file = await f.files.write(path, '{t: Hånd}\n[C]x', null);
+    const read = f.files.read;
+    f.files.read = async (...args) => {
+      const value = await read(...args);
+      if (value?.id === file.id) {
+        f.files.read = read;
+        throw new Error('avbrutt');
+      }
+      return value;
+    };
+    await f.run(true).catch(() => {});
+    f.files.read = read;
+    const [id] = Object.keys(f.data.state.reservations).filter(id => f.data.state.reservations[id].fileId === file.id);
+    assert.ok(id);
+    assert.ok(!f.data.songs.some(x => x.id === id));
+    return {id, file};
+  },
+  async setlists(f) {
+    const path = '/Songbooks/Standard/Private/Hånd.setlist',
+      file = await f.files.write(
+        path,
+        JSON.stringify({version: 1, ...setlist('hand', 'Hånd'), songbookId: undefined}),
+        null,
+      );
+    f.change(d => (d.state.setlistReservations.hand = {id: 'hand', path, fileId: file.id}));
+    return {id: 'hand', file};
+  },
+};
+for (const field of ['songs', 'setlists'])
+  test(`#179 3: a ${field === 'songs' ? 'song' : 'setlist'} with a link here and no content gets no deletion mark, and its file stays; one deleted here gets the mark`, async () => {
+    const f = await connected();
+    // One item of the kind is uploaded and then deleted here.
+    let deleted = 'one';
+    if (field === 'setlists') {
+      f.change(d => d.setlists.push(setlist()));
+      await f.run(false);
+      deleted = 'sl';
+    }
+    const gone = await f.files.read(field === 'songs' ? f.data.state.reservations.one.fileId : uploadedPath);
+    const {id, file} = await unfetched[field](f);
+    const deletedField = field === 'songs' ? 'deletedSongs' : 'deletedSetlists';
+    if (field === 'songs') deleteSong(f, deleted);
+    else deleteSetlist(f, deleted);
+    for (const manual of [false, true]) {
+      await retried(() => f.run(manual));
+      const value = await library(f);
+      assert.equal(value[deletedField]?.[id], undefined);
+      assert.equal(f.entries.get(file.path.toLowerCase())?.id, file.id);
+      assert.equal(value[deletedField]?.[deleted]?.fileId, gone.id);
+    }
+    // Nothing more to do on an automatic run: the item without content is no deletion.
+    f.calls.length = 0;
+    await f.run(false);
+    assert.equal(f.calls.length, 0);
   });
 
 /**
@@ -3020,10 +3157,10 @@ async function interruptedChoice() {
 for (const where of ['B', 'A'])
   test(`#134 funn 1: a stored choice goes when the setlist is deleted on ${where} before it is carried out`, async () => {
     const {a, b} = await interruptedChoice();
-    if (where === 'B') b.change(d => (d.setlists = []));
+    if (where === 'B') deleteSetlist(b);
     else {
       await a.run(true);
-      a.change(d => (d.setlists = []));
+      deleteSetlist(a);
       await a.run(false);
     }
     const state = await runOn(b, a);
@@ -3136,7 +3273,10 @@ test('#172 10: a deleted setlist whose reserved path holds a file outside a Priv
   const f = await connected();
   const path = '/Songbooks/Standard/Originals/Gammel.setlist',
     file = await f.files.write(path, JSON.stringify({version: 1, ...setlist(), songbookId: undefined}), null);
-  f.change(d => storeRecords(d.state, {sl: {path}}));
+  f.change(d => {
+    storeRecords(d.state, {sl: {path}});
+    rememberDeleted(d.journal, 'setlists', 'sl');
+  });
   const state = await f.run(false);
   assert.equal((await library(f)).deletedSetlists, undefined);
   assert.equal(f.entries.get(path.toLowerCase())?.id, file.id);

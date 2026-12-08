@@ -203,6 +203,11 @@ export interface LocalJournal {
   generation: number;
   recoveryRequired?: boolean;
   deletedBooks: Record<string, DeletedBook>;
+  /**
+   * Sangene og setlistene slettet på enheten (#179), etter filtypens felt. Synken setter slettemerke
+   * bare for disse: en kobling uten innhold på enheten er ikke en sletting.
+   */
+  deleted?: Partial<Record<'songs' | 'setlists', string[]>>;
   sessions: Record<string, {songId: string; edited: boolean}>;
 }
 export const emptyJournal = (): LocalJournal => ({

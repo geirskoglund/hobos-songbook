@@ -2,11 +2,11 @@ import type {Setlist} from '../domain/setlist.ts';
 import type {MoveEntry, RemoteEntry, SetlistLink} from '../core/sync-model.ts';
 import {same, songLocation, validId} from './model.ts';
 import {pathKey} from './remote.ts';
-import {filePlacement} from './removals.ts';
+import {currentBooks, filePlacement} from './removals.ts';
 import {numberedPath, setlistFilename} from './filenames.ts';
 import type {Manifest, SetlistConflict, SetlistContent, SyncState} from './state.ts';
 import type {SyncSession} from './session.ts';
-import {fileKinds, setlistDecision, setlistKind, type PlanHooks} from './kinds.ts';
+import {fileKinds, setlistDecision, type PlanHooks} from './kinds.ts';
 import {bookFolder} from './song-plan.ts';
 
 /**
@@ -154,12 +154,6 @@ function placement(s: SyncSession, library: Manifest, path: string) {
   return filePlacement(`${parent(path)}/${setlistFilename('')}`, currentBooks(s, library));
 }
 
-/** Sangbøkene med mappene slik de heter i Dropbox nå. */
-const currentBooks = (s: SyncSession, library: Manifest) =>
-  Object.values(library.books).flatMap(book =>
-    book.folderId ? [{...book, path: s.index.find(book.folderId)?.path ?? book.path}] : [],
-  );
-
 /**
  * Sangboken filen til et slettemerke ligger i, når appen skal flytte den til bokens Deleted: en
  * setlistefil direkte i Private i en sangbok, aktiv eller slettet, og en sangfil direkte i Private
@@ -178,53 +172,6 @@ function trashSource(s: SyncSession, library: Manifest, entry: RemoteEntry, song
 /** Filen ligger direkte i Private i en sangbok, aktiv eller slettet. */
 const inPrivate = (s: SyncSession, library: Manifest, path: string) =>
   ['active', 'deleted'].includes(placement(s, library, path).kind);
-
-/**
- * Setlister slettet på enheten (#167): setlisten får slettemerke i biblioteket før det skrives, med
- * filen og sangboken den var koblet til, og koblingen går ut. Filen flyttes til sangbokens Deleted
- * etter skrivingen (trashFiles). En setliste som aldri ble lastet opp, etterlater ingenting: køen
- * forkaster opplastingen og filen i mellomlageret (#177); et tapt svar er alt tatt fra journalen. En
- * fil biblioteket har koblet til en annen setliste, er ikke denne setlistens og får ikke merket.
- */
-export async function markDeletedSetlists(s: SyncSession, remote: Manifest) {
-  if (!s.state.remote) return;
-  const records = setlistRecords(s.state),
-    local = new Set(s.snapshot.setlists.map(setlist => setlist.id));
-  let changed = false;
-  for (const [id, record] of Object.entries(records)) {
-    if (local.has(id) || remote.deletedSetlists?.[id]) continue;
-    // Never uploaded: the upload is discarded with its staged file, as for songs (#177). A file the
-    // queue finds placed after all is the setlist's file, and gets the mark.
-    if (!record.fileId) {
-      if (await s.uploads.discard(id)) {
-        for (const [key, job] of Object.entries(s.state.uploads ?? {}))
-          if (job.field === setlistKind.field && job.songId === id) delete s.state.uploads![key];
-        dropRecord(s.state, id);
-        dropConflict(s, id);
-        changed = true;
-        continue;
-      }
-      Object.assign(record, setlistRecords(s.state)[id]);
-      if (!record.fileId) continue;
-    }
-    const fileId = record.fileId;
-    if (Object.values(remote.setlists ?? {}).some(link => link.fileId === fileId && link.id !== id)) {
-      dropRecord(s.state, id);
-      dropConflict(s, id);
-      changed = true;
-      continue;
-    }
-    const place = placement(s, remote, record.path),
-      link = remote.setlists?.[id] ?? s.state.manifest.setlists?.[id],
-      songbookId =
-        link?.songbookId ??
-        (place.kind === 'active' || place.kind === 'deleted' ? place.book.id : record.base?.songbookId);
-    (remote.deletedSetlists ??= {})[id] = {id, fileId, ...(songbookId ? {songbookId} : {})};
-    if (remote.setlists) delete remote.setlists[id];
-    changed = true;
-  }
-  if (changed) await s.save();
-}
 
 /** Filen ligger direkte i en sangboks Deleted-mappe. */
 const trashed = (path: string) => /^\/Songbooks\/[^/]+\/Deleted\/[^/]+$/i.test(path);
@@ -404,22 +351,4 @@ export async function adoptSetlistFile(
     id = taken(file.id) ? crypto.randomUUID() : file.id;
   s.found.set(value.id, value);
   return {id, songbookId: book.id, fileId: value.id, path: value.path};
-}
-
-/**
- * Synkroniser: en setliste med slettemerke fjernes, også når den er endret her (#172). Svarer med
- * endringene som lagres sammen med sangbøkene.
- */
-export function removeDeletedSetlists(s: SyncSession, merged: Manifest) {
-  const deleteSetlists: string[] = [];
-  for (const id of Object.keys(merged.deletedSetlists ?? {})) {
-    dropRecord(s.state, id);
-    dropConflict(s, id);
-  }
-  s.snapshot.setlists = s.snapshot.setlists.filter(local => {
-    if (!merged.deletedSetlists?.[local.id]) return true;
-    deleteSetlists.push(local.id);
-    return false;
-  });
-  return deleteSetlists.length ? {deleteSetlists} : {};
 }

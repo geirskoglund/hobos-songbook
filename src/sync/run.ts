@@ -16,10 +16,10 @@ import {claimReady} from './bridge.ts';
 import {archiveBooks, needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
 import {hasLocalWork, hasUnconfirmedNamespaceChanges, localManifest} from './local-work.ts';
-import {answerChoice, awaitChoices, inspectRemovals, removedChanges} from './removals.ts';
+import {answerChoice, awaitChoices, inspectRemovals, markDeletedHere, removeDeleted} from './removals.ts';
 import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
 import {finishFile, prepareFile} from './song-plan.ts';
-import {confirmTrashed, markDeletedSetlists, removeDeletedSetlists, trashFiles} from './setlists.ts';
+import {confirmTrashed, trashFiles} from './setlists.ts';
 import {fileKinds, type FileDecision, type FileKind, type FileLink, type FilePlan} from './kinds.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
@@ -32,7 +32,7 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 1. Ingen lokalt arbeid, eller manuell kontroll uten endringer i Dropbox: avslutt tidlig.
  * 2. Les biblioteket og flettegrunnlaget fra Dropbox under den delte låsen (readRemoteLibrary), og
  *    la plasseringen av sang- og setlistefilene avgjøre koblinger og slettemerker (inspectRemovals).
- *    Setlister slettet her får slettemerke (markDeletedSetlists), og en fil funnet i Deleted gir
+ *    Sanger og setlister slettet her får slettemerke (markDeletedHere), og en fil funnet i Deleted gir
  *    kvittering.
  * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper, ta inn nye sang- og setlistefiler
  *    (discover) og reserver nye stier (mergeLibrary). Innhold i en sangbok slettet uten gjeldende
@@ -44,7 +44,7 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  *    derfra (#177).
  * 5. Skriv biblioteket én gang, med koblingene fra planen, og bekreft det lokalt. Manuelt tas
  *    sangbøker og slettinger inn lokalt.
- * 6. Manuelt fjernes setlister med slettemerke (removeDeletedSetlists). Flytt filene til setlister med
+ * 6. Manuelt fjernes sanger og setlister med slettemerke (removeDeleted). Flytt filene til setlister med
  *    slettemerke til sangbokens Deleted (trashFiles). Midlertidig etter skrivingen, med en skriving til
  *    når noe er flyttet (#179).
  * 7. Fullfør arkivering og navneendringer.
@@ -95,7 +95,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     holdFirstJoinMatches(s);
     // The answer sees where the files lie now: inspectRemovals has run.
     if (answer) await answerChoice(s, remote, answer);
-    await markDeletedSetlists(s, remote);
+    await markDeletedHere(s, remote);
     confirmTrashed(s, remote);
     await followStoredTargets(s, remote, manual);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
@@ -138,7 +138,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     await writeLibrary(s, manifestFile, merged);
     if (manual) await finishRemovals(s);
     acknowledgeLibrary(s, merged, local);
-    if (manual) await applyLibrary(s, merged, local, removeDeletedSetlists(s, merged));
+    if (manual) await applyLibrary(s, merged, local);
     if (await trashFiles(s, merged)) await writeTrashed(s, merged);
     complete = (await settleNamespace(s, merged)) && complete;
     await clearReceipts(s, merged);
@@ -886,12 +886,7 @@ function acknowledgeLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
 }
 
 /** Manuell synkronisering: tar sangbøker og slettinger inn lokalt og rydder persondata. */
-async function applyLibrary(
-  s: SyncSession,
-  merged: Manifest,
-  local: Manifest,
-  setlists: ReturnType<typeof removeDeletedSetlists>,
-) {
+async function applyLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
   const books = Object.values(merged.books)
     .filter(b => !b.deleted && !local.books[b.id]?.deleted)
     .map(({id, name}) => ({
@@ -902,33 +897,39 @@ async function applyLibrary(
   const deleted = s.snapshot.songbooks
     .filter(b => merged.books[b.id]?.deleted || (!local.books[b.id] && !merged.books[b.id]))
     .map(b => b.id);
-  const cleanup = Object.keys(merged.deletedSongs ?? {}).flatMap(id => {
-    const sourcePath = personalPath(id),
-      entry = s.index.find(sourcePath);
-    return entry?.id && entry.rev
-      ? [
-          {
-            key: 'personal:' + id,
-            path: entry.id,
-            fileId: entry.id,
-            rev: entry.rev,
-            sourcePath,
-            category: 'personal' as const,
-          },
-        ]
-      : [];
-  });
+  // The personal file of a deleted item goes: only songs have a personal layer (F1 c).
+  const personal = fileKinds.filter(kind => kind.plan.personal);
+  const cleanup = personal
+    .flatMap(kind => Object.keys(merged[kind.deletedField] ?? {}))
+    .flatMap(id => {
+      const sourcePath = personalPath(id),
+        entry = s.index.find(sourcePath);
+      return entry?.id && entry.rev
+        ? [
+            {
+              key: 'personal:' + id,
+              path: entry.id,
+              fileId: entry.id,
+              rev: entry.rev,
+              sourcePath,
+              category: 'personal' as const,
+            },
+          ]
+        : [];
+    });
   s.state.manifest = structuredClone(merged);
-  const removed = removedChanges(s, merged);
+  const removed = removeDeleted(s, merged),
+    retired = Object.values(merged.books)
+      .filter(b => b.deleted)
+      .map(b => b.id);
   // A songbook with content waiting for the user's choice stays on the device (#173).
   const waiting = new Set(
     s.state.conflicts.flatMap(conflict => (conflict.kind === 'deleted-book' ? [conflict.songbookId] : [])),
   );
   await s.save({
     books,
-    deleteBooks: [...new Set([...deleted, ...removed.deleteBooks])].filter(id => !waiting.has(id)),
-    deleteSongs: removed.deleteSongs,
-    ...setlists,
+    deleteBooks: [...new Set([...deleted, ...retired])].filter(id => !waiting.has(id)),
+    ...removed,
   });
   await s.namespace.remove(cleanup);
 }

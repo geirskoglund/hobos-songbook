@@ -90,6 +90,14 @@ export function syncIdentities(source: SyncSnapshot) {
         ];
       }),
     );
+    // Items deleted here are remembered by their local ID; the sync knows them by their cloud ID (#179).
+    if (snapshot.journal.deleted)
+      snapshot.journal.deleted = Object.fromEntries(
+        Object.entries(snapshot.journal.deleted).map(([field, ids]) => [
+          field,
+          ids.map(id => wireId(field as 'songs' | 'setlists', id)),
+        ]),
+      );
     return snapshot;
   }
   function books(remote: Manifest) {

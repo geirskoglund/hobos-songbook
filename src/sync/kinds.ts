@@ -170,6 +170,8 @@ export interface FileKind {
   ): Promise<FileLink | undefined>;
   /** Glemmer det bare sanger har: originalen og opplastingsjobbene. */
   forgetOwn?(state: SyncState, id: string): void;
+  /** Glemmer det bare sanger har når elementet er slettet (#179): originalen og kopien fra valget «kopi». */
+  forgetDeleted?(state: SyncState, id: string): void;
   /** Planen og lagringen (#176). */
   plan: PlanHooks;
 }
@@ -216,6 +218,10 @@ export const songKind: FileKind = {
     delete state.originals?.[id];
     for (const [key, job] of Object.entries(state.uploads ?? {})) if (job.songId === id) delete state.uploads![key];
   },
+  forgetDeleted(state, id) {
+    delete state.originals?.[id];
+    delete state.reservations[`copy:${id}`];
+  },
   // Read when used: the plan and the kinds import each other.
   get plan() {
     return songPlan;
@@ -228,7 +234,7 @@ const setlistPathParts = /^(\/Songbooks\/[^/]+)\/Private\/[^/]+\.setlist$/i;
 /** Nøkkelen setlistens valg i konfliktdialogen lagres under i `decisions` (#134). */
 export const setlistDecision = (id: string) => `${id}:setlist`;
 
-export const setlistKind: FileKind = {
+const setlistKind: FileKind = {
   field: 'setlists',
   deletedField: 'deletedSetlists',
   removeField: 'deleteSetlists',

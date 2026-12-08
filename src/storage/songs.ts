@@ -9,7 +9,7 @@ import {
   type Setlist,
   type SetlistItem,
 } from '../domain/setlist.ts';
-import {trackLocal} from './journal.ts';
+import {rememberDeleted, trackLocal} from './journal.ts';
 import {importedSong} from '../domain/song.ts';
 import {readOnlyImport} from '../domain/edit-session.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
@@ -270,7 +270,9 @@ export function songStorage(namespace: string) {
       try {
         const tx = db.transaction(['setlists', 'songbooks', 'sync'], 'readwrite'),
           store = tx.objectStore('setlists');
-        trackLocal(tx, undefined, {notify: false});
+        // A deleted setlist is remembered in the journal, so the sync gives it a deletion mark (#179).
+        const deleted = !create && normalized === undefined;
+        trackLocal(tx, deleted ? journal => rememberDeleted(journal, 'setlists', id) : undefined, {notify: false});
         const request = create ? store.getAll() : store.get(id),
           book = create ? tx.objectStore('songbooks').get(create.songbookId) : undefined;
         if (book)
@@ -723,6 +725,33 @@ export function songStorage(namespace: string) {
             resolve();
           };
           tx.onabort = () => {
+            db.close();
+            reject(problem);
+          };
+        } catch {
+          db.close();
+          reject(problem);
+        }
+      });
+    },
+    /**
+     * Sletter en sang med det personlige laget, og fører den i slettejournalen, så synken gir den
+     * slettemerke som en setliste (#179). Ingen grensesnitt bruker den ennå.
+     */
+    async deleteSong(id: string): Promise<void> {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const problem = new Error('Kunne ikke slette sangen. Prøv igjen; sangen er beholdt.');
+        try {
+          const tx = db.transaction(['songs', 'personal', 'sync'], 'readwrite');
+          trackLocal(tx, journal => rememberDeleted(journal, 'songs', id));
+          tx.objectStore('songs').delete(id);
+          tx.objectStore('personal').delete(id);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = tx.onerror = () => {
             db.close();
             reject(problem);
           };

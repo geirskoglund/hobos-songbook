@@ -28,3 +28,9 @@ export function trackLocal(
       document.dispatchEvent(new Event('library-local-change'));
     });
 }
+
+/** Fører en sang eller setliste slettet på enheten i slettejournalen for innhold (#179). */
+export function rememberDeleted(journal: LocalJournal, field: 'songs' | 'setlists', id: string) {
+  const ids = ((journal.deleted ??= {})[field] ??= []);
+  if (!ids.includes(id)) ids.push(id);
+}
