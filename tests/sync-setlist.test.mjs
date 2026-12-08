@@ -461,6 +461,72 @@ test('#166 2: a linked file is fetched with the ID the link in the library has f
   assert.equal(state.pending, false);
 });
 
+// #176 1: setlisten hentes fra koblingen i biblioteket, som en sang: filen leses én gang, med fil-ID-en i
+// koblingen, og koblingen får filens sti i den ene skrivingen av biblioteket.
+test('#176 1: a linked setlist this device never fetched is fetched at Synkroniser with the file ID in the link, also when the file was renamed by hand', async () => {
+  const {a, b} = await twoDevices();
+  const before = (await library(a)).setlists.sl,
+    renamed = '/Songbooks/Standard/Private/Konsert.setlist';
+  await a.files.move(uploadedPath, renamed);
+  const file = await a.files.read(renamed);
+  a.calls.length = 0;
+  const state = await syncOn(b, a);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(
+    b.data.setlists.map(x => ({id: x.id, name: x.name, songbookId: x.songbookId})),
+    [{id: 'sl', name: 'Øving', songbookId: 'standard'}],
+  );
+  assert.deepEqual(records(state).sl, {
+    path: renamed,
+    fileId: before.fileId,
+    rev: file.rev,
+    base: contentOf(setlist()),
+  });
+  // The file is read once, with the file ID in the link, before the one library write.
+  const reads = a.calls.filter(([name, path]) => name === 'read' && [before.fileId, renamed].includes(path)),
+    writes = a.calls.filter(([name, path]) => name === 'write' && path === '/.app/library.json');
+  assert.deepEqual(reads, [['read', before.fileId]]);
+  assert.equal(writes.length, 1);
+  assert.ok(a.calls.indexOf(reads[0]) < a.calls.indexOf(writes[0]));
+  assert.deepEqual((await library(a)).setlists.sl, {...before, path: renamed});
+  assert.equal(state.pending, false);
+});
+
+// #176 2: én runde og én skriving: opplastingen, hentingen og sangen står i samme skriving av biblioteket.
+test('#176 2: a Synkroniser that uploads a setlist, fetches another and syncs a song writes the library once, with all three links', async () => {
+  const {a, b} = await twoDevices();
+  await syncOn(b, a);
+  a.change(d => d.setlists.push({...setlist('two', 'Konsert'), items: []}));
+  await a.run(false);
+  b.change(d => {
+    d.setlists.push({...setlist('mine', 'Fra B'), items: []});
+    d.songs.push({...song('ny'), origin: {kind: 'local', filename: 'ny.txt', importedAt: '2026-01-01'}});
+    d.personal.push({songId: 'ny', version: 3, chorus: {}});
+  });
+  const writes = [],
+    write = a.files.write;
+  a.files.write = async (path, text, ...rest) => {
+    if (path === '/.app/library.json') writes.push(JSON.parse(text));
+    return write(path, text, ...rest);
+  };
+  const state = await syncOn(b, a);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  assert.deepEqual(b.data.setlists.map(x => x.id).sort(), ['mine', 'sl', 'two']);
+  assert.equal(writes.length, 1);
+  const [written] = writes;
+  assert.deepEqual(written, await library(a));
+  const mine = records(state).mine;
+  assert.deepEqual(written.setlists.mine, {id: 'mine', songbookId: 'standard', fileId: mine.fileId, path: mine.path});
+  assert.deepEqual(written.setlists.two, {
+    id: 'two',
+    songbookId: 'standard',
+    fileId: records(state).two.fileId,
+    path: '/Songbooks/Standard/Private/Konsert.setlist',
+  });
+  assert.equal(written.songs.ny.fileId, state.manifest.songs.ny.fileId);
+});
+
 /** A file written by hand in Standard's Private, with the given ID, and Synkroniser. */
 async function handWritten(f, id, name = 'For hånd') {
   const text = JSON.stringify({version: 1, id, name, createdAt: 5, items: []}),
@@ -2895,6 +2961,49 @@ test('#172 4: Synkroniser does not move a setlist to a deleted songbook its link
       before,
       name,
     );
+  }
+});
+
+// Setlistenes motstykke til «feedback: book deletion with transfer resumes from the confirmed song-link
+// basis before first manifest»: filen enheten har skrevet, er del av flettegrunnlaget (trinn 3), som for sanger.
+test('F1 trinn 3: a setlist whose link was never written follows a move and a deletion of its songbook from the file it has', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  const write = f.files.write;
+  let block = true;
+  f.files.write = async (path, ...rest) => {
+    if (block && path === '/.app/library.json') throw lost();
+    return write(path, ...rest);
+  };
+  await assert.rejects(f.run());
+  f.change(d => {
+    d.songbooks = [{id: 'other', name: 'Other'}];
+    d.songs[0].songbookId = 'other';
+    d.setlists[0].songbookId = 'other';
+    d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
+  });
+  block = false;
+  await settleWith(f);
+  const state = await f.run();
+  assert.equal(state.pending, false);
+  assert.equal((await library(f)).setlists.sl.songbookId, 'other');
+  assert.equal(setlistFiles(f).length, 1);
+});
+
+// Kontrollen av #176 del 2: koblingen følger ikke bokvalget før filen er flyttet, så setlisten står.
+test('#172 4: a setlist moved to another songbook here stays there over two Synkroniser runs, and its link waits', async () => {
+  const {a, b} = await bandDevices({gamma: true});
+  b.change(d => (d.setlists.find(x => x.id === 'sl').songbookId = 'b-gamma'));
+  const before = structuredClone(b.data.setlists.find(x => x.id === 'sl')),
+    link = (await library(a)).setlists.sl;
+  for (let i = 0; i < 2; i++) {
+    const state = await settle(b, a);
+    assert.deepEqual(
+      b.data.setlists.find(x => x.id === 'sl'),
+      before,
+    );
+    assert.deepEqual((await library(a)).setlists.sl, link);
+    assert.equal(state.pending, true);
   }
 });
 

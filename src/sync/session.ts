@@ -54,6 +54,8 @@ export class SyncSession {
   importListings = new Map<string, SharedListing>();
   /** The index was refreshed in this run, before the lock was taken. */
   indexFresh = false;
+  /** Files read when they were found in this run, by file ID, so the plan reads each file once (#176). */
+  found = new Map<string, FileValue>();
   snapshot!: SyncSnapshot;
   state!: SyncState;
   generation = 0;
@@ -134,6 +136,7 @@ export class SyncSession {
     this.confirmedLinks = {};
     this.importListings = new Map();
     this.indexFresh = false;
+    this.found = new Map();
     this.interruption = undefined;
     this.snapshot = await storage.snapshot(accountId);
     this.state = this.snapshot.state;

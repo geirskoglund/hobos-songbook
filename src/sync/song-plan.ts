@@ -93,10 +93,20 @@ export async function prepareFile(
   }
   // A readable path without a confirmed ID may belong to another importer.
   // Only the durable creation journal can acknowledge a new physical file.
-  const content = !link.fileId && local && !remoteKnown ? null : await s.read(link.fileId ?? link.path);
+  // A file read when it was found in this run is not read again (#176).
+  const found = link.fileId ? s.found.get(link.fileId) : undefined;
+  if (found) s.found.delete(link.fileId!);
+  const content = !link.fileId && local && !remoteKnown ? null : (found ?? (await s.read(link.fileId ?? link.path)));
   if (!content && (remoteKnown || !local)) throw new RetrySync();
   const read = content && (await kind.plan.read(s, link, content, !remoteKnown));
   if (content && !read) throw new SkippedFile();
+  // Synkroniser takes the linked file in as the file of an item here that has none yet, also while
+  // the item waits in a conflict (#147).
+  const reservations = kind.reservations(s.state);
+  if (manual && content && local && !reservations[link.id]) {
+    reservations[link.id] = kind.plan.reserve({...link, path: content.path, fileId: content.id});
+    await s.save();
+  }
   const context: PlanContext = {link, local, content, read: read || null, basis, layers: []};
   context.layers = kind.plan.layers(s, context);
   const shows = (conflict: FileDecision['conflict']) => kind.plan.shows(conflict, context);

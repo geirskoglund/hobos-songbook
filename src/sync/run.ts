@@ -22,18 +22,23 @@ import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBook
 import {finishFile, prepareFile, songDestination} from './song-plan.ts';
 import {
   createSetlistFiles,
-  discoverSetlists,
   followMovedFiles,
   confirmTrashed,
   markDeletedSetlists,
-  newFiles,
-  recordLinks,
   removeDeletedSetlists,
   sendSetlists,
   setlistMoves,
   trashFiles,
 } from './setlists.ts';
-import {setlistKind, songKind, type FileDecision, type FileKind, type FileLink, type FilePlan} from './kinds.ts';
+import {
+  fileKinds,
+  setlistKind,
+  songKind,
+  type FileDecision,
+  type FileKind,
+  type FileLink,
+  type FilePlan,
+} from './kinds.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
@@ -50,16 +55,17 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper, ta inn nye sang- og setlistefiler
  *    (discover) og reserver nye stier (mergeLibrary). Innhold i en sangbok slettet uten gjeldende
  *    målbok venter i én post per sangbok (awaitChoices).
- * 4. Synkroniser hver sang med planen og lagringen alle filtyper har (syncFiles): innhold,
- *    persondata, flytting og originaler.
- * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
+ * 4. Synkroniser hver fil i biblioteket med planen og lagringen alle filtyper har (syncFiles): innhold,
+ *    for sanger også persondata, flytting og originaler. Manuelt hentes koblede filer enheten ikke har,
+ *    med fil-ID-en i koblingen (#176). Nye setlister får fil før planen (createSetlistFiles), midlertidig
+ *    skrevet direkte (#177).
+ * 5. Skriv biblioteket én gang, med koblingene fra planen, og bekreft det lokalt. Manuelt tas
+ *    sangbøker og slettinger inn lokalt.
  * 6. Manuelt fjernes setlister med slettemerke (removeDeletedSetlists). Flytt filene til setlister med
  *    slettemerke til sangbokens Deleted (trashFiles), og setlistefilene i slettede sangbøker til
  *    sangboken koblingen peker på, med sangenes flytter (moveSetlists): biblioteket er skrevet og
- *    godkjenner flyttingen. Manuelt hentes koblede setlistefiler enheten ikke har (discoverSetlists),
- *    også der flyttingen la dem. Nye setlister får fil (createSetlistFiles), og setlistene med fil går
- *    gjennom planen og lagringen sangene har (syncFiles); bokvalget følger koblingen ved Synkroniser.
- *    Midlertidig etter skrivingen (#176, #177, #178).
+ *    godkjenner flyttingen. Midlertidig etter skrivingen, med en skriving til når noe er flyttet
+ *    (#178, #179).
  * 7. Fullfør arkivering og navneendringer.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
@@ -114,38 +120,60 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
     awaitChoices(s, merged);
     await reservePaths(s, merged);
+    // Temporarily written directly before the plan (#177): the first upload of a setlist.
+    const created = await createSetlistFiles(s, merged, manual);
     const songs = await syncSongs(s, remote, merged, publishedIds, manual, fileResolution);
-    const readySongs = songs.readySongs;
-    let complete = songs.complete;
-    merged.songs = readySongs;
-    complete = settleBooks(merged, remote, readySongs, pendingNames) && complete;
-    await writeLibrary(s, manifestFile, merged);
-    if (manual) await finishRemovals(s);
-    acknowledgeLibrary(s, merged, local, readySongs);
-    if (manual) await applyLibrary(s, merged, local, removeDeletedSetlists(s, merged));
-    const trashed = await trashFiles(s, merged);
-    const moved = await moveSetlists(s, merged);
-    // Temporarily after the library is written (#176): a linked setlist file never fetched here is
-    // taken in, also where the move put it in the same run (#170 1).
-    if (manual) await discoverSetlists(s, merged);
-    complete = (await createSetlistFiles(s, merged, manual)) && complete;
-    // Temporarily after the library is written (#176, #177, #178): the setlists with a file go through
-    // the plan and the storage of songs, uploaded directly and without moves.
-    const setlists = await syncFiles(
-      s,
-      setlistKind,
-      {
+    // As for songs, a published link stays as Dropbox has it until the plan finishes the file.
+    // Temporarily until the setlist files move in the plan (#178): a link to a deleted songbook gets the
+    // target the merge gave it, so the library written authorizes the move after the write.
+    const readySongs = songs.readySongs,
+      readySetlists: Record<string, SetlistLink> = {
+        ...Object.fromEntries(
+          Object.entries(remote.setlists ?? {}).map(([id, link]) => [
+            id,
+            remote.books[link.songbookId]?.deleted && merged.setlists?.[id] ? merged.setlists[id] : link,
+          ]),
+        ),
+        ...created.links,
+      };
+    // Temporarily uploaded directly, and moved after the library is written (#177, #178): an upload to
+    // a file that is to be moved waits for the move.
+    const waiting = new Set<string>(),
+      setlistContext: SyncContext = {
         remote,
         merged,
         publishedIds: new Set(Object.keys(remote.setlists ?? {})),
         manual,
         resolution: fileResolution,
-        ready: {},
+        ready: readySetlists,
       },
-      {transfer: (batch, plans) => sendSetlists(s, batch, plans, merged.books)},
-    );
-    complete = setlists && complete;
-    await linkSetlists(s, merged, local, base, trashed || moved);
+      setlistSteps = {
+        transfer: (batch: SongBatch, plans: FilePlan[]) => sendSetlists(s, batch, plans, merged.books, waiting),
+      };
+    let setlists = await syncFiles(s, setlistKind, setlistContext, setlistSteps);
+    let complete = songs.complete && created.complete;
+    // The library gets the links the plan has finished, for every file kind, in one write.
+    merged.songs = readySongs;
+    if (Object.keys(readySetlists).length) merged.setlists = readySetlists;
+    else delete merged.setlists;
+    complete = settleBooks(merged, remote, readySongs, pendingNames) && complete;
+    await writeLibrary(s, manifestFile, merged);
+    if (manual) await finishRemovals(s);
+    acknowledgeLibrary(s, merged, local);
+    if (manual) await applyLibrary(s, merged, local, removeDeletedSetlists(s, merged));
+    const trashed = await trashFiles(s, merged);
+    const moved = await moveSetlists(s, merged);
+    // Temporarily until the setlist files move in the plan (#178): an upload that waited for the move
+    // goes through the plan once more, in the same run.
+    if (moved && waiting.size) {
+      const moving = Object.fromEntries(Object.entries(merged.setlists ?? {}).filter(([id]) => waiting.has(id)));
+      waiting.clear();
+      setlists =
+        (await syncFiles(s, setlistKind, {...setlistContext, merged: {...merged, setlists: moving}}, setlistSteps)) &&
+        setlists;
+    }
+    complete &&= setlists && !waiting.size;
+    if (trashed || moved) await writeMoves(s, merged);
     complete = (await settleNamespace(s, merged)) && complete;
     await clearReceipts(s, merged);
     complete &&=
@@ -223,18 +251,18 @@ function hasIncoming(s: SyncSession, library: Manifest) {
         setlistUnprocessed(s, setlist.id),
       );
     }) ||
-    newFiles(s, library).length > 0 ||
+    // A linked file this device has not compared yet is fetched at Synkroniser (#176).
+    fileKinds.some(kind => Object.values(kind.links(library)).some(link => !kind.bases(s.state)[link.id])) ||
     Object.values(s.state.remote?.entries ?? {}).some(entry => {
       if (entry.folder && isBookPath(entry.path))
         return !retiredPath(entry.path) && !Object.values(library.books).some(book => book.folderId === entry.id);
-      if (
-        !entry.folder &&
-        /^\/Songbooks\/[^/]+\/Private\/[^/]+\.cho$/i.test(entry.path) &&
-        (entry.size ?? 0) <= maxFileBytes
-      )
+      // A new file directly in Private. A file read and turned down waits until it changes.
+      const kind = fileKinds.find(kind => kind.locate(entry.path)?.area === 'Private');
+      if (!entry.folder && kind && (entry.size ?? 0) <= maxFileBytes)
         return (
           !retiredPath(entry.path.split('/').slice(0, 3).join('/')) &&
-          !Object.values(library.songs).some(song => song.fileId === entry.id)
+          !Object.values(kind.links(library)).some(link => link.fileId === entry.id) &&
+          !(entry.id && entry.rev && s.state.ignoredFiles?.[entry.id] === entry.rev)
         );
       return false;
     })
@@ -314,6 +342,8 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
   s.claims = Object.values((await s.uploads.claims()).entries).filter(claim => !claimReady(claim, published));
   // A confirmed folder is a real component basis even before the first
   // manifest commit. Capture it before fresh remote bindings/names replace it.
+  // For every file kind, the files this device has written or taken in, and the links the library
+  // confirmed (#176).
   const base: Manifest = structuredClone({
     ...s.state.manifest,
     books: {
@@ -322,14 +352,12 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
       ...s.state.createdBooks,
       ...s.state.movedBooks,
     },
-    songs: {
-      ...Object.fromEntries(
-        Object.entries(s.state.reservations).filter(([key, link]) => !key.startsWith('copy:') && link.fileId),
-      ),
-      ...s.state.manifest.songs,
-      ...s.state.movedSongs,
-    },
+    ...Object.fromEntries(
+      fileKinds.map(kind => [kind.field, {...kind.reserved(s.state), ...kind.links(s.state.manifest)}]),
+    ),
   });
+  // Song moves not yet confirmed by the library (#178).
+  Object.assign(base.songs, structuredClone(s.state.movedSongs));
   for (const claim of s.claims) {
     if (
       Object.values(remote.books).some(book => book.folderId === claim.book.folderId) ||
@@ -611,10 +639,14 @@ async function planFiles(
     if (s.state.held?.[entry.id] && current) batch.complete = false;
     if (s.state.held?.[entry.id] || batch.failed.has(entry.id)) return;
     if (!manual && !current) return;
-    // A file this device has as another item's file is that item's (#174).
+    // A file this device has as another item's file is that item's (#174), unless that item is deleted.
     if (
       Object.values(kind.reservations(s.state)).some(
-        other => entry.fileId && other.fileId === entry.fileId && other.id !== entry.id,
+        other =>
+          entry.fileId &&
+          other.fileId === entry.fileId &&
+          other.id !== entry.id &&
+          !merged[kind.deletedField]?.[other.id],
       )
     )
       return;
@@ -875,35 +907,35 @@ async function writeLibrary(s: SyncSession, manifestFile: FileValue | null, merg
 }
 
 /**
- * Skriver koblingene enheten har endret, og lagrer i synktilstanden de koblingene biblioteket
- * bekrefter (#164). En kobling er endret her når den avviker fra det enheten hadde ved flettingen
- * (lastet opp, hentet eller flyttet i denne kjøringen), eller fra det biblioteket sist bekreftet (en
- * tidligere skriving ble avbrutt). En kobling lik begge deler er ikke endret her, og Dropbox gjelder.
+ * Midlertidig til #178 og #179: skriver biblioteket en gang til når filer er flyttet etter den første
+ * skrivingen (setlistefiler fra slettede sangbøker, og filer til Deleted), og bekrefter det.
  */
-async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest, base: Manifest, moved: boolean) {
-  const links = recordLinks(s, merged.books);
-  let changed = moved;
-  for (const [id, link] of Object.entries(links))
-    if (
-      !merged.deletedSetlists?.[id] &&
-      !same(link, merged.setlists?.[id]) &&
-      (!same(link, local.setlists?.[id]) || !same(link, base.setlists?.[id]))
-    ) {
-      (merged.setlists ??= {})[id] = link;
-      changed = true;
-    }
-  if (changed) {
-    const text = JSON.stringify(merged);
-    parseManifest(text);
-    await s.write(libraryPath, text, s.state.library?.rev ?? null);
-  }
-  for (const [id, link] of Object.entries(links))
-    if (same(link, merged.setlists?.[id])) (s.state.manifest.setlists ??= {})[id] = link;
+async function writeMoves(s: SyncSession, merged: Manifest) {
+  const text = JSON.stringify(merged);
+  parseManifest(text);
+  await s.write(libraryPath, text, s.state.library?.rev ?? null);
+  acknowledgeLinks(s, merged);
   if (merged.deletedSetlists) s.state.manifest.deletedSetlists = {...merged.deletedSetlists};
 }
 
+/**
+ * Lagrer koblingene biblioteket bekrefter, for alle filtyper: koblingen til et element på enheten, i
+ * sangboken elementet står i her.
+ */
+function acknowledgeLinks(s: SyncSession, merged: Manifest) {
+  const manifest = s.state.manifest as unknown as Record<FileKind['field'], Record<string, FileLink> | undefined>;
+  for (const kind of fileKinds) {
+    const links = kind.links(merged);
+    for (const item of kind.items(s.snapshot)) {
+      const link = links[item.id];
+      if (link?.songbookId === item.songbookId && same(kind.extra(link), kind.extra(item)))
+        (manifest[kind.field] ??= {})[item.id] = link;
+    }
+  }
+}
+
 /** Lagrer i synktilstanden hva det skrevne biblioteket bekrefter. */
-function acknowledgeLibrary(s: SyncSession, merged: Manifest, local: Manifest, readySongs: Manifest['songs']) {
+function acknowledgeLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
   // Only acknowledge the local identities actually represented in this manifest.
   for (const [id, book] of Object.entries(local.books))
     if (
@@ -912,9 +944,7 @@ function acknowledgeLibrary(s: SyncSession, merged: Manifest, local: Manifest, r
       Boolean(book.deleted) === Boolean(merged.books[id].deleted)
     )
       s.state.manifest.books[id] = merged.books[id];
-  for (const song of s.snapshot.songs)
-    if (readySongs[song.id]?.songbookId === song.songbookId && same(readySongs[song.id].origin, song.origin))
-      s.state.manifest.songs[song.id] = readySongs[song.id];
+  acknowledgeLinks(s, merged);
   if (merged.deletedSongs) s.state.manifest.deletedSongs = {...merged.deletedSongs};
   if (merged.deletedSetlists) s.state.manifest.deletedSetlists = {...merged.deletedSetlists};
   for (const book of Object.values(merged.books).filter(b => b.deleted)) s.state.manifest.books[book.id] = {...book};

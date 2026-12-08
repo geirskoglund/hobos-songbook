@@ -105,6 +105,11 @@ export interface FileKind {
   links(manifest: Manifest): Record<string, FileLink>;
   /** Filene enheten har reservert eller skrevet, etter sky-ID. */
   reservations(state: SyncState): Record<string, {id: string; fileId?: string; path: string}>;
+  /**
+   * Koblingene til filene enheten har skrevet eller tatt inn, etter sky-ID, med sangboken filen hørte
+   * til da: del av flettegrunnlaget (#176).
+   */
+  reserved(state: SyncState): Record<string, FileLink>;
   /** Grunnlagene, etter sky-ID. */
   bases(state: SyncState): Record<string, unknown>;
   /** Nøklene elementets valg i konfliktdialogen lagres under i `decisions`. */
@@ -126,8 +131,8 @@ export interface FileKind {
   /** Feltene koblingen har bare for sanger: opprinnelsen. */
   extra(item: object): object;
   /**
-   * Tar en ny fil i sangboken inn: lager reservasjonen og svarer med den, eller undefined når filen
-   * ikke er av filtypen etter innholdet.
+   * Tar en ny fil i sangboken inn: svarer med koblingen den får, eller undefined når filen ikke er av
+   * filtypen etter innholdet. Elementet i filen hentes i planen, som for alle koblede filer (#176).
    */
   adopt(
     s: SyncSession,
@@ -148,6 +153,10 @@ export const songKind: FileKind = {
   items: snapshot => snapshot.songs,
   links: manifest => manifest.songs,
   reservations: state => state.reservations,
+  reserved: state =>
+    Object.fromEntries(
+      Object.entries(state.reservations).filter(([key, link]) => !key.startsWith('copy:') && link.fileId),
+    ),
   bases: state => state.bases,
   decisions: id => [`${id}:content`, `${id}:personal`],
   conflict: conflict => ('songId' in conflict ? conflict.songId : undefined),
@@ -194,6 +203,14 @@ export const setlistKind: FileKind = {
   items: snapshot => snapshot.setlists ?? [],
   links: manifest => manifest.setlists ?? {},
   reservations: state => (state.setlistReservations ??= {}),
+  // The songbook is the one in the base: a setlist reservation names no book.
+  reserved: state =>
+    Object.fromEntries(
+      Object.entries(state.setlistReservations ?? {}).flatMap(([id, {path, fileId}]) => {
+        const songbookId = state.setlistBases?.[id]?.content?.songbookId;
+        return fileId && songbookId ? [[id, {id, songbookId, fileId, path}]] : [];
+      }),
+    ),
   bases: state => (state.setlistBases ??= {}),
   decisions: id => [setlistDecision(id)],
   conflict: conflict => (conflict.kind === 'setlist' ? conflict.setlistId : undefined),

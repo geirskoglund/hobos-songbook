@@ -243,9 +243,6 @@ async function createFile(s: SyncSession, setlist: Setlist, folder: string): Pro
   return undefined;
 }
 
-/** Den aktive sangboken filen ligger i etter plasseringsregelen, når den ligger der. */
-const activeIn = (place: ReturnType<typeof placement>) => (place.kind === 'active' ? place.book.id : undefined);
-
 /**
  * Plasseringen av setlistefilen etter plasseringsregelen (#163), med sangbøkenes mapper slik de heter
  * i Dropbox nå. Mappen avgjør, ikke filnavnet.
@@ -406,21 +403,24 @@ export async function trashFiles(s: SyncSession, merged: Manifest) {
 
 /**
  * Midlertidig til #177: første opplasting av setlister skrives direkte, fordi filen bærer setlistens
- * ID. En setliste med slettemerke eller med en kobling enheten ikke har tatt inn, får ingen ny fil
- * (#172). Svarer false når en setliste holdes tilbake: sangboken finnes ikke i Dropbox ennå, eller
- * filen er ikke tatt inn.
+ * ID, før planen, så koblingen står i den ene skrivingen av biblioteket (#176). En setliste med
+ * slettemerke eller med en kobling enheten ikke har tatt inn, får ingen ny fil (#172). Svarer med
+ * koblingene til de nye filene, og false i `complete` når en setliste holdes tilbake: sangboken finnes
+ * ikke i Dropbox ennå, eller filen er ikke tatt inn.
  */
 export async function createSetlistFiles(s: SyncSession, merged: Manifest, manual: boolean) {
   let complete = true;
+  const links: Record<string, SetlistLink> = {};
   for (const setlist of s.snapshot.setlists) {
     // A setlist with a deletion mark is never uploaded again (#172); Synkroniser removes it.
     if (merged.deletedSetlists?.[setlist.id] || setlistRecords(s.state)[setlist.id]?.fileId) continue;
     // A setlist in a songbook deleted elsewhere gets its file in the current target, as a song (#169).
     const target = storedTarget(merged, setlist.songbookId),
       folder = privateFolder(s, merged, target ?? setlist.songbookId);
-    // A setlist with a link gets no new file: a linked file is taken in at Synkroniser (#166), and a
-    // file that is gone gives a deletion mark (#172).
-    if (!folder || merged.setlists?.[setlist.id]) {
+    // A setlist with a link gets no new file: the plan compares it with the linked file (#166, #176),
+    // and a file that is gone gives a deletion mark (#172).
+    if (merged.setlists?.[setlist.id]) continue;
+    if (!folder) {
       complete = false;
       continue;
     }
@@ -430,6 +430,12 @@ export async function createSetlistFiles(s: SyncSession, merged: Manifest, manua
       continue;
     }
     putRecord(s.state, setlist.id, created);
+    links[setlist.id] = {
+      id: setlist.id,
+      songbookId: target ?? setlist.songbookId,
+      fileId: created.fileId!,
+      path: created.path,
+    };
     // Synkroniser: the setlist follows its new file to the target at once, as a song does (#170 2).
     if (manual && target) {
       const moved: Setlist = {...setlist, songbookId: target};
@@ -438,27 +444,33 @@ export async function createSetlistFiles(s: SyncSession, merged: Manifest, manua
       await s.save({setlists: [moved]});
     } else await s.save();
   }
-  return complete;
+  return {complete, links};
 }
 
 /**
- * Midlertidig til #177 og #178: setlistens opplasting skrives direkte med filens rev, og en fil som
- * ikke ligger i sangboken koblingen peker på, venter på flyttingen. En fil som er endret i Dropbox
- * siden den ble lest (409), venter som en sang.
+ * Midlertidig til #177 og #178: setlistens opplasting skrives direkte med filens rev. En fil som ikke
+ * ligger i sangboken koblingen peker på, venter (`waiting`): en opplasting til den venter på flyttingen
+ * etter skrivingen av biblioteket, og en fil i en annen aktiv sangbok flyttes ikke. En fil som er endret i Dropbox siden den ble lest (409), venter som en sang.
  */
 export async function sendSetlists(
   s: SyncSession,
   batch: {complete: boolean; failed: Set<string>; fail(id: string, error: unknown): void},
   plans: FilePlan[],
   books: Manifest['books'],
+  waiting: Set<string>,
 ) {
   const results = new Map<string, UploadResult>();
   for (const plan of plans) {
     const {link, contentIntent: intent} = plan,
-      folder = setlistPlan.destination(s, link, books);
-    if (pathKey(parent(plan.content?.path ?? link.path)) !== pathKey(folder)) {
+      path = plan.content?.path ?? link.path;
+    // A file in a deleted songbook is moved after the write; only an upload to it waits for that. A
+    // file in another active songbook is not moved, and the setlist waits as it is.
+    if (
+      (intent || placement(s, {books} as Manifest, path).kind === 'active') &&
+      pathKey(parent(path)) !== pathKey(setlistPlan.destination(s, link, books))
+    ) {
       batch.failed.add(link.id);
-      batch.complete = false;
+      waiting.add(link.id);
       continue;
     }
     if (!intent) continue;
@@ -545,96 +557,33 @@ function owners(s: SyncSession, books: Manifest['books'], path: string) {
 }
 
 /**
- * Koblingene postene gir, slik bibliotekskrivingen etter hentingen (#176, #178) og den tidlige
- * avslutningen (#176) leser dem: setlisten, sangboken filen ligger i, og filen. En post uten fil-ID,
- * eller med en fil utenfor sangbøkenes Private-mapper, gir ingen kobling. En fil i en slettet sangbok
- * som ennå ikke er flyttet, kobles til sangboken setlisten står i på enheten (#168). Står setlisten
- * ikke i en aktiv sangbok her, kobles filen til den slettede boken.
+ * Midlertidig til #176 del 3: en kobling som ikke er bekreftet skrevet til biblioteket, for eksempel
+ * etter et avbrudd (#164). Koblingen en post gir er setlisten, sangboken filen ligger i, og filen. En
+ * post uten fil-ID, eller med en fil utenfor sangbøkenes Private-mapper, gir ingen kobling. En fil i en
+ * slettet sangbok som ennå ikke er flyttet, hører til sangboken setlisten står i på enheten (#168).
  */
-export function recordLinks(s: SyncSession, books: Manifest['books']) {
-  const links: Record<string, SetlistLink> = {};
-  for (const [id, record] of Object.entries(setlistRecords(s.state))) {
+export function recordLinksPending(s: SyncSession) {
+  const books = s.state.manifest.books;
+  return Object.entries(setlistRecords(s.state)).some(([id, record]) => {
     const found = owners(s, books, record.path),
       here = s.snapshot.setlists.find(setlist => setlist.id === id)?.songbookId,
       book =
         found.find(book => !book.deleted) ??
         (found[0] && here && books[here] && !books[here].deleted ? books[here] : found[0]);
-    if (record.fileId && book && /\.setlist$/i.test(record.path))
-      links[id] = {id, songbookId: book.id, fileId: record.fileId, path: record.path};
-  }
-  return links;
-}
-
-/** En kobling som ikke er bekreftet skrevet til biblioteket, for eksempel etter et avbrudd (#164). */
-export const recordLinksPending = (s: SyncSession) =>
-  Object.values(recordLinks(s, s.state.manifest.books)).some(link => !same(link, s.state.manifest.setlists?.[link.id]));
-
-/**
- * Setlistefilene direkte i en aktiv sangboks Private som enheten ikke har en post for, og som
- * Synkroniser skal lese: en fil uten kobling i biblioteket, og en fil koblet til en setliste enheten
- * ikke har fil for. En fil som er lest og ikke tatt inn, leses ikke igjen før den endres. Svarer med
- * filen og ID-en koblingen gir den.
- */
-export function newFiles(s: SyncSession, library: Manifest) {
-  const records = setlistRecords(s.state),
-    known = new Set(Object.values(records).flatMap(record => (record.fileId ? [record.fileId] : []))),
-    ignored = s.state.ignoredFiles ?? {},
-    linked = new Map(Object.values(library.setlists ?? {}).map(link => [link.fileId, link.id])),
-    // A file with a deletion mark is on its way to Deleted, and never a new setlist. After the receipt,
-    // a file put back by hand is (#167).
-    marked = new Set(
-      Object.values(library.deletedSetlists ?? {}).flatMap(mark => (mark.fileId && !mark.trashed ? [mark.fileId] : [])),
-    ),
-    local = new Set(s.snapshot.setlists.map(setlist => setlist.id));
-  return Object.values(s.state.remote?.entries ?? {}).flatMap((entry): {entry: RemoteEntry; id?: string}[] => {
-    if (
-      entry.folder ||
-      !entry.id ||
-      !entry.rev ||
-      !/\.setlist$/i.test(entry.path) ||
-      known.has(entry.id) ||
-      marked.has(entry.id) ||
-      ignored[entry.id] === entry.rev ||
-      !activeIn(placement(s, library, entry.path))
-    )
-      return [];
-    const id = linked.get(entry.id);
-    if (id === undefined) return [{entry, id}];
-    // A linked setlist with a record here is deleted here, or has its own file, unless it waits for one.
-    const record = records[id];
-    return !record || (local.has(id) && !record.fileId) ? [{entry, id}] : [];
+    if (!record.fileId || !book || !/\.setlist$/i.test(record.path)) return false;
+    const link: SetlistLink = {id, songbookId: book.id, fileId: record.fileId, path: record.path};
+    return !same(link, s.state.manifest.setlists?.[id]);
   });
-}
-
-/**
- * Tar setlisten i filen inn under ID-en: har enheten setlisten uten fil (første tilkobling), blir filen
- * dens fil, og planen sammenligner innholdet som for sanger; ulikt innhold uten grunnlag er en
- * konflikt. Ellers hentes setlisten. Svarer med setlisten som er hentet.
- */
-function takeIn(s: SyncSession, id: string, value: FileValue, file: SetlistFile, songbookId: string) {
-  const content = setlistContent({...file, songbookId}),
-    record = setlistRecords(s.state)[id],
-    here = s.snapshot.setlists.find(setlist => setlist.id === id);
-  if (here) {
-    // The file at the path reserved for the first upload is our own write whose answer was lost.
-    // Otherwise the same content is the base.
-    const ownWrite = Boolean(record && pathKey(record.path) === pathKey(value.path));
-    const base = ownWrite || same(setlistContent(here), content) ? content : undefined;
-    putRecord(s.state, id, {path: value.path, fileId: value.id, rev: value.rev, ...(base ? {base} : {})});
-    return undefined;
-  }
-  const {version: _, ...rest} = file,
-    setlist = {...rest, id, songbookId};
-  putRecord(s.state, id, {path: value.path, fileId: value.id, rev: value.rev, base: content});
-  s.snapshot.setlists.push(setlist);
-  return setlist;
 }
 
 /**
  * Formatet ved oppdagingen av en ny setlistefil (#166): filen leses, og en fil som ikke er en setliste,
  * huskes som avvist til den endres. Filen får ID-en i filen når den er ledig (ingen kobling,
  * slettemerke eller post har den, og den har en gyldig form), ellers en ny; en kopi av en fil blir
- * altså en egen setliste. Filen skrives ikke om for å bytte ID-en i den. Svarer med koblingen.
+ * altså en egen setliste. Filen skrives ikke om for å bytte ID-en i den. Har enheten setlisten uten fil
+ * (første tilkobling), blir filen dens fil; filen ved stien som var reservert for første opplasting, er
+ * vår egen skriving med tapt svar, og samme innhold er grunnlaget. Setlisten hentes i planen, som en
+ * sang, uten at filen leses på nytt (#176). Svarer med koblingen.
  */
 export async function adoptSetlistFile(
   s: SyncSession,
@@ -652,34 +601,17 @@ export async function adoptSetlistFile(
   const records = setlistRecords(s.state),
     taken = (id: string) =>
       !validId(id) || Boolean(library.setlists?.[id] || library.deletedSetlists?.[id] || records[id]?.fileId),
-    id = taken(file.id) ? crypto.randomUUID() : file.id;
-  const fetched = takeIn(s, id, value, file, book.id);
-  await s.save(fetched ? {setlists: [fetched]} : {});
-  return {id, songbookId: book.id, fileId: value.id, path: value.path};
-}
-
-/**
- * Synkroniser: henter setlistene biblioteket har koblet til en fil enheten ikke har en post for (#166).
- * Midlertidig etter bibliotekskrivingen (#176). En fil som ikke er en setliste, leses én gang per
- * versjon.
- */
-export async function discoverSetlists(s: SyncSession, merged: Manifest) {
-  const files = newFiles(s, merged).filter(({id}) => id !== undefined);
-  const read = new Map<string, FileValue | null>();
-  await s.parallel(files, async ({entry}) => {
-    read.set(entry.id!, await s.step(() => s.files.read(entry.id!)));
-  });
-  const fetched: Setlist[] = [];
-  for (const {entry, id} of files) {
-    const value = read.get(entry.id!),
-      file = value && readFile(value.text);
-    if (value && !file) (s.state.ignoredFiles ??= {})[value.id] = value.rev;
-    const songbookId = value && activeIn(placement(s, merged, value.path));
-    if (!value || !file || !songbookId) continue;
-    const setlist = takeIn(s, id!, value, file, songbookId);
-    if (setlist) fetched.push(setlist);
+    id = taken(file.id) ? crypto.randomUUID() : file.id,
+    here = s.snapshot.setlists.find(setlist => setlist.id === id);
+  if (here) {
+    const content = setlistContent({...file, songbookId: book.id}),
+      ownWrite = Boolean(records[id] && pathKey(records[id].path) === pathKey(value.path)),
+      base = ownWrite || same(setlistContent(here), content) ? content : undefined;
+    putRecord(s.state, id, {path: value.path, fileId: value.id, rev: value.rev, ...(base ? {base} : {})});
+    await s.save();
   }
-  await s.save(fetched.length ? {setlists: fetched} : {});
+  s.found.set(value.id, value);
+  return {id, songbookId: book.id, fileId: value.id, path: value.path};
 }
 
 /**
