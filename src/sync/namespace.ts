@@ -12,7 +12,7 @@ import {
   PublicationInProgress,
 } from '../core/failure.ts';
 import {metadataView, pathKey} from './remote.ts';
-import {ownSong, same, songLocation} from './model.ts';
+import {ownSong, songLocation} from './model.ts';
 import {fileKinds} from './kinds.ts';
 import {bookPath, deletedFolder, isBookPath, personalPath, renameStagingPath} from '../core/paths.ts';
 import {
@@ -299,7 +299,8 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         } else {
           // A file to Private in the songbook its link points to, on the same terms for every file kind
           // (#178): the kind is the target's, and the link is the device's own link of that kind, or the
-          // library's, with the file's ID. The source book is named, and checked before the move (#168).
+          // library's, with the file's ID, and the link has the fields links of that kind have. The source
+          // book is named, and checked before the move (#168).
           const link = entry.link,
             kind = fileKinds.find(kind => kind.locate(entry.to)?.area === 'Private'),
             known =
@@ -312,7 +313,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             !link ||
             !kind ||
             known?.fileId !== entry.fileId ||
-            !same(kind.extra(link), kind.extra(known)) ||
+            !Object.keys(kind.extra(known)).every(field => field in link) ||
             !entry.sourceBookFolderId ||
             !books[link.songbookId] ||
             !entry.toReference
