@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {fixture, song} from './sync-fixture.mjs';
 import {syncEngine} from '../src/sync/engine.ts';
 import {RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
+import {mergeManifest} from '../src/sync/model.ts';
+import {emptyManifest} from '../src/sync/state.ts';
 
 const syncOn = (device, cloud, manual = true) =>
   syncEngine(device.storage, cloud.files, 'account', {valid: () => true, changed() {}}).run(manual);
@@ -74,4 +76,66 @@ test('F1 trinn 4: a song another device linked first, while this device was inte
   assert.match((await a.files.read(path)).text, /Ny linje$/);
   assert.equal([...a.entries.values()].filter(entry => entry.path.endsWith('.cho')).length, 2);
   assert.deepEqual(b.data.songs.map(x => x.id).sort(), ['b-one', 'mine']);
+});
+
+// #175 3: setlistefilene oppdages sammen med sangfilene, i samme listing og før planen. Listingen er
+// indeksen og mappelistingene; ut over den leses bare den nye setlistefilen, én gang, før sangen hentes.
+test('#175 3: a Synkroniser that finds a new song file and a new setlist file lists the folders as often as one that finds only the song file', async () => {
+  const run = async withSetlist => {
+    const f = fixture();
+    await settle(f);
+    await f.files.write('/Songbooks/Standard/Private/Ny.cho', '{t: Ny}\n[C]Hei', null);
+    const setlist =
+      withSetlist &&
+      (await f.files.write(
+        '/Songbooks/Standard/Private/Ny.setlist',
+        JSON.stringify({version: 1, id: 'ny', name: 'Ny', createdAt: 5, items: []}),
+        null,
+      ));
+    f.calls.length = 0;
+    const state = await settle(f);
+    assert.equal(state.failure, undefined);
+    assert.equal(state.pending, false);
+    assert.equal(f.data.songs.length, 2);
+    assert.deepEqual(
+      f.data.setlists.map(x => x.id),
+      withSetlist ? ['ny'] : [],
+    );
+    const calls = f.calls.map(([name, path]) =>
+      name === 'write' && path.startsWith('/.app/songs/') ? [name] : [name, path],
+    );
+    return {calls, setlist};
+  };
+  const song = await run(false),
+    both = await run(true);
+  const listings = calls => calls.filter(([name]) => ['list', 'changes'].includes(name)).length;
+  assert.equal(listings(both.calls), listings(song.calls));
+  // The setlist file is read once, before the song file, and nothing else is added.
+  const reads = both.calls.filter(([name, path]) => name === 'read' && path === both.setlist.id);
+  assert.equal(reads.length, 1);
+  assert.ok(
+    both.calls.indexOf(reads[0]) < both.calls.findIndex(([name, path]) => name === 'read' && path !== both.setlist.id),
+  );
+  assert.deepEqual(
+    both.calls.filter(call => call !== reads[0]),
+    song.calls,
+  );
+});
+
+// Setlistenes motstykke til «#169 7: a local song link in a deleted songbook keeps the book Dropbox gives
+// it, also when that is not the target»: flettingen viker for Dropbox-koblingen, likt for begge filtyper.
+test('F1 trinn 10: a local setlist link in a deleted songbook keeps the book Dropbox gives it, also when that is not the target', () => {
+  const library = () => {
+    const value = emptyManifest();
+    value.books.standard = {id: 'standard', name: 'Standard', path: '/Songbooks/Standard'};
+    value.books.band = {id: 'band', name: 'Band', path: '/Songbooks/Band'};
+    return value;
+  };
+  const sides = {base: library(), local: library(), remote: library()};
+  sides.remote.books.band = {...sides.remote.books.band, deleted: true, target: 'standard'};
+  sides.remote.books.gamma = {id: 'gamma', name: 'Gamma', path: '/Songbooks/Gamma'};
+  const link = {id: 'sl', songbookId: 'band', fileId: 'id:sl', path: '/Songbooks/Band/Private/Øving.setlist'};
+  for (const side of ['base', 'local']) sides[side].setlists = {sl: structuredClone(link)};
+  sides.remote.setlists = {sl: {...link, songbookId: 'gamma', path: '/Songbooks/Gamma/Private/Øving.setlist'}};
+  assert.equal(mergeManifest(sides.base, sides.local, sides.remote).setlists.sl.songbookId, 'gamma');
 });

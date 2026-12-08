@@ -3,6 +3,7 @@ import type {Song, SongPersonal} from '../core/song.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
 import type {BookLink, PersonalFile, SetlistLink, SongLink} from '../core/sync-model.ts';
 import type {DeletedSong, Manifest} from './state.ts';
+import {fileKinds} from './kinds.ts';
 
 export const ownSong = ({origin}: Pick<Song, 'origin'>) =>
   origin.kind === 'local' || (origin.provider === 'dropbox' && !origin.sourceId);
@@ -70,7 +71,7 @@ export async function hash(text: string) {
 export const validId = (id: string) =>
   /^[a-zA-Z0-9_-]{1,128}$/.test(id) && !['__proto__', 'constructor', 'prototype'].includes(id);
 /** En `.setlist`-fil direkte i en sangboks Private. */
-const setlistPath = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;
+export const setlistPath = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;
 function readManifest(text: string): Manifest {
   const value = JSON.parse(text);
   if (
@@ -205,11 +206,9 @@ export function parsePersonal(text: string, songId: string): PersonalFile {
 function logicalBook(book: BookLink | undefined) {
   return book && {id: book.id, name: book.name, deleted: Boolean(book.deleted)};
 }
-function logicalSong(song: SongLink | undefined) {
-  return song && {id: song.id, songbookId: song.songbookId, origin: song.origin};
-}
-function logicalSetlist(setlist: SetlistLink | undefined) {
-  return setlist && {id: setlist.id, songbookId: setlist.songbookId};
+/** Koblingen slik flettingen sammenligner den: sangbok, og opprinnelsen sanger har. */
+function logicalFile(link: (SongLink | SetlistLink) | undefined) {
+  return link && {id: link.id, songbookId: link.songbookId, origin: 'origin' in link ? link.origin : undefined};
 }
 /**
  * Gjeldende målbok for en slettet sangbok: målboken som er lagret med slettingen i biblioteket
@@ -231,46 +230,38 @@ export function storedTarget(library: Manifest, id: string) {
 export const awaitsChoice = (library: Manifest, id: string) =>
   Boolean(library.books[id]?.deleted) && !storedTarget(library, id);
 /**
- * En lokal sangkobling i en sangbok som er slettet i Dropbox, følger gjeldende målbok når Dropbox
- * ikke har koblingen (#169), og står i den slettede boken uten målbok: innholdet venter på brukerens
- * valg (#173). Har Dropbox koblingen, svarer den undefined, og Dropbox-koblingen gjelder; står den
- * selv i den slettede boken, gir kontrollen etter flettingen målboken.
+ * En lokal kobling i en sangbok som er slettet i Dropbox, følger gjeldende målbok når Dropbox ikke
+ * har koblingen (#169), og står i den slettede boken uten målbok: innholdet venter på brukerens valg
+ * (#173). Har Dropbox koblingen, svarer den undefined, og Dropbox-koblingen gjelder; står den selv i
+ * den slettede boken, gir kontrollen etter flettingen målboken. Gjelder sanger og setlister likt.
  */
-function followTarget(remote: Manifest, link: SongLink) {
+function followTarget<T extends {id: string; songbookId: string}>(remote: Manifest, link: T, remoteLinks: object) {
   if (!remote.books[link.songbookId]?.deleted) return link;
-  if (remote.songs[link.id]) return undefined;
+  if (Object.hasOwn(remoteLinks, link.id)) return undefined;
   const target = storedTarget(remote, link.songbookId);
   return target ? {...link, songbookId: target} : link;
 }
-/**
- * Per-identity three-way merge; absence in a local snapshot never deletes remote identities.
- * Setlists merge as songs, but a setlist link in a deleted book does not stop the merge (#164).
- */
+/** Per-identity three-way merge; absence in a local snapshot never deletes remote identities. */
 export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest): Manifest {
   const result: Manifest = structuredClone(remote);
-  const deleted = {...base.deletedSongs, ...local.deletedSongs, ...remote.deletedSongs};
-  if (Object.keys(deleted).length) result.deletedSongs = deleted;
-  const deletedSetlists = {...base.deletedSetlists, ...local.deletedSetlists, ...remote.deletedSetlists};
-  if (Object.keys(deletedSetlists).length) result.deletedSetlists = deletedSetlists;
-  for (const [kind, logical] of [
-    ['books', logicalBook],
-    ['songs', logicalSong],
-    ['setlists', logicalSetlist],
-  ] as const) {
-    const entries: Record<string, unknown> = (result[kind] ??= {});
-    for (const [id, value] of Object.entries(local[kind] ?? {})) {
-      if (kind === 'songs' && deleted[id]) continue;
-      const entry = kind === 'songs' ? followTarget(remote, value as SongLink) : value;
+  const merge = (
+    entries: Record<string, unknown>,
+    locals: Record<string, unknown>,
+    bases: Record<string, unknown>,
+    remotes: Record<string, unknown>,
+    logical: (value: never) => unknown,
+    skip: (id: string, value: never) => unknown,
+  ) => {
+    for (const [id, value] of Object.entries(locals)) {
+      const entry = skip(id, value as never);
       if (!entry) continue;
-      if (kind === 'setlists' && deletedSetlists[id]) continue;
-      if (kind === 'books' && remote.books[id]?.deleted) continue;
-      const previous = base[kind]?.[id],
-        other = remote[kind]?.[id];
+      const previous = bases[id],
+        other = remotes[id];
       const a = logical(entry as never),
         b = logical(other as never),
         p = logical(previous as never);
       if (same(a, b) || same(a, p)) {
-        if (other) entries[id] = {...entry, ...other};
+        if (other) entries[id] = {...(entry as object), ...(other as object)};
       } else if ((other === undefined && previous === undefined) || same(b, p)) entries[id] = entry;
       else
         throw new SyncFailure(
@@ -278,10 +269,26 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
           'Bibliotekendringer kan ikke samordnes trygt.',
         );
     }
+  };
+  merge(result.books, local.books, base.books, remote.books, logicalBook, (id, value) =>
+    remote.books[id]?.deleted ? undefined : value,
+  );
+  for (const kind of fileKinds) {
+    const deleted = {...base[kind.deletedField], ...local[kind.deletedField], ...remote[kind.deletedField]};
+    if (Object.keys(deleted).length) result[kind.deletedField] = deleted;
+    const entries: Record<string, unknown> = (result[kind.field] ??= {});
+    merge(
+      entries,
+      kind.links(local),
+      kind.links(base),
+      kind.links(remote),
+      logicalFile,
+      (id, value: {id: string; songbookId: string}) =>
+        deleted[id] ? undefined : followTarget(remote, value, kind.links(remote)),
+    );
+    for (const id of Object.keys(deleted)) delete entries[id];
   }
-  for (const id of Object.keys(deletedSetlists)) delete result.setlists![id];
   if (!Object.keys(result.setlists!).length) delete result.setlists;
-  for (const id of Object.keys(deleted)) delete result.songs[id];
   const names = new Map<string, string>();
   for (const book of Object.values(result.books).filter(b => !b.deleted)) {
     const key = book.name.normalize('NFC').toLocaleLowerCase('nb');
@@ -293,12 +300,12 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
     names.set(key, book.id);
   }
   // Content of a deleted songbook follows its current target (#169). Without one, it waits (#173).
-  for (const link of [...Object.values(result.songs), ...Object.values(result.setlists ?? {})]) {
+  for (const link of fileKinds.flatMap(kind => Object.values(kind.links(result)))) {
     const target = result.books[link.songbookId]?.deleted && storedTarget(result, link.songbookId);
     if (target) link.songbookId = target;
   }
   const fileIds = new Set<string>();
-  for (const link of [...Object.values(result.songs), ...Object.values(result.setlists ?? {})])
+  for (const link of fileKinds.flatMap(kind => Object.values(kind.links(result))))
     if (link.fileId) {
       if (fileIds.has(link.fileId))
         throw new SyncFailure(

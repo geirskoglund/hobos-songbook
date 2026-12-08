@@ -227,10 +227,10 @@ export interface SyncState {
   /** Grunnlaget for hver setliste med fil, etter sky-ID. */
   setlistBases?: Record<string, SetlistBase>;
   /**
-   * Setlistefiler som er lest og ikke tatt inn: ugyldige filer og andre filer med samme setliste-ID
-   * (#147). Fil-ID til rev; filen leses på nytt når rev endres.
+   * Filer som er lest ved oppdagingen og avvist, for alle filtyper: for eksempel en setlistefil som
+   * ikke er en setliste (#147). Fil-ID til rev; filen leses på nytt når rev endres.
    */
-  ignoredSetlistFiles?: Record<string, string>;
+  ignoredFiles?: Record<string, string>;
   /**
    * Slettede sangbøker der innholdet enhetens egen sletting flyttet, har fulgt målboken som først
    * ble lagret i biblioteket (#161). Det skjer én gang; senere flyttinger er brukerens egne.

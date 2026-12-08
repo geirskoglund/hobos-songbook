@@ -6,6 +6,7 @@ import {failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {maxFileBytes} from '../core/limits.ts';
 import type {SyncSession} from './session.ts';
+import {fileKinds, type FileKind} from './kinds.ts';
 import {
   appFolder,
   bookAreas,
@@ -224,7 +225,6 @@ export async function finishBookNames(s: SyncSession, merged: Manifest) {
   return {waiting, changed: Boolean(moves.length)};
 }
 export async function discover(s: SyncSession, remote: Manifest, publishedIds: Set<string>) {
-  // Discover unregistered songs in Private/. Known Shared files follow their existing links.
   for (const entry of await s.step(() => s.files.list(songbooksFolder))) {
     if (
       !entry.folder ||
@@ -252,35 +252,43 @@ export async function discover(s: SyncSession, remote: Manifest, publishedIds: S
       })),
     );
   }
+  // Discover unregistered song and setlist files in Private/, in one listing. A file with a deletion
+  // mark the app has not moved yet is on its way to Deleted; after the receipt, a file put back by hand
+  // is new (#167). A file read and turned down is read again when it changes.
+  const ignored = s.state.ignoredFiles ?? {};
   for (const book of Object.values(remote.books).filter(book => !book.deleted)) {
-    for (const file of await s.step(() => s.files.list(`${book.path ?? bookPath(book.name)}/Private`))) {
-      if ((s.index.find(file.id)?.size ?? 0) > maxFileBytes) continue;
+    const files = await s.step(() => s.files.list(`${book.path ?? bookPath(book.name)}/Private`));
+    for (const file of files.sort((a, b) => (pathKey(a.path) < pathKey(b.path) ? -1 : 1))) {
+      const kind = fileKinds.find(kind => kind.isFile(file.path));
+      if (!kind || file.folder) continue;
+      const entry = s.index.find(file.id);
+      if ((entry?.size ?? 0) > maxFileBytes) continue;
       if (s.claims.some(claim => claim.role === 'content' && claim.fileId === file.id)) continue;
+      const links = kind.links(remote);
       if (
-        file.folder ||
-        !file.path.toLowerCase().endsWith('.cho') ||
-        Object.values(remote.songs).some(
-          song =>
-            song.fileId === file.id ||
-            (publishedIds.has(song.id) && song.path.toLowerCase() === file.path.toLowerCase()),
-        )
+        Object.values(links).some(
+          link =>
+            link.fileId === file.id ||
+            (publishedIds.has(link.id) && link.path.toLowerCase() === file.path.toLowerCase()),
+        ) ||
+        Object.values(remote[kind.deletedField] ?? {}).some(mark => mark.fileId === file.id && !mark.trashed) ||
+        (entry?.rev && ignored[file.id] === entry.rev)
       )
         continue;
-      let known = Object.values(s.state.reservations).find(song => song.fileId === file.id);
-      if (!known) {
-        known = {
-          id: crypto.randomUUID(),
-          songbookId: book.id,
-          fileId: file.id,
-          path: file.path,
-          origin: {kind: 'local', filename: file.path.split('/').at(-1)!, importedAt: new Date().toISOString()},
-        };
-        s.state.reservations[known.id] = known;
-        await s.save();
-      }
-      remote.songs[known.id] = {...known};
+      const known =
+        Object.values(kind.reservations(s.state)).find(
+          link => link.fileId === file.id && !remote[kind.deletedField]?.[link.id],
+        ) ?? (await kind.adopt(s, file, book, remote));
+      if (!known) continue;
+      (remote[kind.field] ??= {})[known.id] = {
+        ...known,
+        songbookId: 'songbookId' in known && known.songbookId ? known.songbookId : book.id,
+        fileId: file.id,
+      } as never;
     }
   }
+  // Files no longer in Dropbox are forgotten.
+  for (const fileId of Object.keys(ignored)) if (!s.index.find(fileId)) delete ignored[fileId];
 }
 
 /**
@@ -288,7 +296,8 @@ export async function discover(s: SyncSession, remote: Manifest, publishedIds: S
  * setlistene enhetens egen sletting flyttet, og som ennå står i enhetens eget mål, flyttes dit,
  * også de som aldri er lastet opp. Annet innhold i boken røres ikke. Det skjer én gang per sletting;
  * senere flyttinger er brukerens egne. Har enheten selv slettet målboken, følges dens egen sletting
- * videre. Er målboken ny for enheten, venter setlistene til Synkroniser henter boken.
+ * videre. Er målboken ny for enheten, tar enheten flyttingen inn når Synkroniser har hentet boken.
+ * Gjelder sanger og setlister likt.
  */
 export async function followStoredTargets(s: SyncSession, library: Manifest, manual: boolean) {
   const own = s.snapshot.journal.deletedBooks,
@@ -307,30 +316,39 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, man
     }
     return undefined;
   };
-  // Item ID → the book this device's deletion moved it to, and the target stored first.
-  const moves = new Map<string, {from: string; to: string}>();
+  // Item ID → the book this device's deletion moved it to, the target stored first, and whether the
+  // device has that book. An item in a book the device does not have is placed in another book when
+  // the app reads it: the run follows the target, and the device takes the move in when Synkroniser has
+  // fetched the book.
+  const moves = new Map<string, {from: string; to: string; store: boolean}>();
   for (const [id, book] of Object.entries(own)) {
     if (followed.has(id) || !library.books[id]?.deleted) continue;
-    const to = target(id);
-    // A setlist in a book the device does not have is placed in another book when the app reads it.
-    const setlistsToo = manual || !to || known.has(to);
-    if (setlistsToo) followed.add(id);
+    const to = target(id),
+      store = manual || !to || known.has(to);
+    if (store) followed.add(id);
     if (!book.target || !book.moved || !to || to === book.target) continue;
-    const items = setlistsToo ? [...book.moved.songs, ...book.moved.setlists] : book.moved.songs;
-    for (const itemId of items) moves.set(itemId, {from: book.target, to});
+    for (const kind of fileKinds)
+      for (const itemId of book.moved[kind.field]) moves.set(itemId, {from: book.target, to, store});
   }
-  const follow = <T extends {id: string; songbookId: string}>(items: T[]) =>
-    items.flatMap(item => {
-      const move = moves.get(item.id);
-      return move && item.songbookId === move.from ? [{...item, songbookId: move.to}] : [];
-    });
-  const songs = follow(s.snapshot.songs),
-    setlists = follow(s.snapshot.setlists);
-  const replace = <T extends {id: string}>(items: T[], changed: T[]) =>
-    items.map(item => changed.find(other => other.id === item.id) ?? item);
-  s.snapshot.songs = replace(s.snapshot.songs, songs);
-  s.snapshot.setlists = replace(s.snapshot.setlists, setlists);
-  if (followed.size === (s.state.followedDeletions?.length ?? 0) && !songs.length && !setlists.length) return;
+  const changes = Object.fromEntries(
+    fileKinds.map(kind => [
+      kind.field,
+      kind.items(s.snapshot).flatMap(item => {
+        const move = moves.get(item.id);
+        return move && item.songbookId === move.from ? [{item: {...item, songbookId: move.to}, store: move.store}] : [];
+      }),
+    ]),
+  ) as Record<FileKind['field'], {item: {id: string; songbookId: string}; store: boolean}[]>;
+  const snapshot = s.snapshot as unknown as Record<FileKind['field'], {id: string}[]>;
+  for (const kind of fileKinds)
+    snapshot[kind.field] = snapshot[kind.field].map(
+      item => changes[kind.field].find(other => other.item.id === item.id)?.item ?? item,
+    );
+  const stored = fileKinds.flatMap(kind => {
+    const items = changes[kind.field].filter(change => change.store).map(change => change.item);
+    return items.length ? [[kind.field, items] as const] : [];
+  });
+  if (followed.size === (s.state.followedDeletions?.length ?? 0) && !stored.length) return;
   s.state.followedDeletions = [...followed];
-  await s.save({...(songs.length ? {songs} : {}), ...(setlists.length ? {setlists} : {})});
+  await s.save(Object.fromEntries(stored));
 }

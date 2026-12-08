@@ -1,9 +1,10 @@
 import {awaitsChoice, songLocation} from './model.ts';
-import type {BookLink, SongLink} from '../core/sync-model.ts';
+import type {BookLink} from '../core/sync-model.ts';
 import type {DeletedBookConflict, Manifest, Resolution} from './state.ts';
 import {pathKey} from './remote.ts';
 import type {SyncSession} from './session.ts';
 import {isBookPath} from '../core/paths.ts';
+import {fileKinds, type FileKind, type FileLink} from './kinds.ts';
 /** Hvor en sang- eller setlistefil ligger, sett fra appen. */
 export type FilePlacement =
   | {kind: 'active'; book: BookLink; area: 'Private' | 'Shared' | 'Import'}
@@ -29,14 +30,33 @@ export function filePlacement(path: string, books: BookLink[]): FilePlacement {
   if (deleted) return {kind: 'deleted', book: deleted};
   return {kind: 'unknown'};
 }
-export function deleteSong(remote: Manifest, link: SongLink) {
-  (remote.deletedSongs ??= {})[link.id] = {
+/**
+ * Slettemerket for en sang eller setliste, med filen og sangboken koblingen hadde. Koblingen går ut.
+ * Et merke plasseringsregelen setter (`trashed`), har kvittering med en gang: filen er alt borte eller
+ * tatt ut av appen, så appen flytter den ikke, og en fil brukeren legger tilbake, kommer tilbake.
+ */
+export function markDeleted(
+  kind: FileKind,
+  remote: Manifest,
+  link: {id: string; songbookId?: string; fileId?: string},
+  trashed = false,
+) {
+  (remote[kind.deletedField] ??= {})[link.id] = {
     id: link.id,
     ...(link.fileId ? {fileId: link.fileId} : {}),
-    songbookId: link.songbookId,
+    ...(link.songbookId ? {songbookId: link.songbookId} : {}),
+    ...(trashed ? {trashed: true as const} : {}),
   };
-  delete remote.songs[link.id];
+  delete kind.links(remote)[link.id];
 }
+/**
+ * Plasseringen av filen avgjør, likt for sanger og setlister (#172). En fil som er borte, eller tatt
+ * ut av appen (utenfor sangbøkene, i Originals eller i en Deleted-mappe), gir slettemerke, også når
+ * elementet er endret på enheten. En fil av filtypen i en sangboks område gir koblingen den boken og
+ * stien, også i en slettet sangbok: koblingen følger målboken, eller venter (#173). En fil et annet
+ * sted under Songbooks holdes tilbake (HENG-02). Koblingene enheten kjenner, er de i biblioteket, de
+ * bekreftede og filene enheten har skrevet, med mindre biblioteket har koblet filen til en annen ID.
+ */
 export async function inspectRemovals(s: SyncSession, remote: Manifest) {
   s.state.held = {};
   const knownBooks = {...s.state.manifest.books, ...s.state.folders, ...remote.books};
@@ -56,39 +76,51 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
       remote.books[book.id] ??= {...book};
     }
   }
-  const confirmed = Object.fromEntries(
-    Object.values(s.state.reservations)
-      .filter(link => link.fileId)
-      .map(link => [link.id, link]),
-  );
-  const knownSongs = {...s.state.manifest.songs, ...confirmed, ...remote.songs};
   const books = Object.values(knownBooks).map(book =>
     remote.books[book.id]?.deleted ? {...book, deleted: true} : book,
   );
-  for (const link of Object.values(knownSongs)) {
-    if (remote.deletedSongs?.[link.id]) {
-      delete remote.songs[link.id];
-      continue;
-    }
-    const entry = s.state.remote ? s.index.find(link.fileId ?? link.path) : undefined;
-    if (s.state.remote && !entry) {
-      deleteSong(remote, link);
-      continue;
-    }
-    if (entry && !entry.folder) {
+  for (const kind of fileKinds) {
+    const links: Record<string, FileLink> = (remote[kind.field] ??= {}),
+      linked = new Map(Object.values(links).map(link => [link.fileId, link.id]));
+    const confirmed = Object.values(kind.reservations(s.state)).filter(link => link.fileId);
+    const own = [...Object.values(kind.links(s.state.manifest)), ...confirmed].filter(
+      link => links[link.id] || !link.fileId || !linked.has(link.fileId) || linked.get(link.fileId) === link.id,
+    );
+    const known: Record<string, Omit<FileLink, 'songbookId'> & {songbookId?: string}> = {
+      ...Object.fromEntries(own.map(link => [link.id, link])),
+      ...links,
+    };
+    for (const link of Object.values(known)) {
+      if (remote[kind.deletedField]?.[link.id]) {
+        delete links[link.id];
+        continue;
+      }
+      const entry = s.state.remote ? s.index.find(link.fileId ?? link.path) : undefined;
+      // A reservation names no book: the book is the one its path lies in.
+      const reserved = filePlacement(link.path, books),
+        songbookId =
+          link.songbookId ?? (reserved.kind === 'active' || reserved.kind === 'deleted' ? reserved.book.id : undefined);
+      if (s.state.remote && !entry) {
+        markDeleted(kind, remote, {...link, songbookId}, true);
+        continue;
+      }
+      if (!entry || entry.folder) continue;
       const place = filePlacement(entry.path, books);
-      // A song file renamed to another kind of file by hand is no song placement.
-      if (place.kind === 'active' && songLocation(entry.path)) {
+      if (place.kind === 'active' && kind.isFile(entry.path)) {
         // A manually relocated initial upload is still waiting for its
         // private first-upload receipt and sidecar. It has no active link yet.
-        if (place.area === 'Shared' && !s.state.manifest.songs[link.id] && !s.state.library?.value.songs[link.id])
+        if (
+          place.area === 'Shared' &&
+          !kind.links(s.state.manifest)[link.id] &&
+          !(s.state.library && kind.links(s.state.library.value)[link.id])
+        )
           s.state.held[link.id] = true;
-        else remote.songs[link.id] = {...link, songbookId: place.book.id, path: entry.path};
+        else links[link.id] = {...link, songbookId: place.book.id, path: entry.path};
       }
       // A file in a deleted songbook keeps its link: it follows the target, or waits (#173).
-      else if (place.kind === 'deleted' && songLocation(entry.path))
-        remote.songs[link.id] = {...link, songbookId: place.book.id, path: entry.path};
-      else if (place.kind === 'removed') deleteSong(remote, link);
+      else if (place.kind === 'deleted' && kind.isFile(entry.path))
+        links[link.id] = {...link, songbookId: place.book.id, path: entry.path};
+      else if (place.kind === 'removed') markDeleted(kind, remote, {...link, songbookId}, true);
       else s.state.held[link.id] = true;
     }
   }
@@ -110,11 +142,12 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
 /**
  * Innhold i en sangbok som er slettet uten gjeldende målbok, venter på brukerens valg (#173): én post
  * per sangbok i konfliktlisten, med sangene og setlistene som står i boken: koblingene i det flettede
- * biblioteket (der står også enhetens egne sanger) og setlistene på enheten. Posten følger innholdet, og går når boken får gjeldende målbok eller ikke har innhold.
+ * biblioteket og elementene på enheten, likt for begge filtyper. Posten følger innholdet, og går når
+ * boken får gjeldende målbok eller ikke har innhold.
  */
 export function awaitChoices(s: SyncSession, merged: Manifest) {
   const posts = new Map<string, DeletedBookConflict>();
-  const add = (field: 'songs' | 'setlists', id: string, bookId: string) => {
+  const add = (field: FileKind['field'], id: string, bookId: string) => {
     if (!awaitsChoice(merged, bookId)) return;
     let post = posts.get(bookId);
     if (!post) {
@@ -123,11 +156,13 @@ export function awaitChoices(s: SyncSession, merged: Manifest) {
     }
     if (!post[field].includes(id)) post[field].push(id);
   };
-  for (const link of Object.values(merged.songs)) add('songs', link.id, link.songbookId);
-  for (const link of Object.values(merged.setlists ?? {})) add('setlists', link.id, link.songbookId);
-  for (const setlist of s.snapshot.setlists)
-    if (!merged.deletedSetlists?.[setlist.id])
-      add('setlists', setlist.id, merged.setlists?.[setlist.id]?.songbookId ?? setlist.songbookId);
+  for (const kind of fileKinds) {
+    const links = kind.links(merged);
+    for (const link of Object.values(links)) add(kind.field, link.id, link.songbookId);
+    for (const item of kind.items(s.snapshot))
+      if (!merged[kind.deletedField]?.[item.id])
+        add(kind.field, item.id, links[item.id]?.songbookId ?? item.songbookId);
+  }
   for (const post of posts.values()) {
     post.songs.sort();
     post.setlists.sort();
@@ -156,27 +191,24 @@ export async function answerChoice(
   // Content that never reached the library, in the book, with IDs the dialog showed: it leaves
   // nothing behind and is removed on the device now. Uploaded content gets a deletion mark and is
   // removed on the device as other deleted content, after the library is written.
-  const local = <T extends {id: string; songbookId: string}>(
-    items: T[],
-    ids: string[],
-    links?: Record<string, unknown>,
-  ) => items.filter(item => ids.includes(item.id) && item.songbookId === id && !links?.[item.id]).map(item => item.id);
-  const deleteSongs = local(s.snapshot.songs, conflict.songs, remote.songs),
-    deleteSetlists = local(s.snapshot.setlists, conflict.setlists, remote.setlists);
-  for (const songId of conflict.songs) {
-    const link = remote.songs[songId];
-    if (link?.songbookId === id) deleteSong(remote, link);
-  }
-  for (const setlistId of conflict.setlists) {
-    const link = remote.setlists?.[setlistId];
-    if (link?.songbookId !== id) continue;
-    (remote.deletedSetlists ??= {})[setlistId] = {id: setlistId, fileId: link.fileId, songbookId: id};
-    delete remote.setlists![setlistId];
-  }
-  if (!deleteSongs.length && !deleteSetlists.length) return;
-  s.snapshot.songs = s.snapshot.songs.filter(song => !deleteSongs.includes(song.id));
-  s.snapshot.setlists = s.snapshot.setlists.filter(setlist => !deleteSetlists.includes(setlist.id));
-  await s.save({deleteSongs, deleteSetlists});
+  const removed = fileKinds.map(kind => {
+    const ids = conflict[kind.field],
+      links = kind.links(remote);
+    const local = kind
+      .items(s.snapshot)
+      .filter(item => ids.includes(item.id) && item.songbookId === id && !links[item.id])
+      .map(item => item.id);
+    for (const itemId of ids) {
+      const link = links[itemId];
+      if (link?.songbookId === id) markDeleted(kind, remote, link);
+    }
+    return {kind, local};
+  });
+  if (!removed.some(({local}) => local.length)) return;
+  const snapshot = s.snapshot as unknown as Record<FileKind['field'], {id: string}[]>;
+  for (const {kind, local} of removed)
+    snapshot[kind.field] = snapshot[kind.field].filter(item => !local.includes(item.id));
+  await s.save(Object.fromEntries(removed.map(({kind, local}) => [kind.removeField, local])));
 }
 export function removedChanges(s: SyncSession, remote: Manifest) {
   const removed = Object.keys(remote.deletedSongs ?? {}),

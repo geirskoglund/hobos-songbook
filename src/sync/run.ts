@@ -32,11 +32,10 @@ import {
   followMovedFiles,
   followLinks,
   confirmTrashed,
-  inspectSetlists,
   markDeletedSetlists,
   newFiles,
+  recordLinks,
   removeDeletedSetlists,
-  setlistLinks,
   setlistMoves,
   trashFiles,
   uploadSetlists,
@@ -52,19 +51,20 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * Vanlig synkronisering. Fasene i rekkefølge:
  * 1. Ingen lokalt arbeid, eller manuell kontroll uten endringer i Dropbox: avslutt tidlig.
  * 2. Les biblioteket og flettegrunnlaget fra Dropbox under den delte låsen (readRemoteLibrary), og
- *    la plasseringen av setlistefilene avgjøre koblinger og slettemerker (inspectSetlists). Setlister
- *    slettet her får slettemerke (markDeletedSetlists), og en fil funnet i Deleted gir kvittering.
- * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper og reserver nye stier (mergeLibrary).
- *    Innhold i en sangbok slettet uten gjeldende målbok venter i én post per sangbok (awaitChoices).
+ *    la plasseringen av sang- og setlistefilene avgjøre koblinger og slettemerker (inspectRemovals).
+ *    Setlister slettet her får slettemerke (markDeletedSetlists), og en fil funnet i Deleted gir
+ *    kvittering.
+ * 3. Flett lokalt og fjernt bibliotek, opprett sangbokmapper, ta inn nye sang- og setlistefiler
+ *    (discover) og reserver nye stier (mergeLibrary). Innhold i en sangbok slettet uten gjeldende
+ *    målbok venter i én post per sangbok (awaitChoices).
  * 4. Synkroniser hver sang: persondata, innhold, flytting og originaler (syncSongs).
  * 5. Skriv biblioteket og bekreft det lokalt. Manuelt tas sangbøker og slettinger inn lokalt.
- * 6. Manuelt fjernes setlister med slettemerke (removeDeletedSetlists), nye setlistefiler tas inn
- *    (discoverSetlists), og bokvalget følger koblingen (followLinks). Flytt filene til setlister med
+ * 6. Manuelt fjernes setlister med slettemerke (removeDeletedSetlists). Flytt filene til setlister med
  *    slettemerke til sangbokens Deleted (trashFiles), og setlistefilene i slettede sangbøker til
  *    sangboken koblingen peker på, med sangenes flytter (moveSetlists): biblioteket er skrevet og
- *    godkjenner flyttingen. En flyttet fil som aldri er hentet, tas inn der den kom (discoverSetlists).
- *    Planlegg hver setliste med fil (uploadSetlists): last opp, hent (bare manuelt) eller før konflikt.
- *    Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
+ *    godkjenner flyttingen. Manuelt hentes koblede setlistefiler enheten ikke har (discoverSetlists),
+ *    også der flyttingen la dem, og bokvalget følger koblingen (followLinks). Planlegg hver setliste
+ *    med fil (uploadSetlists): last opp, hent (bare manuelt) eller før konflikt.
  * 7. Fullfør arkivering og navneendringer.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
@@ -112,8 +112,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       return s.state;
     const {manifestFile, remote, base, publishedIds} = await readRemoteLibrary(s, manual);
     holdFirstJoinMatches(s);
-    inspectSetlists(s, remote);
-    // The answer sees where the files lie now: inspectRemovals and inspectSetlists have run.
+    // The answer sees where the files lie now: inspectRemovals has run.
     if (answer) await answerChoice(s, remote, answer);
     await markDeletedSetlists(s, remote);
     confirmTrashed(s, remote);
@@ -130,12 +129,12 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) await finishRemovals(s);
     acknowledgeLibrary(s, merged, local, readySongs);
     if (manual) await applyLibrary(s, merged, local, removeDeletedSetlists(s, merged));
-    if (manual) await discoverSetlists(s, merged);
-    if (manual) await followLinks(s, merged);
     const trashed = await trashFiles(s, merged);
     const moved = await moveSetlists(s, merged);
-    // A setlist file never fetched here is taken in where the move put it, in the same run (#170 1).
-    if (manual && moved) await discoverSetlists(s, merged);
+    // Temporarily after the library is written (#176): a linked setlist file never fetched here is
+    // taken in, also where the move put it in the same run (#170 1).
+    if (manual) await discoverSetlists(s, merged);
+    if (manual) await followLinks(s, merged);
     complete = (await uploadSetlists(s, merged, manual, setlistResolution)) && complete;
     await linkSetlists(s, merged, local, base, trashed || moved);
     complete = (await settleNamespace(s, merged)) && complete;
@@ -840,7 +839,7 @@ async function writeLibrary(s: SyncSession, manifestFile: FileValue | null, merg
  * tidligere skriving ble avbrutt). En kobling lik begge deler er ikke endret her, og Dropbox gjelder.
  */
 async function linkSetlists(s: SyncSession, merged: Manifest, local: Manifest, base: Manifest, moved: boolean) {
-  const links = setlistLinks(s, merged.books);
+  const links = recordLinks(s, merged.books);
   let changed = moved;
   for (const [id, link] of Object.entries(links))
     if (

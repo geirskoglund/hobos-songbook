@@ -4,7 +4,8 @@ import {emptyManifest, type Manifest} from './state.ts';
 import {originalFilename} from './filenames.ts';
 import {needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
-import {setlistLinks, setlistLinksPending, setlistsChanged} from './setlists.ts';
+import {recordLinksPending, setlistsChanged} from './setlists.ts';
+import {fileKinds, type FileLink} from './kinds.ts';
 export const personalOf = (snapshot: SyncSnapshot, id: string) =>
   personalData(snapshot.personal.find(p => p.songId === id) ?? {songId: id, version: 3, chorus: {}});
 export function localManifest(s: SyncSession): Manifest {
@@ -13,18 +14,22 @@ export function localManifest(s: SyncSession): Manifest {
     local.books[book.id] = {...s.state.manifest.books[book.id], ...s.state.folders[book.id], ...book};
   for (const [id, {moved: _, ...book}] of Object.entries(s.snapshot.journal.deletedBooks))
     local.books[id] = {...s.state.manifest.books[id], ...s.state.folders[id], ...book};
-  for (const song of s.snapshot.songs.filter(ownSong)) {
-    const previous = s.state.manifest.songs[song.id] ?? s.state.reservations[song.id];
-    local.songs[song.id] = {
-      ...previous,
-      id: song.id,
-      songbookId: song.songbookId,
-      origin: song.origin,
-      path: previous?.path ?? '',
-    };
+  // Each item on the device gives its link, from the link the library confirmed or the file reserved.
+  for (const kind of fileKinds) {
+    const links: Record<string, FileLink> = {};
+    for (const item of kind.items(s.snapshot).filter(kind.own)) {
+      const previous = kind.links(s.state.manifest)[item.id] ?? kind.reservations(s.state)[item.id];
+      const link = {
+        ...previous,
+        id: item.id,
+        songbookId: item.songbookId,
+        ...kind.extra(item),
+        path: previous?.path ?? '',
+      };
+      if (kind.linkable(link)) links[item.id] = link;
+    }
+    local[kind.field] = links as never;
   }
-  const setlists = setlistLinks(s, local.books);
-  if (Object.keys(setlists).length) local.setlists = setlists;
   return local;
 }
 export function hasLocalWork(s: SyncSession) {
@@ -39,7 +44,7 @@ export function hasLocalWork(s: SyncSession) {
     Object.keys(s.state.decisions).length ||
     Object.values(s.state.uploads ?? {}).some(job => job.status !== 'done') ||
     setlistsChanged(s) ||
-    setlistLinksPending(s)
+    recordLinksPending(s)
   )
     return true;
   // Content added to a songbook deleted without a current target joins its post (#173).

@@ -724,8 +724,14 @@ async function linkedFirstElsewhere({band = false} = {}) {
   const copy = await a.files.write(`${folder}/Kopi.setlist`, original.text, null);
   // B takes in the copy with a new ID, and the run stops before the link is written.
   b.change(d => d.setlists.push({...setlist('mine', 'Min'), songbookId, items: []}));
-  a.fail(`${folder}/Min.setlist`);
+  const write = a.files.write;
+  a.files.write = async (path, ...rest) => {
+    if (path === '/.app/library.json')
+      throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.request'}, 'lost');
+    return write(path, ...rest);
+  };
   await assert.rejects(syncOn(b, a));
+  a.files.write = write;
   const own = b.data.setlists.find(x => !['sl', 'mine'].includes(x.id))?.id;
   assert.ok(own);
   // A links the copy first, with an ID of its own.
