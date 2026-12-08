@@ -34,6 +34,12 @@ export interface FileKind {
   conflict(conflict: Conflict): string | undefined;
   /** En fil av filtypen, i en mappe filtypen kan ligge i: filendelsen og stedet i sangboken. */
   isFile(path: string): boolean;
+  /** Sangboken og området en fil av filtypen ligger i, når stien er et sted filtypen kan ligge. */
+  locate(path: string): {bookPath: string; area: 'Private' | 'Shared' | 'Import'} | undefined;
+  /** Koblingen en reservasjon gir for en fil funnet i sangboken `bookId`. */
+  linkOf(reservation: {id: string; fileId?: string; path: string}, bookId: string): FileLink;
+  /** Feltet står bare i biblioteket når filtypen har koblinger. */
+  optional: boolean;
   /** Koblingen kan stå i biblioteket: formatet krever fil-ID og en gyldig sti for setlister. */
   linkable(link: FileLink): boolean;
   /** Elementet på enheten synkes som egen fil; en importert sang hører til importen. */
@@ -65,6 +71,10 @@ export const songKind: FileKind = {
   decisions: id => [`${id}:content`, `${id}:personal`],
   conflict: conflict => ('songId' in conflict ? conflict.songId : undefined),
   isFile: path => Boolean(songLocation(path)),
+  locate: path => songLocation(path),
+  // A song reservation is a link with its own book.
+  linkOf: reservation => ({...(reservation as SongLink)}),
+  optional: false,
   linkable: () => true,
   own: item => ownSong(item as SongLink),
   extra: item => ({origin: (item as SongLink).origin}),
@@ -86,6 +96,9 @@ export const songKind: FileKind = {
   },
 };
 
+/** En `.setlist`-fil direkte i en sangboks Private, med sangbokens sti. */
+const setlistPathParts = /^(\/Songbooks\/[^/]+)\/Private\/[^/]+\.setlist$/i;
+
 /** Nøkkelen setlistens valg i konfliktdialogen lagres under i `decisions` (#134). */
 export const setlistDecision = (id: string) => `${id}:setlist`;
 
@@ -100,6 +113,13 @@ const setlistKind: FileKind = {
   decisions: id => [setlistDecision(id)],
   conflict: conflict => (conflict.kind === 'setlist' ? conflict.setlistId : undefined),
   isFile: path => setlistPath.test(path),
+  locate(path) {
+    const match = setlistPathParts.exec(path);
+    return match ? {bookPath: match[1], area: 'Private'} : undefined;
+  },
+  // A setlist reservation names no book: the book is the one its file was found in.
+  linkOf: (reservation, bookId) => ({...reservation, songbookId: bookId}),
+  optional: true,
   linkable: link => Boolean(link.fileId && setlistPath.test(link.path)),
   own: () => true,
   extra: () => ({}),

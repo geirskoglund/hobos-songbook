@@ -280,11 +280,7 @@ export async function discover(s: SyncSession, remote: Manifest, publishedIds: S
           link => link.fileId === file.id && !remote[kind.deletedField]?.[link.id],
         ) ?? (await kind.adopt(s, file, book, remote));
       if (!known) continue;
-      (remote[kind.field] ??= {})[known.id] = {
-        ...known,
-        songbookId: 'songbookId' in known && known.songbookId ? known.songbookId : book.id,
-        fileId: file.id,
-      } as never;
+      (remote[kind.field] ??= {})[known.id] = {...kind.linkOf(known, book.id), fileId: file.id} as never;
     }
   }
   // Files no longer in Dropbox are forgotten.

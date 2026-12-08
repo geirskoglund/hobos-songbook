@@ -1,4 +1,4 @@
-import {awaitsChoice, songLocation} from './model.ts';
+import {awaitsChoice} from './model.ts';
 import type {BookLink} from '../core/sync-model.ts';
 import type {DeletedBookConflict, Manifest, Resolution} from './state.ts';
 import {pathKey} from './remote.ts';
@@ -20,8 +20,7 @@ export type FilePlacement =
 export function filePlacement(path: string, books: BookLink[]): FilePlacement {
   if (!/^\/Songbooks\/[^/]+\//i.test(path) || /^\/Songbooks\/[^/]+\/(?:Originals|Deleted)\//i.test(path))
     return {kind: 'removed'};
-  const setlist = /^(\/Songbooks\/[^/]+)\/Private\/[^/]+\.setlist$/i.exec(path),
-    location = songLocation(path) ?? (setlist ? {bookPath: setlist[1], area: 'Private' as const} : undefined);
+  const location = fileKinds.map(kind => kind.locate(path)).find(Boolean);
   if (!location) return {kind: 'unknown'};
   const owners = books.filter(book => book.path && pathKey(book.path) === pathKey(location.bookPath)),
     active = owners.find(book => !book.deleted),

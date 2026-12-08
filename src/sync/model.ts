@@ -287,8 +287,8 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
         deleted[id] ? undefined : followTarget(remote, value, kind.links(remote)),
     );
     for (const id of Object.keys(deleted)) delete entries[id];
+    if (kind.optional && !Object.keys(entries).length) delete result[kind.field];
   }
-  if (!Object.keys(result.setlists!).length) delete result.setlists;
   const names = new Map<string, string>();
   for (const book of Object.values(result.books).filter(b => !b.deleted)) {
     const key = book.name.normalize('NFC').toLocaleLowerCase('nb');
