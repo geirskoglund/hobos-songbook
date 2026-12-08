@@ -6,6 +6,7 @@ import {RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {mergeManifest} from '../src/sync/model.ts';
 import {emptyManifest} from '../src/sync/state.ts';
 import {creationQueue} from '../src/sync/creations.ts';
+import {trashFiles} from '../src/sync/removals.ts';
 
 const syncOn = (device, cloud, manual = true) =>
   syncEngine(device.storage, cloud.files, 'account', {valid: () => true, changed() {}}).run(manual);
@@ -316,4 +317,72 @@ test('#177 8: a claim without a file kind in the upload index, as older code wro
   assert.equal(state.failure, undefined);
   assert.deepEqual(c.data.songs.map(x => x.id).sort(), ['mine', 'one']);
   assert.equal(state.pending, false);
+});
+
+// Sangenes motstykke til setlistetestene som leser reservasjonen etter en hentet eller flyttet fil
+// («#164 4», «#172 4»): reservasjonen følger filen når den er ferdig, så stien den hadde, er ledig.
+test('F1 trinn 18: a song file renamed by hand frees its old path: a new song with that name gets it, without a number', async () => {
+  const f = fixture();
+  f.change(d => (d.personal = [{songId: 'one', version: 3, chorus: {}}]));
+  await settle(f);
+  const old = (await library(f)).songs.one.path,
+    renamed = old.replace(/[^/]+$/, 'Omdøpt.cho');
+  await f.files.move(old, renamed);
+  let state = await settle(f);
+  assert.equal(state.failure, undefined);
+  assert.equal((await library(f)).songs.one.path, renamed);
+  f.change(d => {
+    d.songs.push(song('two'));
+    d.personal.push({songId: 'two', version: 3, chorus: {}});
+  });
+  state = await settle(f);
+  assert.equal(state.failure, undefined);
+  assert.equal((await library(f)).songs.two.path, old);
+  assert.equal(state.pending, false);
+});
+
+// Sangenes motstykke til «#170 8: a setlist file the library links to a living setlist …».
+test('F1 trinn 23: a song file the library links to a living song is not moved to Deleted by an old deletion mark', async () => {
+  const path = '/Songbooks/Standard/Private/en.cho',
+    entries = [
+      {id: 'id:std', path: '/Songbooks/Standard', folder: true},
+      {id: 'id:one', path, rev: '1'},
+    ];
+  const session = () => {
+    const moves = [];
+    return {
+      moves,
+      s: {
+        state: {reservations: {}, bases: {}},
+        snapshot: {songs: [], setlists: []},
+        index: {find: key => entries.find(entry => entry.id === key || entry.path === key)},
+        folder: async path => ({id: 'id:deleted', path}),
+        namespace: {move: async batch => moves.push(...batch)},
+        save: async () => {},
+      },
+    };
+  };
+  const merged = emptyManifest();
+  merged.books.standard = {id: 'standard', name: 'Standard', path: '/Songbooks/Standard', folderId: 'id:std'};
+  merged.deletedSongs = {one: {id: 'one', fileId: 'id:one', songbookId: 'standard'}};
+  merged.songs = {
+    back: {
+      id: 'back',
+      songbookId: 'standard',
+      fileId: 'id:one',
+      path,
+      origin: {kind: 'local', filename: 'en.txt', importedAt: '2026-01-01'},
+    },
+  };
+  const linked = session();
+  await trashFiles(linked.s, merged);
+  assert.deepEqual(linked.moves, []);
+  // Without the link, the mark moves the file.
+  merged.songs = {};
+  const free = session();
+  await trashFiles(free.s, merged);
+  assert.deepEqual(
+    free.moves.map(move => [move.fileId, move.to]),
+    [['id:one', '/Songbooks/Standard/Deleted/en.cho']],
+  );
 });

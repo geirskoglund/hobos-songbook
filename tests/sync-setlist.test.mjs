@@ -1912,8 +1912,10 @@ test('#154: a moved file that is changed in Dropbox is neither overwritten nor d
   const state = await settle(a, a, false);
   assert.equal(named(a, 'Øving').text, remote);
   assert.equal(state.pending, true);
-  // #176: the file in conflict is read again on every run, as a song.
+  // #176: the file in conflict is read again on every run, as a song: once.
+  a.calls.length = 0;
   await settle(a, a, false);
+  assert.equal(setlistReads(a, named(a, 'Øving')), 1);
   deleteSetlist(a);
   await settle(a, a, false);
   assert.equal(named(a, 'Øving').text, remote);
@@ -2879,6 +2881,29 @@ test('#164 4: every uploaded setlist has its link in the library when the run is
   });
 });
 
+// #164 5 i formen enheten skriver nå (#174): en setliste med fil-ID og grunnlag på enheten, i et bibliotek
+// uten setlister, får koblingen sin ved en automatisk kjøring, uten ny fil.
+test('#164 5: a stored record with a file ID gets its link without a new file on an automatic run', async () => {
+  const f = await connected();
+  const {songbookId: _, ...stored} = setlist();
+  const file = await f.files.write(
+    '/Songbooks/Standard/Private/Øving.setlist',
+    JSON.stringify({version: 1, ...stored}),
+    null,
+  );
+  f.change(d => {
+    d.setlists.push(setlist());
+    storeRecords(d.state, {sl: {path: file.path, fileId: file.id, rev: file.rev, base: contentOf(setlist())}});
+  });
+  assert.equal((await library(f)).setlists, undefined);
+  await f.run(false);
+  assert.deepEqual((await library(f)).setlists, {
+    sl: {id: 'sl', songbookId: 'standard', fileId: file.id, path: file.path},
+  });
+  assert.equal(setlistFiles(f).length, 1);
+  assert.equal((await f.files.read(file.path)).rev, file.rev);
+});
+
 test('#164 5: a stored record without a file ID gives no link', async () => {
   const f = await connected();
   const {songbookId: _, ...stored} = setlist();
@@ -3455,8 +3480,28 @@ test('#172 4: Synkroniser does not move a setlist to a deleted songbook its link
       const value = await library(a);
       assert.ok(value.books.alfa.deleted && value.setlists.sl.songbookId === 'alfa', name);
     } else b.change(d => (d.setlists.find(x => x.id === 'sl').songbookId = 'b-gamma'));
-    const before = structuredClone(b.data.setlists.find(x => x.id === 'sl'));
-    await settle(b, a);
+    const before = structuredClone(b.data.setlists.find(x => x.id === 'sl')),
+      record = structuredClone(records(b.data.state).sl),
+      saved = [],
+      commit = b.storage.commit;
+    b.storage.commit = async (...args) => {
+      saved.push(...(args[2]?.setlists ?? []).filter(x => x.id === 'sl'));
+      return commit(...args);
+    };
+    const state = await settle(b, a);
+    b.storage.commit = commit;
+    // The file of a link to a deleted songbook stays where it is, and the record with it, and nothing is
+    // saved. A setlist moved here gets its file moved and the record follows (#178), and Synkroniser
+    // saves it unchanged after the upload, as a song.
+    if (deleted) {
+      assert.deepEqual(saved, [], name);
+      assert.deepEqual(records(state).sl, record, name);
+    } else
+      assert.deepEqual(
+        saved,
+        saved.map(() => before),
+        name,
+      );
     assert.deepEqual(
       b.data.setlists.find(x => x.id === 'sl'),
       before,
