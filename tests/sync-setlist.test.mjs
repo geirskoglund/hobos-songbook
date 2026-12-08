@@ -3716,3 +3716,30 @@ test('#178 25: the receipt of a setlist move is kept until the library confirms 
   assert.equal(state.movedSetlists?.sl, undefined);
   assert.equal((await library(a)).setlists.sl.path, receipt.path);
 });
+
+/**
+ * #179 7: a file is moved by hand from Private to a folder in Private, and a new file with the same name
+ * is put where it was. The link still has the old path, so the new file lies at a published link's path:
+ * discover asks the set of published items of the file's own kind, and the new file is not taken in.
+ */
+for (const field of ['songs', 'setlists'])
+  test(`#179 7: a new ${field === 'songs' ? 'song' : 'setlist'} file at the path of a published link of its kind is not taken in as a new item`, async () => {
+    const f = await connected();
+    const id = field === 'songs' ? 'one' : 'sl';
+    if (field === 'setlists') {
+      f.change(d => d.setlists.push(setlist()));
+      await f.run(true);
+    }
+    const old = await f.files.read((await library(f))[field][id].fileId);
+    const name = old.path.split('/').at(-1);
+    await f.files.move(old.path, old.path.replace(`/Private/${name}`, `/Private/Gammel/${name}`));
+    const added = await f.files.write(old.path, old.text, null);
+    await f.run(true);
+    assert.deepEqual(
+      f.data[field].map(item => item.id),
+      [id],
+    );
+    const value = await library(f);
+    assert.deepEqual(Object.keys(value[field]), [id]);
+    assert.ok(!Object.values(value[field]).some(link => link.fileId === added.id));
+  });

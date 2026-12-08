@@ -159,6 +159,11 @@ export interface FileKind {
   /** Feltene koblingen har bare for sanger: opprinnelsen. */
   extra(item: object): object;
   /**
+   * Filtypen kan importeres (F1 c): et nytt importert element har ingen personfil ennå og regnes ikke
+   * som publisert i kjøringen som henter det.
+   */
+  imported: boolean;
+  /**
    * ID-en i en ny fil av filtypen, lest fra innholdet (F1 b), eller undefined når filen ikke er av
    * filtypen. `taken` sier om en ID alt er i bruk. Uten denne får en ny fil en ny ID uten å leses.
    */
@@ -202,6 +207,7 @@ export const songKind: FileKind = {
   optional: false,
   own: item => ownSong(item as SongLink),
   extra: item => ({origin: (item as SongLink).origin}),
+  imported: true,
   async adopt(s, file) {
     const link: SongLink = {
       ...file,
@@ -264,6 +270,7 @@ const setlistKind: FileKind = {
   optional: true,
   own: () => true,
   extra: () => ({}),
+  imported: false,
   identify: setlistFileId,
   adopt: async (_, link) => link,
   get plan() {
@@ -272,6 +279,9 @@ const setlistKind: FileKind = {
 };
 
 export const fileKinds = [songKind, setlistKind];
+
+/** ID-ene som er publisert i biblioteket, for hver filtype. */
+export type Published = Record<FileKind['field'], Set<string>>;
 
 /** Beskrivelsen av filtypen med feltet `field`, slik opplastingsjobben navngir den (#177). */
 export const fileKind = (field: FileKind['field']) => fileKinds.find(kind => kind.field === field)!;

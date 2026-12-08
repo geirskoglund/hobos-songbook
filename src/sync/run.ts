@@ -27,7 +27,7 @@ import {
 } from './removals.ts';
 import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
 import {finishFile, prepareFile} from './song-plan.ts';
-import {fileKinds, type FileDecision, type FileKind, type FileLink, type FilePlan} from './kinds.ts';
+import {fileKinds, type FileDecision, type FileKind, type FileLink, type FilePlan, type Published} from './kinds.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
@@ -99,23 +99,18 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       (await confirmUnchanged(s, library))
     )
       return s.state;
-    const {manifestFile, remote, base, publishedIds} = await readRemoteLibrary(s, manual);
+    const {manifestFile, remote, base, published} = await readRemoteLibrary(s, manual);
     holdFirstJoinMatches(s);
     // The answer sees where the files lie now: inspectRemovals has run.
     if (answer) await answerChoice(s, remote, answer);
     await markDeletedHere(s, remote);
     confirmTrashed(s, remote);
     await followStoredTargets(s, remote, manual);
-    const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
+    const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, published, manual);
     awaitChoices(s, merged);
     await reservePaths(s, merged);
     // A published link stays as Dropbox has it until the plan finishes the file, for every file kind, and
-    // the plan moves the file to the songbook the link points to (#178). New imported songs are not
-    // published (F1 c).
-    const published: Record<FileKind['field'], Set<string>> = {
-      songs: publishedIds,
-      setlists: new Set(Object.keys(remote.setlists ?? {})),
-    };
+    // the plan moves the file to the songbook the link points to (#178).
     const ready = Object.fromEntries(
       fileKinds.map(kind => [
         kind.field,
@@ -132,7 +127,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
         ...(kind.plan.personal
           ? {
               before: (batch: SongBatch, entries: FileLink[]) =>
-                seedPersonalFiles(s, batch, entries as SongLink[], publishedIds),
+                seedPersonalFiles(s, batch, entries as SongLink[], published[kind.field]),
             }
           : {}),
       })),
@@ -346,7 +341,13 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
     s.snapshot = s.identities.project();
     await s.save();
   }
-  const publishedIds = new Set([...Object.keys(s.state.manifest.songs), ...Object.keys(remote.songs)]);
+  // For every file kind, the IDs the library or this device's confirmed library has.
+  const publishedIds = Object.fromEntries(
+    fileKinds.map(kind => [
+      kind.field,
+      new Set([...Object.keys(kind.links(s.state.manifest)), ...Object.keys(kind.links(remote))]),
+    ]),
+  ) as Published;
   await inspectRemovals(s, remote);
   s.removedIds = new Set(Object.keys(remote.deletedSongs ?? {}));
   await s.uploads.recover();
@@ -366,7 +367,7 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
     s.snapshot = s.identities.project();
     await s.save();
   }
-  return {manifestFile, remote, base, publishedIds};
+  return {manifestFile, remote, base, published: publishedIds};
 }
 
 /**
@@ -407,13 +408,7 @@ function holdFirstJoinMatches(s: SyncSession) {
 }
 
 /** Fletter lokalt og fjernt bibliotek og oppretter sangbokmappene. Manuelt også nye filer i Private. */
-async function mergeLibrary(
-  s: SyncSession,
-  remote: Manifest,
-  base: Manifest,
-  publishedIds: Set<string>,
-  manual: boolean,
-) {
+async function mergeLibrary(s: SyncSession, remote: Manifest, base: Manifest, published: Published, manual: boolean) {
   // A deleted import's songs are removed from the remote library before it is merged.
   if (manual) await removeImports(s, remote);
   let local = localManifest(s);
@@ -422,7 +417,7 @@ async function mergeLibrary(
   let merged = mergeManifest(base, local, remote);
   const pendingNames = await ensureBooks(s, merged);
   if (manual) {
-    await discover(s, merged, publishedIds);
+    await discover(s, merged, published);
     if (await s.identities.songs(merged, ownSong, s.uploads.discard, s.uploads.discardMany)) {
       const previous = local;
       s.snapshot = s.identities.project();
@@ -430,8 +425,10 @@ async function mergeLibrary(
       for (const id of Object.keys(previous.songs)) if (!local.songs[id] && !remote.songs[id]) delete merged.songs[id];
       await s.save();
     }
-    // New imported songs have no personal file yet, so they are not treated as published.
-    for (const id of await fetchImports(s, merged)) publishedIds.delete(id);
+    // New imported items have no personal file yet, so they are not treated as published (F1 c).
+    const fetched = await fetchImports(s, merged);
+    for (const kind of fileKinds.filter(kind => kind.imported))
+      for (const id of fetched) published[kind.field].delete(id);
     merged = mergeManifest(base, local, merged);
   }
   return {local, merged, pendingNames};

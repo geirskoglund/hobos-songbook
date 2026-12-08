@@ -5,7 +5,7 @@ import {failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {maxFileBytes} from '../core/limits.ts';
 import type {SyncSession} from './session.ts';
-import {fileKinds, type FileKind, type FileLink} from './kinds.ts';
+import {fileKinds, type FileKind, type FileLink, type Published} from './kinds.ts';
 import {
   appFolder,
   bookAreas,
@@ -55,9 +55,10 @@ export async function refreshBookNames(s: SyncSession, remote: Manifest) {
       book.id,
     );
     book.path = current.path;
-    for (const song of Object.values(remote.songs))
-      if (song.songbookId === book.id && song.path.toLowerCase().startsWith(previousPath.toLowerCase() + '/'))
-        song.path = current.path + song.path.slice(previousPath.length);
+    for (const kind of fileKinds)
+      for (const link of Object.values(kind.links(remote)))
+        if (link.songbookId === book.id && link.path.toLowerCase().startsWith(previousPath.toLowerCase() + '/'))
+          link.path = current.path + link.path.slice(previousPath.length);
     s.state.folders[book.id] = {...book};
     await s.save();
   }
@@ -256,7 +257,7 @@ async function adopt(
   }
   return kind.adopt(s, link);
 }
-export async function discover(s: SyncSession, remote: Manifest, publishedIds: Set<string>) {
+export async function discover(s: SyncSession, remote: Manifest, published: Published) {
   for (const entry of await s.step(() => s.files.list(songbooksFolder))) {
     if (
       !entry.folder ||
@@ -301,7 +302,7 @@ export async function discover(s: SyncSession, remote: Manifest, publishedIds: S
         Object.values(links).some(
           link =>
             link.fileId === file.id ||
-            (publishedIds.has(link.id) && link.path.toLowerCase() === file.path.toLowerCase()),
+            (published[kind.field].has(link.id) && link.path.toLowerCase() === file.path.toLowerCase()),
         ) ||
         Object.values(remote[kind.deletedField] ?? {}).some(mark => mark.fileId === file.id && !mark.trashed) ||
         (entry?.rev && ignored[file.id] === entry.rev)
