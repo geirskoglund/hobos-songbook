@@ -1,5 +1,3 @@
-import {withSongbook} from './songbook.ts';
-
 /**
  * En sang i setlisten. Tittel og toneart huskes, slik at raden kan vises også om sangen senere
  * forsvinner fra biblioteket (#119 F23).
@@ -52,15 +50,6 @@ export function readSetlist<T extends {items?: SetlistItem[]; songIds?: string[]
     ...rest,
     items: items ?? (songIds ?? []).map(songId => ({id: songId, type: 'song', songId, title: '', key: null})),
   };
-}
-
-/**
- * Setlisten slik appen leser den fra lageret på enheten. En setliste lagret fra før setlister hørte
- * til en sangbok, får sangboken en sang uten sangbok får (`withSongbook`). Lesingen skriver ikke, og
- * en sangbok enheten ikke har, beholdes, som for en sang (#180 6).
- */
-export function storedSetlist<T extends {items?: SetlistItem[]; songIds?: string[]; songbookId?: string}>(stored: T) {
-  return withSongbook(readSetlist(stored));
 }
 
 /** Sangene som står i setlisten. */

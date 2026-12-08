@@ -1,21 +1,14 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import {cleanPersonal, reconcilePersonal} from '../domain/annotations.ts';
 import {standardSongbook, songbookName, MissingSongbookError, withSongbook, type Songbook} from '../domain/songbook.ts';
-import {
-  readSetlist,
-  storedSetlist,
-  rememberSongs,
-  setlistName,
-  type Setlist,
-  type SetlistItem,
-} from '../domain/setlist.ts';
+import {readSetlist, rememberSongs, setlistName, type Setlist, type SetlistItem} from '../domain/setlist.ts';
 import {rememberDeleted, trackLocal} from './journal.ts';
 import {importedSong} from '../domain/song.ts';
 import {readOnlyImport} from '../domain/edit-session.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
 import {transferPlan, type TransferPlan} from '../domain/transfer.ts';
 import {syncStateKey} from '../core/paths.ts';
-const schemaVersion = 4;
+const schemaVersion = 5;
 export interface LibrarySnapshot {
   songs: Song[];
   songbooks: Songbook[];
@@ -30,11 +23,7 @@ interface SyncedFileNames {
   manifest: {songs: Record<string, {path: string}>};
 }
 /** En setliste slik den ligger i lageret, også fra før elementene fantes. */
-type StoredSetlist = Omit<Setlist, 'items' | 'songbookId'> & {
-  items?: SetlistItem[];
-  songIds?: string[];
-  songbookId?: string;
-};
+type StoredSetlist = Omit<Setlist, 'items'> & {items?: SetlistItem[]; songIds?: string[]};
 /**
  * Det lagringen på enheten skiller på mellom filtypene: lagene som hører til elementet og skrives og
  * slettes med det. Bare sanger har et personlig lag (F1 c).
@@ -84,7 +73,7 @@ export function songStorage(namespace: string) {
           reject(new Error('Kunne ikke åpne sanglageret. Nettleseren tillater ikke lokal lagring.'));
           return;
         }
-        request.onupgradeneeded = () => {
+        request.onupgradeneeded = event => {
           // A database removed between attempts must not be replaced with a new v1 store.
           if (existingVersion) {
             request.transaction!.abort();
@@ -97,16 +86,21 @@ export function songStorage(namespace: string) {
           if (!db.objectStoreNames.contains('songbooks')) {
             const books = db.createObjectStore('songbooks', {keyPath: 'id'});
             books.add({...standardSongbook});
-            const cursor = request.transaction!.objectStore('songs').openCursor();
-            cursor.onsuccess = () => {
-              const entry = cursor.result;
-              if (!entry) return;
-              if (!entry.value.songbookId) entry.update(withSongbook(entry.value));
-              entry.continue();
-            };
           }
           if (!db.objectStoreNames.contains('setlists')) db.createObjectStore('setlists', {keyPath: 'id'});
           if (!db.objectStoreNames.contains('sync')) db.createObjectStore('sync', {keyPath: 'id'});
+          // v5: a song or setlist stored before files belonged to a songbook gets one in the same
+          // upgrade transaction, for every file type alike (#119 F38, #180 6). Not journaled.
+          if (event.oldVersion < 5)
+            for (const kind of Object.keys(storedKinds) as (keyof typeof storedKinds)[]) {
+              const cursor = request.transaction!.objectStore(kind).openCursor();
+              cursor.onsuccess = () => {
+                const entry = cursor.result;
+                if (!entry) return;
+                if (!entry.value.songbookId) entry.update(withSongbook(entry.value));
+                entry.continue();
+              };
+            }
         };
         request.onblocked = () => {
           failed = true;
@@ -134,7 +128,7 @@ export function songStorage(namespace: string) {
             return;
           }
           {
-            // v4 is additive; legacy sync entries and unknown metadata remain untouched.
+            // v5 is additive; legacy sync entries and unknown metadata remain untouched.
             const stores = [
               ['songs', 'id'],
               ['personal', 'songId'],
@@ -143,7 +137,7 @@ export function songStorage(namespace: string) {
               ['sync', 'id'],
             ] as const;
             try {
-              if (db.version !== 4 || stores.some(([name]) => !db.objectStoreNames.contains(name)))
+              if (db.version !== schemaVersion || stores.some(([name]) => !db.objectStoreNames.contains(name)))
                 throw newerDatabase();
               const tx = db.transaction(
                 stores.map(([name]) => name),
@@ -273,7 +267,7 @@ export function songStorage(namespace: string) {
           setlists = tx.objectStore('setlists').getAll();
         setlists.onsuccess = () => {
           try {
-            result = (setlists.result as StoredSetlist[]).map(storedSetlist);
+            result = (setlists.result as StoredSetlist[]).map(readSetlist);
           } catch {
             tx.abort();
           }
@@ -396,7 +390,7 @@ export function songStorage(namespace: string) {
         return {...current!, name: normalized};
       },
     });
-    return saved && storedSetlist(saved);
+    return saved && readSetlist(saved);
   }
   /**
    * Endrer setlistens elementer og lagrer dem med en gang (#119 F05), gjennom den felles lagringen.
@@ -533,9 +527,7 @@ export function songStorage(namespace: string) {
               throw new Error('Den siste sangboken kan ikke slettes. Opprett en annen sangbok først.');
             const affected = (readSongs.result as Song[]).filter(song => song.songbookId === id),
               // #119 F37: setlistene følger sangene til målboken, og en bok med setlister er ikke tom.
-              lists = (readSetlists.result as StoredSetlist[]).filter(
-                setlist => storedSetlist(setlist).songbookId === id,
-              );
+              lists = (readSetlists.result as StoredSetlist[]).filter(setlist => setlist.songbookId === id);
             if (
               (affected.length || lists.length) &&
               (targetId === id || !currentBooks.some(book => book.id === targetId))
@@ -633,7 +625,7 @@ export function songStorage(namespace: string) {
             songs: songs.result,
             songbooks: books.result,
             personal: metadata,
-            setlists: (setlists.result as StoredSetlist[]).map(storedSetlist).map(({id, songbookId}) => ({
+            setlists: (setlists.result as StoredSetlist[]).map(({id, songbookId}) => ({
               id,
               songbookId,
             })),

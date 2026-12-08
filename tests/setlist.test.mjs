@@ -8,7 +8,6 @@ import {
   pauseMinutes,
   reminderText,
   readSetlist,
-  storedSetlist,
   moveItem,
   removeItem,
   rememberSongs,
@@ -16,16 +15,22 @@ import {
 } from '../src/domain/setlist.ts';
 import {withSongbook} from '../src/domain/songbook.ts';
 
-test('#180 6: a setlist without a songbook is read in Standard, as a song without one, and an unknown songbook is kept', () => {
+test('#180 6: a song and a setlist without a songbook get Standard by the same rule, an unknown songbook is kept, and reading a setlist adds none', () => {
   assert.deepEqual(withSongbook({id: 'song'}), {id: 'song', songbookId: 'standard'});
-  assert.deepEqual(storedSetlist({id: 'b', songIds: [], future: {keep: true}}), {
+  assert.deepEqual(withSongbook({id: 'b', songIds: [], future: {keep: true}}), {
     id: 'b',
-    items: [],
+    songIds: [],
     future: {keep: true},
     songbookId: 'standard',
   });
-  assert.equal(storedSetlist({id: 'c', items: [], songbookId: 'slettet'}).songbookId, 'slettet');
-  assert.equal(storedSetlist({id: 'a', items: [], songbookId: 'band'}).songbookId, 'band');
+  assert.equal(withSongbook({id: 'c', items: [], songbookId: 'slettet'}).songbookId, 'slettet');
+  assert.equal(withSongbook({id: 'a', items: [], songbookId: 'band'}).songbookId, 'band');
+  // The rule runs once, in the storage upgrade; reading leaves the songbook as stored, as for a song.
+  assert.deepEqual(readSetlist({id: 'b', songIds: [], future: {keep: true}}), {
+    id: 'b',
+    items: [],
+    future: {keep: true},
+  });
 });
 
 test('#120: older setlists read their song IDs as song elements and keep unknown fields', () => {

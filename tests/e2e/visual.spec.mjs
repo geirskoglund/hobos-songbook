@@ -37,8 +37,20 @@ async function seed(page) {
           ])
             tx.objectStore('songbooks').put(book);
           for (const item of songs) tx.objectStore('songs').put(item);
-          tx.objectStore('setlists').put({id: 'fest', name: 'Fest', createdAt: 1, songIds: ['a', 'b']});
-          tx.objectStore('setlists').put({id: 'ovelse', name: 'Øvelse', createdAt: 2, songIds: []});
+          tx.objectStore('setlists').put({
+            id: 'fest',
+            name: 'Fest',
+            createdAt: 1,
+            songIds: ['a', 'b'],
+            songbookId: 'standard',
+          });
+          tx.objectStore('setlists').put({
+            id: 'ovelse',
+            name: 'Øvelse',
+            createdAt: 2,
+            songIds: [],
+            songbookId: 'standard',
+          });
           tx.oncomplete = () => {
             db.close();
             resolve();

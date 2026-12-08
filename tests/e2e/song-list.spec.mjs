@@ -89,7 +89,7 @@ test('v1 upgrades atomically, preserves every stored field and remains stable of
   await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
   const state = await snapshot(page);
   expect(state).toEqual({
-    version: 4,
+    version: 5,
     sync: [],
     songs: [{...legacy, songbookId: 'standard'}],
     personal: [personal],

@@ -54,7 +54,7 @@ Produksjon og test er to fullt adskilte PWA-er på samme origin (`geirskoglund.g
 
 ## Lokal lagring
 
-IndexedDB har skjemaversjon 4 med lagrene `songs`, `personal`, `songbooks`, `setlists` og `sync`.
+IndexedDB har skjemaversjon 5 med lagrene `songs`, `personal`, `songbooks`, `setlists` og `sync`.
 
 - Oppgraderinger er additive. Eldre versjoner oppgraderes uten nullstilling. Ukjent nyere versjon eller avvikende nøkler avvises uten å slette noe.
 - Ingenting slettes ved appstart, oppdatering eller publisering.

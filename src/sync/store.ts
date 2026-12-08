@@ -1,6 +1,6 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Songbook} from '../domain/songbook.ts';
-import {storedSetlist, type Setlist} from '../domain/setlist.ts';
+import {readSetlist, type Setlist} from '../domain/setlist.ts';
 import {emptyJournal, type LocalJournal} from '../core/sync-model.ts';
 import {newSyncState, type SyncState, type NamespaceJob, type PlacementJob} from './state.ts';
 import {DeferredSync, failureCodes, SyncFailure} from '../core/failure.ts';
@@ -67,7 +67,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
           songs: songs.result,
           songbooks: books.result,
           personal: personal.result,
-          setlists: (setlists.result as StoredSetlist[]).map(setlist => storedSetlist(setlist) as Setlist),
+          setlists: (setlists.result as StoredSetlist[]).map(setlist => readSetlist(setlist)),
           journal: journal.result ?? emptyJournal(),
           state: state.result ?? newSyncState(accountId),
         });
