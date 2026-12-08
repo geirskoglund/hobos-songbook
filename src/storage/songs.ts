@@ -1,9 +1,9 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import {cleanPersonal, reconcilePersonal} from '../domain/annotations.ts';
-import {standardSongbook, songbookName, MissingSongbookError, type Songbook} from '../domain/songbook.ts';
+import {standardSongbook, songbookName, MissingSongbookError, withSongbook, type Songbook} from '../domain/songbook.ts';
 import {
-  placeSetlists,
   readSetlist,
+  storedSetlist,
   rememberSongs,
   setlistName,
   type Setlist,
@@ -30,7 +30,11 @@ interface SyncedFileNames {
   manifest: {songs: Record<string, {path: string}>};
 }
 /** En setliste slik den ligger i lageret, også fra før elementene fantes. */
-type StoredSetlist = Omit<Setlist, 'items'> & {items?: SetlistItem[]; songIds?: string[]};
+type StoredSetlist = Omit<Setlist, 'items' | 'songbookId'> & {
+  items?: SetlistItem[];
+  songIds?: string[];
+  songbookId?: string;
+};
 /**
  * Det lagringen på enheten skiller på mellom filtypene: lagene som hører til elementet og skrives og
  * slettes med det. Bare sanger har et personlig lag (F1 c).
@@ -97,7 +101,7 @@ export function songStorage(namespace: string) {
             cursor.onsuccess = () => {
               const entry = cursor.result;
               if (!entry) return;
-              if (!entry.value.songbookId) entry.update({...entry.value, songbookId: standardSongbook.id});
+              if (!entry.value.songbookId) entry.update(withSongbook(entry.value));
               entry.continue();
             };
           }
@@ -255,22 +259,21 @@ export function songStorage(namespace: string) {
       };
     });
   }
-  /** Leser setlistene og gir hver setliste uten gyldig sangbok en sangbok (#119 F38). */
+  /**
+   * Leser setlistene uten å skrive. En setliste i en sangbok enheten ikke har, står der, som en sang
+   * (#180 6).
+   */
   async function readSetlists(): Promise<Setlist[]> {
     const db = await open();
     return new Promise((resolve, reject) => {
       const problem = () => new Error('Kunne ikke lese setlistene. Prøv igjen; lagrede data er beholdt.');
       let result: Setlist[] = [];
       try {
-        const tx = db.transaction(['setlists', 'songbooks'], 'readwrite'),
-          store = tx.objectStore('setlists'),
-          setlists = store.getAll(),
-          books = tx.objectStore('songbooks').getAll();
-        books.onsuccess = () => {
+        const tx = db.transaction('setlists', 'readonly'),
+          setlists = tx.objectStore('setlists').getAll();
+        setlists.onsuccess = () => {
           try {
-            const {placed, changed} = placeSetlists(setlists.result as StoredSetlist[], books.result as Songbook[]);
-            result = placed.map(readSetlist);
-            for (const setlist of changed) store.put(setlist);
+            result = (setlists.result as StoredSetlist[]).map(storedSetlist);
           } catch {
             tx.abort();
           }
@@ -393,7 +396,7 @@ export function songStorage(namespace: string) {
         return {...current!, name: normalized};
       },
     });
-    return saved && (readSetlist(saved) as Setlist);
+    return saved && storedSetlist(saved);
   }
   /**
    * Endrer setlistens elementer og lagrer dem med en gang (#119 F05), gjennom den felles lagringen.
@@ -530,8 +533,8 @@ export function songStorage(namespace: string) {
               throw new Error('Den siste sangboken kan ikke slettes. Opprett en annen sangbok først.');
             const affected = (readSongs.result as Song[]).filter(song => song.songbookId === id),
               // #119 F37: setlistene følger sangene til målboken, og en bok med setlister er ikke tom.
-              lists = placeSetlists(readSetlists.result as Setlist[], currentBooks).placed.filter(
-                setlist => setlist.songbookId === id,
+              lists = (readSetlists.result as StoredSetlist[]).filter(
+                setlist => storedSetlist(setlist).songbookId === id,
               );
             if (
               (affected.length || lists.length) &&
@@ -630,12 +633,10 @@ export function songStorage(namespace: string) {
             songs: songs.result,
             songbooks: books.result,
             personal: metadata,
-            setlists: placeSetlists(setlists.result as StoredSetlist[], books.result).placed.map(
-              ({id, songbookId}) => ({
-                id,
-                songbookId,
-              }),
-            ),
+            setlists: (setlists.result as StoredSetlist[]).map(storedSetlist).map(({id, songbookId}) => ({
+              id,
+              songbookId,
+            })),
           });
         };
         tx.onabort = tx.onerror = () => {

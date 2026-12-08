@@ -531,11 +531,12 @@ test('#127: setlists belong to one songbook, share the D09 filter and follow a d
   await goSetlists(page);
   const rows = page.locator('#setlist-list .row-choice'),
     filter = page.locator('#setlist-songbook-filter');
-  // F38: an existing setlist gets the first book alphabetically; at Alle the row shows its songbook.
+  // F38 (#180 6): an existing setlist without a songbook is in Standard, as a song without one; at Alle
+  // the row shows its songbook. Reading it writes nothing.
   await expect(filter).toHaveText('Alle');
   await expect(rows).toHaveText(['GammelStandard0 sanger']);
   expect((await read(page)).setlists).toEqual([
-    {id: 'old', name: 'Gammel', createdAt: 1, songIds: [], future: {keep: true}, songbookId: 'standard'},
+    {id: 'old', name: 'Gammel', createdAt: 1, songIds: [], future: {keep: true}},
   ]);
   // F35: at Alle a book must be chosen before Fortsett.
   await page.locator('#add-setlist').click();
@@ -660,7 +661,8 @@ test('a read error stays visible when the book filter changes elsewhere', async 
     const original = IDBObjectStore.prototype.getAll;
     IDBObjectStore.prototype.getAll = function (...args) {
       const request = original.apply(this, args);
-      if (this.name === 'setlists' && this.transaction.mode === 'readwrite') this.transaction.abort();
+      // #180 6: the overview reads the setlists alone, without writing.
+      if (this.name === 'setlists' && this.transaction.objectStoreNames.length === 1) this.transaction.abort();
       return request;
     };
   });
@@ -2254,3 +2256,112 @@ test('#180 5: the remembered title and key in a setlist are written through the 
     .toMatchObject({title: 'Hold On Tight', key: 'Bm'});
   await expect.poll(generation).toBeGreaterThan(before);
 });
+
+// #180 6: a file in a songbook another device has deleted stays in that songbook while it is in conflict,
+// for songs and setlists alike, and reading it writes nothing. The answer takes it to the target.
+/** Puts the values on the device as one saved change, the way the storage counts it. */
+const seed = (page, values) =>
+  page.evaluate(
+    values =>
+      new Promise((resolve, reject) => {
+        const r = indexedDB.open('hobos-songbook-test');
+        r.onsuccess = () => {
+          const db = r.result,
+            tx = db.transaction(['songs', 'songbooks', 'setlists', 'sync'], 'readwrite'),
+            journal = tx.objectStore('sync').get('private-local-v1');
+          journal.onsuccess = () => {
+            const j = journal.result ?? {
+              id: 'private-local-v1',
+              version: 1,
+              generation: 0,
+              deletedBooks: {},
+              sessions: {},
+            };
+            tx.objectStore('sync').put({...j, generation: j.generation + 1});
+          };
+          for (const [store, value] of values) tx.objectStore(store).put(value);
+          tx.oncomplete = () => {
+            db.close();
+            document.dispatchEvent(new Event('library-local-change'));
+            resolve();
+          };
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+    values,
+  );
+const inDeletedBook = {
+  song: {
+    store: 'songs',
+    field: 'songs',
+    item: text => ({
+      id: 'band-song',
+      songbookId: 'band',
+      original: `{t: Bandsang}\n${text}`,
+      title: 'Bandsang',
+      key: null,
+      origin: {kind: 'local', filename: 'bandsang.cho', importedAt: '2026-12-07'},
+    }),
+    remote: () => '{t: Bandsang}\nFra Dropbox',
+    overview: page => goSongs(page),
+  },
+  setlist: {
+    store: 'setlists',
+    field: 'setlists',
+    item: text => ({id: 'band-list', name: text, createdAt: 1, songbookId: 'band', items: []}),
+    remote: text => JSON.stringify({...JSON.parse(text), name: 'Fra Dropbox'}),
+    overview: page => goSetlists(page),
+  },
+};
+for (const [kind, {store, field, item, remote, overview}] of Object.entries(inDeletedBook))
+  test(`#180 6: a ${kind} in conflict in a songbook deleted on another device stays in that songbook, reading it writes nothing, and the answer takes it to the target`, async ({
+    page,
+    context,
+  }) => {
+    const mock = await dropboxMock(context);
+    await page.goto(url);
+    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+    const library = () => JSON.parse(mock.find('/.app/library.json').text),
+      id = item('').id,
+      stored = async () => (await read(page))[store].find(known => known.id === id);
+    // Akustisk is the first songbook alphabetically.
+    await seed(page, [
+      ['songbooks', {id: 'band', name: 'Band'}],
+      ['songbooks', {id: 'akustisk', name: 'Akustisk'}],
+      [store, item('Øving')],
+    ]);
+    await expect.poll(() => Boolean(library()[field]?.[id]?.fileId)).toBe(true);
+    // Another device deletes Band with Standard as the target and changes the file; it changes here too.
+    const value = library(),
+      path = value[field][id].path;
+    value.books.band.deleted = true;
+    value.books.band.target = 'standard';
+    mock.put('/.app/library.json', JSON.stringify(value));
+    mock.put(path, remote(mock.find(path).text));
+    await seed(page, [[store, item('Lokal')]]);
+    const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+    await openMenu(page);
+    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+    await importListChecked(page);
+    await expect(page.locator('#dropbox-sync')).toBeEnabled();
+    await page.locator('#dropbox-sync').click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#dropbox-sync')).toBeEnabled();
+    expect((await read(page)).songbooks.map(book => book.id).sort()).toEqual(['akustisk', 'standard']);
+    expect(await stored()).toEqual(item('Lokal'));
+    // Reading the overview writes nothing: the file stays in Band, not in Akustisk.
+    await overview(page);
+    await page.waitForTimeout(300);
+    expect(await stored()).toEqual(item('Lokal'));
+    // The answer keeps the version here, and the file follows the target.
+    await openMenu(page);
+    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+    await importListChecked(page);
+    await page.locator('#dropbox-sync').click();
+    await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('#dropbox-sync')).toBeEnabled();
+    await expect.poll(async () => (await stored()).songbookId).toBe('standard');
+    await expect.poll(() => library()[field][id].path).toMatch(/^\/Songbooks\/Standard\/Private\//);
+  });

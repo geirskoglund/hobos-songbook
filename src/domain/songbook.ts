@@ -5,6 +5,13 @@ export interface Songbook {
 }
 export const standardSongbook: Readonly<Songbook> = {id: 'standard', name: 'Standard'};
 
+/**
+ * En sang eller setliste lagret fra før filene hørte til en sangbok, hører til Standard (#119 F38). En
+ * ukjent sangbok beholdes, for sanger og setlister likt.
+ */
+export const withSongbook = <T extends {songbookId?: string}>(item: T): T & {songbookId: string} =>
+  item.songbookId ? (item as T & {songbookId: string}) : {...item, songbookId: standardSongbook.id};
+
 /** Folder-safe, unique names; shared by songbooks and imports, which both become Dropbox folder names. */
 export function folderName(
   value: string,

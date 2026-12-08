@@ -7,33 +7,25 @@ import {
   noteTitle,
   pauseMinutes,
   reminderText,
-  fallbackSongbook,
-  placeSetlists,
   readSetlist,
+  storedSetlist,
   moveItem,
   removeItem,
   rememberSongs,
   setlistSongCount,
 } from '../src/domain/setlist.ts';
+import {withSongbook} from '../src/domain/songbook.ts';
 
-const standard = {id: 'standard', name: 'Standard'},
-  band = {id: 'band', name: 'Band'},
-  akustisk = {id: 'akustisk', name: 'Akustisk'};
-
-test('#119 F38: a setlist without a songbook gets the first book alphabetically', () => {
-  assert.equal(fallbackSongbook([standard, band]), 'band');
-  assert.equal(fallbackSongbook([band, standard, akustisk]), 'akustisk');
-  assert.equal(fallbackSongbook([]), undefined);
-});
-
-test('only setlists without a known songbook are placed, and unknown fields are kept', () => {
-  const kept = {id: 'a', songbookId: 'band'},
-    old = {id: 'b', future: {keep: true}},
-    orphan = {id: 'c', songbookId: 'slettet'};
-  const {placed, changed} = placeSetlists([kept, old, orphan], [band, akustisk]);
-  assert.deepEqual(placed, [kept, {...old, songbookId: 'akustisk'}, {...orphan, songbookId: 'akustisk'}]);
-  assert.deepEqual(changed, placed.slice(1));
-  assert.deepEqual(placeSetlists([old], []), {placed: [old], changed: []});
+test('#180 6: a setlist without a songbook is read in Standard, as a song without one, and an unknown songbook is kept', () => {
+  assert.deepEqual(withSongbook({id: 'song'}), {id: 'song', songbookId: 'standard'});
+  assert.deepEqual(storedSetlist({id: 'b', songIds: [], future: {keep: true}}), {
+    id: 'b',
+    items: [],
+    future: {keep: true},
+    songbookId: 'standard',
+  });
+  assert.equal(storedSetlist({id: 'c', items: [], songbookId: 'slettet'}).songbookId, 'slettet');
+  assert.equal(storedSetlist({id: 'a', items: [], songbookId: 'band'}).songbookId, 'band');
 });
 
 test('#120: older setlists read their song IDs as song elements and keep unknown fields', () => {
