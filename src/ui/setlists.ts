@@ -376,19 +376,21 @@ export function startSetlists(
       if (!playing) delete view.setlistItemId;
       return true;
     },
-    back: async () => {
-      detail.close();
-      const view = returnView;
-      selected = undefined;
-      returnView = undefined;
-      if (view) {
-        await restoreUpdateView(view, () => currentPage() === 'setlists');
-        focusUpdateView(view);
-      } else {
-        showPage('setlists');
-        query('setlists-title').focus({preventScroll: true});
-      }
-    },
+    /** Tilbake fra setlisten; synken venter til oversikten vises, som når brukeren går ut av en sang. */
+    back: () =>
+      options.files().leave(async () => {
+        detail.close();
+        const view = returnView;
+        selected = undefined;
+        returnView = undefined;
+        if (view) {
+          await restoreUpdateView(view, () => currentPage() === 'setlists');
+          focusUpdateView(view);
+        } else {
+          showPage('setlists');
+          query('setlists-title').focus({preventScroll: true});
+        }
+      }),
     beforeUpdate: async () => {
       if (writing) await writing;
       await detail.settled();

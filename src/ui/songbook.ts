@@ -117,7 +117,7 @@ export function startSongbook() {
     void navigate(page);
   });
   const cloud = syncController(storage, {
-    busy: () => files.busy() || songPage.busy() || importer.importing(),
+    busy: () => files.busy() || importer.importing(),
     downloaded: library.refresh,
     notify: updateDropbox,
     connected: () => {
@@ -141,7 +141,7 @@ export function startSongbook() {
   window.addEventListener('online', cloud.online);
   window.addEventListener('offline', cloud.offline);
   window.addEventListener('storage', event => cloud.storageChanged(event.key));
-  const songPage = startSongPage(storage, library, bookManager, cloud, files, nav, {
+  const songPage = startSongPage(storage, library, bookManager, files, nav, {
     settingsRestored: view => (settingsReturn = view),
   });
   const importer = startSongImport(storage, library, bookManager, {

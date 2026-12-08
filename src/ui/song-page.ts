@@ -18,7 +18,6 @@ import {createEditSession, type EditSession} from '../domain/edit-session.ts';
 import {newSong} from '../domain/original.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {songStorage} from '../storage/songs.ts';
-import type {syncController} from '../sync/controller.ts';
 import type {OpenFiles} from './open-files.ts';
 
 /**
@@ -29,7 +28,6 @@ export function startSongPage(
   storage: ReturnType<typeof songStorage>,
   library: SongLibrary,
   books: ReturnType<typeof startSongbooks>,
-  cloud: ReturnType<typeof syncController>,
   files: OpenFiles,
   nav: ReturnType<typeof navigation>,
   options: {
@@ -52,8 +50,7 @@ export function startSongPage(
     visualPersonal = '',
     chartReleasedState = false;
   const chorusWrites = new Set<Promise<unknown>>();
-  let openingSong = false,
-    sessionEdited = false,
+  let sessionEdited = false,
     creating = false,
     leaving = false,
     switchingMode = false;
@@ -201,15 +198,12 @@ export function startSongPage(
     else readerPersonal = personal;
   }
   async function openSong(song: Song, resume?: UpdateView, draft = false) {
-    openingSong = true;
     try {
       if (active?.id !== song.id) await files.open('song', song.id, sessionEdited || Boolean(editing));
     } catch (error) {
-      openingSong = false;
       notify(error instanceof Error ? error.message : 'Kunne ikke pause synkronisering.', true);
       return;
     }
-    openingSong = false;
     notify('');
     if (resume?.editor) editing = resume.editor;
     if (resume?.settingsReturn) options.settingsRestored(resume.settingsReturn);
@@ -311,8 +305,6 @@ export function startSongPage(
     editButton: editMenu,
     activeId: () => active?.id ?? null,
     editing: () => editing,
-    /** Sangsiden har en sang åpen eller er midt i et skifte; synkroniseringen venter da. */
-    busy: () => Boolean(active || creating || leaving || openingSong),
     /** En ny sang opprettes, eller sangen er i ferd med å lukkes. */
     blocked: () => creating || leaving,
     /** Sangen lukkes, eller den skifter mellom Visning og Rediger. */
@@ -324,19 +316,20 @@ export function startSongPage(
      * Lukker sangen etter å ha avklart ulagrede endringer, og kjører `then` mens sangsiden fortsatt
      * regnes som opptatt. `cleared` kjøres straks brukeren har godtatt å gå ut. Gir false hvis brukeren ble.
      */
-    async close(then: () => Promise<void> | void, cleared = () => {}): Promise<boolean> {
-      leaving = true;
-      try {
-        if (session && !(await settleDraft())) return false;
-        editing = undefined;
-        cleared();
-        await resetSong();
-        await then();
-        return true;
-      } finally {
-        leaving = false;
-        cloud.resume();
-      }
+    close(then: () => Promise<void> | void, cleared = () => {}): Promise<boolean> {
+      return files.leave(async () => {
+        leaving = true;
+        try {
+          if (session && !(await settleDraft())) return false;
+          editing = undefined;
+          cleared();
+          await resetSong();
+          await then();
+          return true;
+        } finally {
+          leaving = false;
+        }
+      });
     },
     /** Avslutter lagring og refrengvalg før appen lastes på nytt, og gir visningen som skal gjenopprettes. */
     async beforeUpdate() {

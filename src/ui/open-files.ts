@@ -7,8 +7,10 @@ import type {syncController} from '../sync/controller.ts';
  *
  * Hver side åpner filen under sitt eget navn (`holder`); filen som sist ble åpnet, er den som vises.
  */
-export function openFiles(cloud: Pick<ReturnType<typeof syncController>, 'begin' | 'end'>) {
+export function openFiles(cloud: Pick<ReturnType<typeof syncController>, 'begin' | 'end' | 'resume'>) {
   const open = new Map<string, string>();
+  /** Antall pågående utganger fra en side; synken venter til de er ferdige. */
+  let leaving = 0;
   /** En åpen fil er endret siden økten startet. */
   let edited = false;
   const shown = () => [...open.values()].at(-1);
@@ -35,8 +37,21 @@ export function openFiles(cloud: Pick<ReturnType<typeof syncController>, 'begin'
       edited = false;
       await cloud.end(wasEdited);
     },
-    /** En fil er åpen; synken venter da. */
-    busy: () => open.size > 0,
+    /**
+     * Går ut av siden: synken venter mens `work` lukker filen og viser neste side, og fortsetter
+     * når utgangen er ferdig.
+     */
+    async leave<T>(work: () => Promise<T>): Promise<T> {
+      leaving++;
+      try {
+        return await work();
+      } finally {
+        leaving--;
+        cloud.resume();
+      }
+    },
+    /** En fil er åpen, eller brukeren går ut av en side; synken venter da. */
+    busy: () => open.size > 0 || leaving > 0,
     /** Filen som vises, sang eller setliste. */
     activeId: () => shown() ?? null,
   };
