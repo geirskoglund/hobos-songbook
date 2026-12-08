@@ -31,17 +31,14 @@ export function startSetlists(
     localBooks: () => readonly Songbook[];
     /** Navnet på en lokal sangbok. */
     bookName: (id: string) => string | undefined;
-    /** Boken D10 foreslår: én lokal bok, ellers valgt bok i filteret. */
-    suggested: () => string | null;
-    /** Leser sangbøkene på nytt; svarer false hvis lesingen feilet. */
-    refreshBooks: () => Promise<boolean>;
-    chooseTarget: (
-      title: string,
-      opener: HTMLElement,
-      initial: string | null,
-      accepted: (id: string) => void,
-      cancelled?: () => void,
-    ) => void;
+    /** Bokvalget for en ny setliste, med forslaget som for en ny sang (D23). */
+    chooseBook: (title: string, opener: HTMLElement, accepted: (id: string) => void) => void;
+    /** Lagrer en ny setliste i valgt sangbok som en ny sang, med bokvalget igjen hvis boken er slettet. */
+    saveInBook: <T>(
+      songbookId: string,
+      opener: () => HTMLElement,
+      save: (songbookId: string) => Promise<T>,
+    ) => Promise<T | null>;
     /** #119 F25: viser elementet i sangvisningen eller på elementsiden. */
     show: (item: SetlistItem) => Promise<void>;
     /** Den åpne filen og redigeringsøkten, felles med sangene (#180). */
@@ -64,7 +61,7 @@ export function startSetlists(
     nameEditor: ReturnType<typeof nameDialog> | undefined;
   const filter = songbookFilter('setlist-songbook-filter', 'setlists', options.books, options.selected, options.select);
   const add = floatingAction('Ny setliste', () =>
-    options.chooseTarget('Opprett i sangbok', add, options.suggested(), id => edit(add, undefined, id)),
+    options.chooseBook('Opprett i sangbok', add, id => edit(add, undefined, id)),
   );
   const detail = setlistPage(storage, {
     songs: options.songs,
@@ -225,9 +222,8 @@ export function startSetlists(
           ? await editing(id, () => storage.renameSetlist(id, name))
           : await create(id, name, songbookId!);
         items = [...items.filter(current => current.id !== id), saved!];
-        // Som for sanger viser filteret boken den nye setlisten ble opprettet i.
-        if (!item && options.selected() !== saved!.songbookId) options.select(saved!.songbookId);
-        else draw();
+        // Som for sanger viser filteret boken den nye setlisten ble opprettet i (lagringen valgte den).
+        draw();
       },
       saved: () => {
         if (item) query(`setlist-menu-${id}`).focus({preventScroll: true});
@@ -236,24 +232,17 @@ export function startSetlists(
     });
   }
   /**
-   * Oppretter setlisten. Er boken slettet etter bokvalget, åpnes bokvalget igjen over navnedialogen
-   * med navnet beholdt, som for sanger. Avbryt der lar navnedialogen vise feilen.
+   * Oppretter setlisten i valgt sangbok som en ny sang. Er boken slettet etter bokvalget, åpnes
+   * bokvalget igjen over navnedialogen med navnet beholdt. Avbryt der lar navnedialogen vise feilen.
    */
   async function create(id: string, name: string, songbookId: string): Promise<Setlist> {
-    for (;;) {
-      try {
-        return (await storage.createSetlist(id, name, songbookId))!;
-      } catch (cause) {
-        if (!(cause instanceof MissingSongbookError) || !(await options.refreshBooks())) throw cause;
-        const chosen = await new Promise<string | null>(resolve =>
-          options.chooseTarget('Velg sangbok', query('setlist-name'), options.suggested(), resolve, () =>
-            resolve(null),
-          ),
-        );
-        if (!chosen) throw cause;
-        songbookId = chosen;
-      }
-    }
+    const saved = await options.saveInBook(
+      songbookId,
+      () => query('setlist-name'),
+      book => storage.createSetlist(id, name, book),
+    );
+    if (!saved) throw new MissingSongbookError();
+    return saved;
   }
   function remove(opener: HTMLElement, item: Setlist) {
     const box = dialogFrame('Slett setliste', 'name-dialog');

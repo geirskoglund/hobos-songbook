@@ -1,4 +1,4 @@
-import {songbookName, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
+import {songbookName, type Songbook} from '../domain/songbook.ts';
 import type {LibrarySnapshot, songStorage} from '../storage/songs.ts';
 import {controlHeading, dialogFooter, dialogFrame, textInput} from './controls.ts';
 import {openDialog, confirmTransferCopy} from './dialog.ts';
@@ -335,8 +335,6 @@ export function startSongbooks(
     chooseTarget,
     targetControl,
     bookName: (id: string) => snapshot.songbooks.find(book => book.id === id)?.name,
-    /** Én lokal bok, ellers den valgte boken i filteret; ved Alle må boken velges. */
-    suggested: (filter: string | null) => suggestedSongbook(snapshot.songbooks, null, filter),
     copyShare,
     dirty: () => Boolean(writing || nameEditor?.dirty()),
     beforeUpdate: async () => {

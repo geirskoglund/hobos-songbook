@@ -1033,3 +1033,117 @@ test('a book that gains a setlist while its empty-book question is open requires
   await expect(box).toHaveCount(0);
   expect((await snapshot(page)).setlists.map(item => item.songbookId)).toEqual(['band']);
 });
+
+/** #180 7: Ny sang og Ny setliste velger sangbok gjennom det samme forslaget og den samme gjenopprettingen. */
+const kinds = {
+  sang: {
+    async go(page) {
+      await goSongs(page);
+    },
+    filter: '#songbook-filter',
+    open: page => newStep(page),
+    async save(page, step, name) {
+      await button(step, 'Fortsett').click();
+      await page.locator('#original-text').fill(`{t: ${name}}\nOrd`);
+      await button(dialog(page, 'Råtekst'), 'Lagre').click();
+    },
+    async saved(page) {
+      await expect(dialog(page, 'Råtekst')).toHaveCount(0);
+      return (await savedSongs(page)).map(item => [item.title, item.songbookId]);
+    },
+  },
+  setliste: {
+    async go(page) {
+      await openMenu(page);
+      await button(page, 'Setlister').click();
+      await expect(page.locator('#add-setlist')).toBeEnabled();
+    },
+    filter: '#setlist-songbook-filter',
+    async open(page) {
+      await page.locator('#add-setlist').click();
+      const step = dialog(page, 'Opprett i sangbok');
+      await expect(step).toBeVisible();
+      return step;
+    },
+    async save(page, step, name) {
+      await button(step, 'Fortsett').click();
+      await page.getByLabel('Navn', {exact: true}).fill(name);
+      await button(dialog(page, 'Ny setliste'), 'Lagre').click();
+    },
+    async saved(page) {
+      await expect(page.locator('#setlist')).toBeVisible();
+      return (await snapshot(page)).setlists.map(item => [item.name, item.songbookId]);
+    },
+  },
+};
+async function filterTo(page, selector, name) {
+  await page.locator(selector).click();
+  await page.getByRole('option', {name, exact: true}).click();
+}
+async function removeBook(page, id) {
+  await page.evaluate(
+    id =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const tx = request.result.transaction('songbooks', 'readwrite');
+          tx.objectStore('songbooks').delete(id);
+          tx.oncomplete = () => {
+            request.result.close();
+            resolve();
+          };
+        };
+      }),
+    id,
+  );
+}
+for (const [kind, flow] of Object.entries(kinds))
+  test(`#180 7: a new ${kind} suggests the last used book before the filter, also when its book is deleted before saving`, async ({
+    page,
+  }) => {
+    await seed(page, false);
+    await flow.go(page);
+    let step = await flow.open(page);
+    await choose(page, 'Band', step);
+    await flow.save(page, step, 'Første');
+    expect(await flow.saved(page)).toEqual([['Første', 'band']]);
+    await flow.go(page);
+    await expect(page.locator(flow.filter)).toHaveText('Band');
+    // Sist brukte sangbok går foran filteret.
+    await filterTo(page, flow.filter, 'Tom bok');
+    step = await flow.open(page);
+    await expect(step.getByRole('button', {name: 'Sangbok: Band', exact: true})).toBeVisible();
+    // Sangboken slettes før lagringen: bokvalget åpnes igjen med det samme forslaget.
+    await choose(page, 'Tom bok', step);
+    await removeBook(page, 'empty');
+    await flow.save(page, step, 'Andre');
+    const recovery = dialog(page, 'Velg sangbok');
+    await expect(recovery).toBeVisible();
+    await expect(recovery.getByRole('button', {name: 'Sangbok: Band', exact: true})).toBeVisible();
+    await button(recovery, 'Fortsett').click();
+    expect((await flow.saved(page)).sort()).toEqual([
+      ['Andre', 'band'],
+      ['Første', 'band'],
+    ]);
+  });
+
+test('#180 7: the last used book is shared: a song saved in Band is suggested for a new setlist, and the other way', async ({
+  page,
+}) => {
+  await seed(page, false);
+  for (const [from, to, book] of [
+    ['sang', 'setliste', 'Band'],
+    ['setliste', 'sang', 'Tom bok'],
+  ]) {
+    await kinds[from].go(page);
+    const step = await kinds[from].open(page);
+    await choose(page, book, step);
+    await kinds[from].save(page, step, `Fra ${from}`);
+    await kinds[from].saved(page);
+    await kinds[to].go(page);
+    await filterTo(page, kinds[to].filter, 'Standard');
+    const next = await kinds[to].open(page);
+    await expect(next.getByRole('button', {name: `Sangbok: ${book}`, exact: true})).toBeVisible();
+    await button(next, 'Avbryt').click();
+  }
+});

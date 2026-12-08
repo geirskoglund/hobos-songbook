@@ -1,6 +1,5 @@
 import {byId, element} from './dom.ts';
 import type {SongLibrary} from './song-library.ts';
-import type {startSongbooks} from './songbooks.ts';
 import type {EditSession} from '../domain/edit-session.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
 import type {songStorage} from '../storage/songs.ts';
@@ -12,7 +11,6 @@ import type {songStorage} from '../storage/songs.ts';
 export function createDraftSaver(
   storage: ReturnType<typeof songStorage>,
   library: SongLibrary,
-  books: ReturnType<typeof startSongbooks>,
   options: {
     /** Økten til den åpne sangen, om noen. */
     session: () => EditSession | undefined;
@@ -39,27 +37,24 @@ export function createDraftSaver(
     saving = (async () => {
       try {
         while (submitting.dirty()) {
-          const snapshot = submitting.snapshot(),
-            update = submitting.pendingChange();
-          try {
-            await storage.saveDraft(snapshot.song, submitting.baselineSong, update);
-          } catch (cause) {
-            if (!(cause instanceof MissingSongbookError) || submitting.baselineSong) throw cause;
-            if (!(await library.refresh())) throw cause;
-            const id = await new Promise<string | null>(resolve =>
-              books.chooseTarget(
-                'Velg sangbok',
-                options.rawOpen() ? byId('original-text') : retry,
-                library.suggested(),
-                resolve,
-                () => resolve(null),
-              ),
-            );
-            if (!id) throw cause;
-            submitting.assignNewSongbook(id);
-            continue;
-          }
-          if (!submitting.baselineSong) library.useBook(snapshot.song.songbookId);
+          let snapshot = submitting.snapshot();
+          const write = async () => {
+            snapshot = submitting.snapshot();
+            await storage.saveDraft(snapshot.song, submitting.baselineSong, submitting.pendingChange());
+            return true;
+          };
+          // En ny sang lagres i sangboken brukeren valgte, med bokvalget igjen hvis den er slettet.
+          const saved = submitting.baselineSong
+            ? await write()
+            : await library.saveInBook(
+                snapshot.song.songbookId,
+                () => (options.rawOpen() ? byId('original-text') : retry),
+                id => {
+                  if (id !== submitting.snapshot().song.songbookId) submitting.assignNewSongbook(id);
+                  return write();
+                },
+              );
+          if (!saved) throw new MissingSongbookError();
           submitting.markSaved(snapshot);
           library.saved(snapshot.song, snapshot.personal);
         }

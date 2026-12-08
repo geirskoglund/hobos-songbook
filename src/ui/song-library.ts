@@ -2,7 +2,7 @@ import {byId} from './dom.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
 import {gripKey} from '../domain/personal.ts';
-import {suggestedSongbook, type Songbook} from '../domain/songbook.ts';
+import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import {readSongbookFilter, saveSongbookFilter} from '../storage/songbook-filter.ts';
 import type {LibrarySnapshot, songStorage} from '../storage/songs.ts';
@@ -25,6 +25,14 @@ export function startSongLibrary(
     importing: () => boolean;
     add: (action: 'create' | 'import') => void;
     reload: () => void;
+    /** Bokvalget D10 med forslaget som startverdi. */
+    chooseTarget: (
+      title: string,
+      opener: HTMLElement,
+      initial: string | null,
+      accepted: (id: string) => void,
+      cancelled?: () => void,
+    ) => void;
   },
 ) {
   const list = byId('song-list'),
@@ -146,6 +154,42 @@ export function startSongLibrary(
       return false;
     }
   }
+  const suggested = () => suggestedSongbook(songbooks, lastUsedBook, selectedBook);
+  /** Husker sangboken brukeren sist lagret i, og viser den i filteret. */
+  function useBook(id: string) {
+    lastUsedBook = id;
+    selectFilter(id);
+  }
+  /** Bokvalget for en ny sang eller setliste, med sangboken D23 foreslår (#180). */
+  function chooseBook(title: string, opener: HTMLElement, accepted: (id: string) => void, cancelled?: () => void) {
+    options.chooseTarget(title, opener, suggested(), accepted, cancelled);
+  }
+  /**
+   * Lagrer en ny sang eller setliste i sangboken brukeren valgte, og husker boken. Er boken slettet i
+   * mellomtiden, åpnes bokvalget igjen med forslaget, og lagringen prøves i boken brukeren velger.
+   * Svarer null når brukeren avbryter, og kaster feilen fra lagringen når sangbøkene ikke kan leses.
+   * Felles for sanger og setlister (#180).
+   */
+  async function saveInBook<T>(
+    songbookId: string,
+    opener: () => HTMLElement,
+    save: (songbookId: string) => Promise<T>,
+  ): Promise<T | null> {
+    for (;;) {
+      try {
+        const saved = await save(songbookId);
+        useBook(songbookId);
+        return saved;
+      } catch (cause) {
+        if (!(cause instanceof MissingSongbookError) || !(await refresh())) throw cause;
+        const chosen = await new Promise<string | null>(resolve =>
+          chooseBook('Velg sangbok', opener(), resolve, () => resolve(null)),
+        );
+        if (!chosen) return null;
+        songbookId = chosen;
+      }
+    }
+  }
   return {
     filterButton: filter,
     addButton: add,
@@ -161,12 +205,8 @@ export function startSongLibrary(
     /** Alle lokale sanger og sangbøker, uansett filter. */
     songs: () => songs as readonly Song[],
     localBooks: () => songbooks as readonly Songbook[],
-    suggested: () => suggestedSongbook(songbooks, lastUsedBook, selectedBook),
-    /** Husker sangboken brukeren sist lagret i, og viser den i filteret. */
-    useBook(id: string) {
-      lastUsedBook = id;
-      selectFilter(id);
-    },
+    chooseBook,
+    saveInBook,
     saved(song: Song, personal: SongPersonal) {
       const index = songs.findIndex(known => known.id === song.id);
       if (index < 0) songs.push(song);

@@ -49,6 +49,7 @@ export function startSongbook() {
     importing: () => importer.importing(),
     add: action => void importer.choose(action),
     reload: () => void load(),
+    chooseTarget: (...choice) => bookManager.chooseTarget(...choice),
   });
   const bookManager = startSongbooks(storage, {
     changed: library.accept,
@@ -67,9 +68,8 @@ export function startSongbook() {
     details: library.details,
     localBooks: library.localBooks,
     bookName: id => bookManager.bookName(id),
-    suggested: () => bookManager.suggested(library.selected()),
-    refreshBooks: library.refresh,
-    chooseTarget: bookManager.chooseTarget,
+    chooseBook: library.chooseBook,
+    saveInBook: library.saveInBook,
     show: item => showEntry(item),
     files: () => files,
   });
@@ -141,10 +141,10 @@ export function startSongbook() {
   window.addEventListener('online', cloud.online);
   window.addEventListener('offline', cloud.offline);
   window.addEventListener('storage', event => cloud.storageChanged(event.key));
-  const songPage = startSongPage(storage, library, bookManager, files, nav, {
+  const songPage = startSongPage(storage, library, files, nav, {
     settingsRestored: view => (settingsReturn = view),
   });
-  const importer = startSongImport(storage, library, bookManager, {
+  const importer = startSongImport(storage, library, {
     blocked: songPage.blocked,
     create: id => void songPage.create(id),
     imported: () => navigate('library'),

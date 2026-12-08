@@ -11,7 +11,6 @@ import {attachSongSpacing} from './song-spacing.ts';
 import {attachDynamicsProfile} from './dynamics-profile.ts';
 import {captureView, restoreUpdateView, type UpdateView} from './update-view.ts';
 import type {SongLibrary} from './song-library.ts';
-import type {startSongbooks} from './songbooks.ts';
 import type {navigation} from './navigation.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
 import {createEditSession, type EditSession} from '../domain/edit-session.ts';
@@ -27,7 +26,6 @@ import type {OpenFiles} from './open-files.ts';
 export function startSongPage(
   storage: ReturnType<typeof songStorage>,
   library: SongLibrary,
-  books: ReturnType<typeof startSongbooks>,
   files: OpenFiles,
   nav: ReturnType<typeof navigation>,
   options: {
@@ -60,7 +58,7 @@ export function startSongPage(
     status.textContent = message;
     status.dataset.error = String(error);
   };
-  const saver = createDraftSaver(storage, library, books, {
+  const saver = createDraftSaver(storage, library, {
     session: () => (active ? session : undefined),
     rawOpen: () => Boolean(originalModal?.isOpen()),
     saved: () => editor?.markSaved(),
