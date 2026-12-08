@@ -176,12 +176,23 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (trashed || moved) await writeMoves(s, merged);
     complete = (await settleNamespace(s, merged)) && complete;
     await clearReceipts(s, merged);
+    // Every item on the device, of every file kind, has its link ready: a file held back waits (#176).
+    const ready: Record<FileKind['field'], Record<string, FileLink>> = {songs: readySongs, setlists: readySetlists};
     complete &&=
       !s.state.conflicts.length &&
-      !s.snapshot.songs.some(song => ownSong(song) && !merged.deletedSongs?.[song.id] && !readySongs[song.id]);
+      !fileKinds.some(kind =>
+        kind
+          .items(s.snapshot)
+          .some(item => kind.own(item) && !merged[kind.deletedField]?.[item.id] && !ready[kind.field][item.id]),
+      );
     complete &&= !Object.values(s.state.uploadIndex?.value.entries ?? {}).some(claim => !claimReady(claim, merged));
+    // A file changed only in Dropbox waits for Synkroniser, for every file kind (#176).
     if (
-      Object.values(readySongs).some(link => s.snapshot.songs.some(song => song.id === link.id) && unprocessed(s, link))
+      fileKinds.some(kind =>
+        Object.values(ready[kind.field]).some(
+          link => kind.items(s.snapshot).some(item => item.id === link.id) && unprocessed(s, kind, link),
+        ),
+      )
     ) {
       complete = false;
       s.state.awaitingDownload = true;
@@ -200,30 +211,21 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
   }
 }
 
-/** Sangen er endret i Dropbox siden siste kjente grunnlag. */
-function unprocessed(s: SyncSession, link: SongLink) {
-  const basis = s.state.bases[link.id],
+/** Filen er endret i Dropbox siden siste kjente grunnlag, for alle filtyper (#176). */
+function unprocessed(s: SyncSession, kind: FileKind, link: FileLink) {
+  const basis = kind.bases(s.state)[link.id] as never,
     entry = s.index.find(link.fileId ?? link.path);
   return (
     !basis ||
-    entry?.rev !== basis.contentRev ||
+    entry?.rev !== kind.plan.rev(basis) ||
     pathKey(entry?.path ?? '') !== pathKey(link.path) ||
-    !s.index.unchangedFile(undefined, basis.personalRev, personalPath(link.id))
+    !(kind.plan.settled?.(s, link, basis) ?? true)
   );
-}
-
-/** Setlistefilen er borte eller har en annen rev enn enheten sist var enig med, som `unprocessed` for sanger. */
-function setlistUnprocessed(s: SyncSession, id: string) {
-  const reservation = s.state.setlistReservations?.[id],
-    current = reservation?.fileId ? s.index.find(reservation.fileId) : undefined;
-  if (!reservation?.fileId) return false;
-  return !current || current.rev !== s.state.setlistBases?.[id]?.rev;
 }
 
 /** Dropbox har endringer som ikke er tatt inn lokalt. */
 function hasIncoming(s: SyncSession, library: Manifest) {
   const localBooks = new Map(s.snapshot.songbooks.map(book => [book.id, book]));
-  const localSongs = new Map(s.snapshot.songs.map(song => [song.id, song]));
   const retiredPath = (path: string) =>
     Object.values(library.books).some(
       book => book.deleted && !book.folderId && book.path && pathKey(book.path) === pathKey(path),
@@ -239,20 +241,14 @@ function hasIncoming(s: SyncSession, library: Manifest) {
         Boolean(book.folderId && book.path && s.index.find(book.folderId)?.path !== book.path)
       );
     }) ||
-    Object.values(library.songs).some(
-      song => localSongs.get(song.id)?.songbookId !== song.songbookId || unprocessed(s, song),
-    ) ||
-    s.snapshot.songs.some(song => library.deletedSongs?.[song.id]) ||
-    s.snapshot.setlists.some(setlist => {
-      const link = library.setlists?.[setlist.id];
-      return Boolean(
-        library.deletedSetlists?.[setlist.id] ||
-        (link && link.songbookId !== setlist.songbookId) ||
-        setlistUnprocessed(s, setlist.id),
+    fileKinds.some(kind => {
+      const items = new Map(kind.items(s.snapshot).map(item => [item.id, item]));
+      return (
+        Object.values(kind.links(library)).some(
+          link => items.get(link.id)?.songbookId !== link.songbookId || unprocessed(s, kind, link),
+        ) || [...items.keys()].some(id => library[kind.deletedField]?.[id])
       );
     }) ||
-    // A linked file this device has not compared yet is fetched at Synkroniser (#176).
-    fileKinds.some(kind => Object.values(kind.links(library)).some(link => !kind.bases(s.state)[link.id])) ||
     Object.values(s.state.remote?.entries ?? {}).some(entry => {
       if (entry.folder && isBookPath(entry.path))
         return !retiredPath(entry.path) && !Object.values(library.books).some(book => book.folderId === entry.id);
@@ -635,8 +631,6 @@ async function planFiles(
   const plans: FilePlan[] = [];
   await s.parallel(entries, async entry => {
     const current = kind.items(s.snapshot).find(item => item.id === entry.id);
-    // A file held back by its placement waits, and so does the item on the device (#172 5).
-    if (s.state.held?.[entry.id] && current) batch.complete = false;
     if (s.state.held?.[entry.id] || batch.failed.has(entry.id)) return;
     if (!manual && !current) return;
     // A file this device has as another item's file is that item's (#174), unless that item is deleted.
@@ -678,7 +672,6 @@ async function planFiles(
       if (!manual) {
         // Changed only in Dropbox: Synkroniser fetches it.
         s.state.awaitingDownload = true;
-        batch.complete = false;
         ready[entry.id] = entry;
         return;
       }

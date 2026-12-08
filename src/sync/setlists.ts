@@ -135,21 +135,6 @@ function readFile(text: string): SetlistFile | undefined {
   }
 }
 
-/** Setlister som skal lastes opp, og slettede setlister som har en fil i Dropbox. */
-export function setlistsChanged(s: SyncSession) {
-  const local = new Set(s.snapshot.setlists.map(setlist => setlist.id)),
-    records = setlistRecords(s.state);
-  return (
-    Object.keys(records).some(id => !local.has(id)) ||
-    s.snapshot.setlists.some(
-      setlist =>
-        !s.state.manifest.books[setlist.songbookId]?.deleted &&
-        !s.state.manifest.deletedSetlists?.[setlist.id] &&
-        (!records[setlist.id]?.fileId || !same(records[setlist.id].base, setlistContent(setlist))),
-    )
-  );
-}
-
 /**
  * Skriver filen og svarer med resultatet, eller null når Dropbox avviser skrivingen fordi filen
  * finnes eller er endret. Andre feil stopper kjøringen.
@@ -545,36 +530,6 @@ export const setlistPlan: PlanHooks = {
     base.content && JSON.stringify({version: 1, id, ...base.content, songbookId: undefined}),
   destination: (s, link, books) => `${bookFolder(s, link, books)}/Private`,
 };
-
-/** Sangbøkene som har Private-mappen filen ligger direkte i. */
-function owners(s: SyncSession, books: Manifest['books'], path: string) {
-  const folder = parent(path);
-  if (!/\/Private$/i.test(folder)) return [];
-  const bookPath = pathKey(parent(folder));
-  return Object.values(books).filter(
-    book => book.folderId && pathKey(s.index.find(book.folderId)?.path ?? book.path ?? '') === bookPath,
-  );
-}
-
-/**
- * Midlertidig til #176 del 3: en kobling som ikke er bekreftet skrevet til biblioteket, for eksempel
- * etter et avbrudd (#164). Koblingen en post gir er setlisten, sangboken filen ligger i, og filen. En
- * post uten fil-ID, eller med en fil utenfor sangbøkenes Private-mapper, gir ingen kobling. En fil i en
- * slettet sangbok som ennå ikke er flyttet, hører til sangboken setlisten står i på enheten (#168).
- */
-export function recordLinksPending(s: SyncSession) {
-  const books = s.state.manifest.books;
-  return Object.entries(setlistRecords(s.state)).some(([id, record]) => {
-    const found = owners(s, books, record.path),
-      here = s.snapshot.setlists.find(setlist => setlist.id === id)?.songbookId,
-      book =
-        found.find(book => !book.deleted) ??
-        (found[0] && here && books[here] && !books[here].deleted ? books[here] : found[0]);
-    if (!record.fileId || !book || !/\.setlist$/i.test(record.path)) return false;
-    const link: SetlistLink = {id, songbookId: book.id, fileId: record.fileId, path: record.path};
-    return !same(link, s.state.manifest.setlists?.[id]);
-  });
-}
 
 /**
  * Formatet ved oppdagingen av en ny setlistefil (#166): filen leses, og en fil som ikke er en setliste,

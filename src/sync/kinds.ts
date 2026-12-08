@@ -79,6 +79,8 @@ export interface PlanHooks {
   unchanged(s: SyncSession, item: FileItem, link: FileLink, base: never): boolean;
   /** Filens rev i grunnlaget. */
   rev(base: never): string;
+  /** Grunnlaget har det bare sanger lagrer: personfilens rev. */
+  stored?(base: never): boolean;
   /** Teksten i filen ved grunnlagets rev, så den ikke lastes ned på nytt. */
   baseText(base: never, id: string): string | undefined;
   /** Det bare sanger har i Dropbox, er som grunnlaget sier. */
@@ -211,7 +213,7 @@ export const setlistKind: FileKind = {
         return fileId && songbookId ? [[id, {id, songbookId, fileId, path}]] : [];
       }),
     ),
-  bases: state => (state.setlistBases ??= {}),
+  bases: state => state.setlistBases ?? {},
   decisions: id => [setlistDecision(id)],
   conflict: conflict => (conflict.kind === 'setlist' ? conflict.setlistId : undefined),
   isFile: path => setlistPath.test(path),

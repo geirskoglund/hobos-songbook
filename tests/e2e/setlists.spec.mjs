@@ -1661,6 +1661,89 @@ test('#147: Synkroniser fetches a setlist made on another device', async ({page,
   await expect(page.locator('#setlist')).toContainText('Stem gitaren');
 });
 
+// #176 3 (avgjørelse 6): en setliste endret bare i Dropbox venter som en sang.
+/** The sync state stored on the device for the connected account. */
+const syncState = page =>
+  page.evaluate(
+    () =>
+      new Promise(resolve => {
+        const open = indexedDB.open('hobos-songbook-test');
+        open.onsuccess = () => {
+          const db = open.result,
+            all = db.transaction('sync').objectStore('sync').getAll();
+          all.onsuccess = () => {
+            db.close();
+            resolve(all.result.find(record => record.version === 1 && record.accountId));
+          };
+        };
+      }),
+  );
+test('#176 3: a setlist changed and renamed only in Dropbox waits after an automatic run, the app does not sync it again on return, and Synkroniser fetches it', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    renamed = '/Songbooks/Standard/Private/Omdøpt.setlist';
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await expect.poll(() => mock.find(path) && JSON.parse(mock.find(path).text).name).toBe('Øving');
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /);
+  const synced = await page.locator('#sync-status').textContent();
+  await goSetlists(page);
+  // Another device changes the setlist, and the file is renamed by hand.
+  mock.put(path, JSON.stringify({...JSON.parse(mock.find(path).text), name: 'Fra Dropbox'}));
+  mock.rename(path, renamed);
+  // A change here makes the automatic run do work.
+  await create(page, 'Konsert');
+  await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Konsert.setlist'))).toBe(true);
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  // The status is the one a song changed only in Dropbox gives: the last Synkroniser, and no failure.
+  await expect(page.locator('#sync-status')).toHaveText(synced);
+  await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toHaveCount(0);
+  // It waits in Dropbox as a song does: pending, awaiting download, and no local work for a new run.
+  await expect
+    .poll(async () => (({pending, awaitingDownload}) => ({pending, awaitingDownload}))(await syncState(page)))
+    .toEqual({
+      pending: true,
+      awaitingDownload: true,
+    });
+  // The import list the Synkronisering page reads is not a sync run.
+  const runs = () =>
+    mock.calls.filter(call => call.endpoint.includes('/files/') && call.args?.path !== '/.app/imports.json');
+  await page.waitForTimeout(300);
+  const before = runs().length;
+  // The user comes back to the app: no new run reaches Dropbox.
+  await page.reload();
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(runs().slice(before)).toEqual([]);
+  await expect(page.locator('#sync-status')).toHaveText(synced);
+  await goSetlists(page);
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText([/^Konsert/, /^Øving/]);
+  // Synkroniser fetches the setlist from the renamed file.
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await goSetlists(page);
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText([/^Konsert/, /^Fra Dropbox/]);
+  expect(JSON.parse(mock.find(renamed).text).name).toBe('Fra Dropbox');
+});
+
 test('#167: deleting a setlist moves its file to the songbook’s Deleted, and the library has the deletion mark', async ({
   page,
   context,

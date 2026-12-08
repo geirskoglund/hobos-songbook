@@ -329,6 +329,7 @@ export const songPlan: PlanHooks = {
     );
   },
   rev: (base: SongBase) => base.contentRev,
+  stored: (base: SongBase) => Boolean(base.personalRev),
   baseText: (base: SongBase) => base.original,
   settled: (s, link, base: SongBase) => s.index.unchangedFile(undefined, base.personalRev, personalPath(link.id)),
   destination: (s, link, books) => songDestination(s, link, books),

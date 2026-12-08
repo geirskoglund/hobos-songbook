@@ -1,10 +1,8 @@
 import type {SyncSnapshot} from './store.ts';
 import {awaitsChoice, ownSong, personalData, same} from './model.ts';
 import {emptyManifest, type Manifest} from './state.ts';
-import {originalFilename} from './filenames.ts';
 import {needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
-import {recordLinksPending, setlistsChanged} from './setlists.ts';
 import {fileKinds, type FileLink} from './kinds.ts';
 export const personalOf = (snapshot: SyncSnapshot, id: string) =>
   personalData(snapshot.personal.find(p => p.songId === id) ?? {songId: id, version: 3, chorus: {}});
@@ -42,9 +40,7 @@ export function hasLocalWork(s: SyncSession) {
     Object.keys(s.state.movedPublications ?? {}).length ||
     Object.keys(s.state.renames ?? {}).length ||
     Object.keys(s.state.decisions).length ||
-    Object.values(s.state.uploads ?? {}).some(job => job.status !== 'done') ||
-    setlistsChanged(s) ||
-    recordLinksPending(s)
+    Object.values(s.state.uploads ?? {}).some(job => job.status !== 'done')
   )
     return true;
   // Content added to a songbook deleted without a current target joins its post (#173).
@@ -64,28 +60,31 @@ export function hasLocalWork(s: SyncSession) {
   }
   for (const book of Object.values(s.snapshot.journal.deletedBooks))
     if (!s.state.manifest.books[book.id]?.deleted) return true;
-  for (const song of s.snapshot.songs.filter(ownSong)) {
-    if (
-      s.state.manifest.deletedSongs?.[song.id] ||
-      s.state.manifest.books[song.songbookId]?.deleted ||
-      s.state.held?.[song.id]
-    )
-      continue;
-    const base = s.state.bases[song.id],
-      link = s.state.manifest.songs[song.id];
-    if (originalFilename(song) && !link?.originalFile && !s.state.originals?.[song.id]) return true;
-    if (
-      !base ||
-      !base.contentRev ||
-      !base.personalRev ||
-      base.personal.original.rev !== base.contentRev ||
-      !link ||
-      link.songbookId !== song.songbookId ||
-      !same(link.origin, song.origin) ||
-      song.original !== base.original ||
-      !same(personalOf(s.snapshot, song.id), base.personal.data)
-    )
-      return true;
+  // Every item synced as its own file, of every file kind (#176): new or changed here, or with a link
+  // the library does not have. A file this device has reserved whose item is gone, is a deletion.
+  for (const kind of fileKinds) {
+    const items = kind.items(s.snapshot),
+      here = new Set(items.map(item => item.id));
+    if (Object.values(kind.reservations(s.state)).some(reservation => !here.has(reservation.id))) return true;
+    for (const item of items.filter(kind.own)) {
+      if (
+        s.state.manifest[kind.deletedField]?.[item.id] ||
+        s.state.manifest.books[item.songbookId]?.deleted ||
+        s.state.held?.[item.id]
+      )
+        continue;
+      const base = kind.bases(s.state)[item.id] as never,
+        link = kind.links(s.state.manifest)[item.id];
+      if (
+        !base ||
+        !kind.plan.rev(base) ||
+        !(kind.plan.stored?.(base) ?? true) ||
+        !link ||
+        link.songbookId !== item.songbookId ||
+        !kind.plan.unchanged(s, item, link, base)
+      )
+        return true;
+    }
   }
   // Imported songs are never edited, but their personal layer syncs like any other (#101 F16).
   for (const song of s.snapshot.songs.filter(song => !ownSong(song))) {

@@ -277,7 +277,83 @@ test('#165 1c: a setlist changed only in Dropbox is left alone by an automatic r
   assert.equal((await f.files.read(uploadedPath)).text, remote);
   assert.deepEqual(f.data.setlists, local);
   assert.equal(state.pending, true);
+  // #176 3: it waits as a song changed only in Dropbox does.
+  assert.equal(state.awaitingDownload, true);
   assert.deepEqual(state.conflicts, []);
+});
+
+// #176 3 (avgjørelse 6): en setliste endret bare i Dropbox venter som en sang.
+/**
+ * A device with song two and the setlist uploaded. The setlist or song two is then changed only in
+ * Dropbox, with `rename` also renamed by hand in the same folder, song one is changed here, and an
+ * automatic run follows. Answers with what the user meets.
+ */
+async function changedOnlyInDropbox(which, rename = false) {
+  const f = await connected();
+  f.change(d => {
+    d.songs.push(song('two', 'standard', '{t: To}\n[G]Hei'));
+    d.personal.push({songId: 'two', version: 3, chorus: {}});
+    d.setlists.push(setlist());
+  });
+  await f.run(false);
+  const library = JSON.parse((await f.files.read('/.app/library.json')).text),
+    path = which === 'setlist' ? uploadedPath : library.songs.two.path,
+    uploaded = await f.files.read(path),
+    text =
+      which === 'setlist'
+        ? JSON.stringify({...JSON.parse(uploaded.text), name: 'Fra Dropbox'})
+        : `${uploaded.text}\nFra Dropbox`;
+  await f.files.write(path, text, uploaded.rev);
+  if (rename) await f.files.move(path, path.replace(/\/[^/]+(\.[^.]+)$/, '/Omdøpt$1'));
+  f.change(d => (d.songs[0].original += '\nNy linje'));
+  const item = () => (which === 'setlist' ? f.data.setlists[0] : f.data.songs.find(other => other.id === 'two')),
+    before = structuredClone(item());
+  const state = await f.run(false);
+  const after = {
+    pending: state.pending,
+    awaitingDownload: state.awaitingDownload,
+    conflicts: state.conflicts,
+    failure: state.failure,
+    fileUntouched: (await f.files.read(uploaded.id)).text === text,
+    itemUntouched: JSON.stringify(item()) === JSON.stringify(before),
+    // After the run, the controller starts a new one when the user comes back only for local work.
+    resumes: Boolean(state.pending && !state.awaitingDownload),
+  };
+  // A run started when the app opens again does not reach Dropbox, and the state stays.
+  f.calls.length = 0;
+  const again = await f.run(false);
+  after.callsAgain = f.calls.length;
+  after.pendingAgain = again.pending;
+  after.awaitingAgain = again.awaitingDownload;
+  // Synkroniser fetches the content.
+  const manual = await f.run();
+  after.fetched = which === 'setlist' ? item().name === 'Fra Dropbox' : item().original === text;
+  after.pendingAfterSync = manual.pending;
+  after.awaitingAfterSync = manual.awaitingDownload;
+  return after;
+}
+
+test('#176 3: after an automatic run, a setlist changed only in Dropbox waits exactly as a song does, also when the file was renamed by hand, and Synkroniser fetches it', async () => {
+  for (const rename of [false, true]) {
+    const songState = await changedOnlyInDropbox('song', rename),
+      setlistState = await changedOnlyInDropbox('setlist', rename);
+    assert.deepEqual(songState, {
+      pending: true,
+      awaitingDownload: true,
+      conflicts: [],
+      failure: undefined,
+      fileUntouched: true,
+      itemUntouched: true,
+      resumes: false,
+      callsAgain: 0,
+      pendingAgain: true,
+      awaitingAgain: true,
+      fetched: true,
+      pendingAfterSync: false,
+      awaitingAfterSync: false,
+    });
+    assert.deepEqual(setlistState, songState, rename ? 'renamed by hand' : 'changed');
+  }
 });
 
 // #176: en setliste i konflikt leses på nytt hver kjøring, som en sang.
