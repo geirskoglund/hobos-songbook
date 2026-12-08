@@ -79,8 +79,13 @@ export interface UploadIntent {
   text: string;
   rev: string | null;
   fileId?: string;
+  /**
+   * Koblingen filen lastes opp for, slik planen har den (#177): sangboken en ny fil plasseres i og
+   * kravet i opplastingsindeksen navngir, for alle filtyper.
+   */
+  link?: SongLink | {id: string; songbookId: string; fileId?: string; path: string};
   /** Det sanger laster opp sammen med innholdet (F1 c); setlister har det ikke. */
-  base?: {original: string; personal: PersonalFile; link?: SongLink};
+  base?: {original: string; personal: PersonalFile};
 }
 interface UploadSession {
   id: string;

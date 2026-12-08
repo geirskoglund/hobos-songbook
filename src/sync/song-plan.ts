@@ -161,6 +161,7 @@ export async function prepareFile(
           text: kind.plan.text(own.chosen),
           rev: content?.rev ?? null,
           ...(content ? {fileId: content.id} : {}),
+          link: {...link},
           base: own.base as UploadIntent['base'],
         }
       : undefined;
@@ -295,7 +296,7 @@ export const songPlan: PlanHooks = {
       contentChoice,
       personChoice,
       person: person ?? null,
-      base: {original: chosenSong.original, personal, link: {...songLink}},
+      base: {original: chosenSong.original, personal},
     };
   },
   text: item => (item as Song).original,
@@ -433,7 +434,8 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
       path,
       text: local.original,
       rev: null,
-      base: {original: chosenSong.original, personal: nextPerson, link: {...link}},
+      link: {...link},
+      base: {original: chosenSong.original, personal: nextPerson},
     });
   }
   for (const intent of intents) checkSize(textBytes(intent.text));

@@ -12,7 +12,7 @@ import {
 } from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {maxFileBytes, SkippedFile} from '../core/limits.ts';
-import {songFilename, numberedPath} from './filenames.ts';
+import {numberedPath} from './filenames.ts';
 import {claimReady} from './bridge.ts';
 import {archiveBooks, needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
@@ -21,7 +21,6 @@ import {answerChoice, awaitChoices, inspectRemovals, removedChanges} from './rem
 import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
 import {finishFile, prepareFile, songDestination} from './song-plan.ts';
 import {
-  createSetlistFiles,
   followMovedFiles,
   confirmTrashed,
   markDeletedSetlists,
@@ -57,8 +56,8 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  *    målbok venter i én post per sangbok (awaitChoices).
  * 4. Synkroniser hver fil i biblioteket med planen og lagringen alle filtyper har (syncFiles): innhold,
  *    for sanger også persondata, flytting og originaler. Manuelt hentes koblede filer enheten ikke har,
- *    med fil-ID-en i koblingen (#176). Nye setlister får fil før planen (createSetlistFiles), midlertidig
- *    skrevet direkte (#177).
+ *    med fil-ID-en i koblingen (#176). En ny fil, av alle filtyper, skrives først til mellomlageret og
+ *    plasseres derfra (#177).
  * 5. Skriv biblioteket én gang, med koblingene fra planen, og bekreft det lokalt. Manuelt tas
  *    sangbøker og slettinger inn lokalt.
  * 6. Manuelt fjernes setlister med slettemerke (removeDeletedSetlists). Flytt filene til setlister med
@@ -120,8 +119,6 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, publishedIds, manual);
     awaitChoices(s, merged);
     await reservePaths(s, merged);
-    // Temporarily written directly before the plan (#177): the first upload of a setlist.
-    const created = await createSetlistFiles(s, merged, manual);
     const songs = await syncSongs(s, remote, merged, publishedIds, manual, fileResolution);
     // As for songs, a published link stays as Dropbox has it until the plan finishes the file.
     // Temporarily until the setlist files move in the plan (#178): a link to a deleted songbook gets the
@@ -134,7 +131,6 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
             remote.books[link.songbookId]?.deleted && merged.setlists?.[id] ? merged.setlists[id] : link,
           ]),
         ),
-        ...created.links,
       };
     // Temporarily moved after the library is written (#178): an upload to a file that is to be moved
     // waits for the move.
@@ -151,7 +147,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
         hold: (batch: SongBatch, plans: FilePlan[]) => holdSetlistUploads(s, batch, plans, merged.books, waiting),
       };
     let setlists = await syncFiles(s, setlistKind, setlistContext, setlistSteps);
-    let complete = songs.complete && created.complete;
+    let complete = songs.complete;
     // The library gets the links the plan has finished, for every file kind, in one write.
     merged.songs = readySongs;
     if (Object.keys(readySetlists).length) merged.setlists = readySetlists;
@@ -412,12 +408,14 @@ function holdFirstJoinMatches(s: SyncSession) {
       locals.filter(other => key(other) === key(song)).length !== 1
     )
       continue;
+    // Temporarily until part 3 of #177: only the claims of songs are matched at first connection.
     const matches = s.claims.filter(
       claim =>
+        claim.field === songKind.field &&
         claim.role === 'content' &&
         claim.song.id !== song.id &&
         claim.book.folderId === s.state.folders[song.songbookId]?.folderId &&
-        claim.song.origin.filename.normalize('NFC') === song.origin.filename.normalize('NFC'),
+        (claim.song as SongLink).origin.filename.normalize('NFC') === song.origin.filename.normalize('NFC'),
     );
     if (new Set(matches.map(claim => claim.song.id)).size === 1) {
       s.state.held ??= {};
@@ -458,18 +456,21 @@ async function mergeLibrary(
   return {local, merged, pendingNames};
 }
 
+/**
+ * Reserverer stien til hver ny fil før Dropbox kontaktes, også ved nye forsøk etter et tapt svar, for
+ * alle filtyper (#177). Filnavnet er filtypens; køen gir et tatt navn ` (2)`.
+ */
 async function reservePaths(s: SyncSession, merged: Manifest) {
-  // Reserve all new file paths before contacting Dropbox, including ambiguous-response retries.
-  for (const song of s.snapshot.songs.filter(ownSong)) {
-    const entry = merged.songs[song.id];
-    if (!entry) continue;
-    if (!entry.path) {
-      const reserved = s.state.reservations[song.id];
-      entry.path = reserved?.path || `${merged.books[song.songbookId].path}/Private/${songFilename(song)}`;
-      s.state.reservations[song.id] = {...entry};
+  for (const kind of fileKinds)
+    for (const item of kind.items(s.snapshot).filter(kind.own)) {
+      const entry = kind.links(merged)[item.id];
+      if (!entry || entry.path || !merged.books[item.songbookId]) continue;
+      const reservations = kind.reservations(s.state);
+      entry.path =
+        reservations[item.id]?.path || `${merged.books[item.songbookId].path}/Private/${kind.filename(item)}`;
+      reservations[item.id] = kind.plan.reserve({...entry});
       await s.save();
     }
-  }
 }
 
 /** Feil som stopper hele kjøringen. Andre feil gjelder bare den ene sangen. */
@@ -571,9 +572,10 @@ async function syncFiles(
   },
 ) {
   const batch = songBatch(s);
-  // Content in a songbook deleted without a current target waits for the user's choice (#173).
+  // Content in a songbook deleted without a current target waits for the user's choice (#173), and
+  // content in a songbook the library does not have waits for it.
   const entries = Object.values(kind.links(context.merged)).filter(
-    link => !awaitsChoice(context.merged, link.songbookId),
+    link => context.merged.books[link.songbookId] && !awaitsChoice(context.merged, link.songbookId),
   );
   await steps.before?.(batch, entries);
   const plans = await planFiles(s, kind, batch, entries, context);

@@ -44,6 +44,18 @@ async function connected() {
   await f.run();
   return f;
 }
+/**
+ * The answer to the first upload is lost (#177): the new file is placed from the staging folder, as a
+ * song's, and the run stops before the answer arrives.
+ */
+function loseFirstUpload(f) {
+  const moveBatch = f.files.moveBatch;
+  f.files.moveBatch = async (...args) => {
+    f.files.moveBatch = moveBatch;
+    await moveBatch(...args);
+    throw lost();
+  };
+}
 
 test('#125: a new setlist is uploaded on an automatic run, with song references and remembered titles', async () => {
   const f = await connected();
@@ -64,6 +76,35 @@ test('#125: a new setlist is uploaded on an automatic run, with song references 
   f.calls.length = 0;
   await f.run(false);
   assert.equal(f.calls.filter(([name]) => name === 'write').length, 0);
+});
+
+test('#177 1: a new setlist is written to the upload staging folder first and placed from there, as a song; no new file is written directly to a songbook folder, and the setlist has its link in the library', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  f.calls.length = 0;
+  const state = await f.run(false);
+  const writes = f.calls.filter(([name]) => name === 'write').map(([, path]) => path);
+  // Nothing is written directly to a songbook folder: the file is written to the staging folder once.
+  assert.deepEqual(
+    writes.filter(path => path.startsWith('/Songbooks/')),
+    [],
+  );
+  const staged = writes.filter(path => path.startsWith('/.app/uploads/'));
+  assert.equal(staged.length, 1);
+  // It is placed from there in one move, and nothing is left in the staging folder.
+  assert.equal(f.calls.filter(([name]) => name === 'moveBatch').length, 1);
+  assert.deepEqual(
+    [...f.entries.values()].filter(entry => entry.path.startsWith('/.app/uploads/')),
+    [],
+  );
+  const file = await f.files.read('/Songbooks/Standard/Private/Øving.setlist');
+  assert.equal(JSON.parse(file.text).id, 'sl');
+  assert.equal(setlistFiles(f).length, 1);
+  const library = JSON.parse((await f.files.read('/.app/library.json')).text);
+  assert.deepEqual(library.setlists.sl, {id: 'sl', songbookId: 'standard', fileId: file.id, path: file.path});
+  assert.equal(records(state).sl.fileId, file.id);
+  assert.equal(records(state).sl.rev, file.rev);
+  assert.equal(state.pending, false);
 });
 
 test('#125: a file with the same name in Dropbox is never overwritten', async () => {
@@ -147,7 +188,7 @@ test('#125: a file changed in Dropbox since the last upload is kept, and the loc
 
 test('#125: a lost answer to the first upload gives no second file', async () => {
   const f = await connected();
-  f.fail('/Songbooks/Standard/Private/Øving.setlist');
+  loseFirstUpload(f);
   f.change(d => d.setlists.push(setlist()));
   await assert.rejects(f.run(false));
   assert.equal(records(f.data.state).sl.path, '/Songbooks/Standard/Private/Øving.setlist');
@@ -1092,13 +1133,12 @@ for (const reserved of [false, true])
     f.change(d => d.setlists.push(setlist()));
     if (reserved) {
       // The first upload never reached Dropbox: the path is reserved, and no file exists.
-      const write = f.files.write;
-      f.files.write = async (path, ...rest) => {
-        if (path.endsWith('.setlist')) throw lost();
-        return write(path, ...rest);
+      const commitBatch = f.files.commitBatch;
+      f.files.commitBatch = async () => {
+        throw lost();
       };
       await assert.rejects(f.run(false));
-      f.files.write = write;
+      f.files.commitBatch = commitBatch;
       assert.equal(records(f.data.state).sl.path, '/Songbooks/Standard/Private/Øving.setlist');
     }
     deleteSetlist(f);
@@ -1234,7 +1274,7 @@ test('#167 8: a file changed in Dropbox moves to Deleted with the change, and th
 
 test('#167 10: a deleted setlist whose first upload lost its answer gets a deletion mark, and that file moves to Deleted', async () => {
   const f = await connected();
-  f.fail('/Songbooks/Standard/Private/Øving.setlist');
+  loseFirstUpload(f);
   f.change(d => d.setlists.push(setlist()));
   await assert.rejects(f.run(false));
   const [file] = setlistFiles(f);
@@ -3026,7 +3066,7 @@ test('#166 4: a copy of a file whose link was never written, in a songbook folde
 
 test('#125: after a lost answer to the first upload, Synkroniser takes the file as the base, and a local change is uploaded without a conflict', async () => {
   const f = await connected();
-  f.fail(uploadedPath);
+  loseFirstUpload(f);
   f.change(d => d.setlists.push(setlist()));
   await assert.rejects(f.run(false));
   f.change(d => (d.setlists[0].items = []));

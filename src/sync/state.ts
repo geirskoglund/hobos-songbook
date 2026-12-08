@@ -258,8 +258,11 @@ export const newSyncState = (accountId: string): SyncState => ({
 });
 export interface UploadClaim {
   operationId: string;
+  /** Filtypen filen hører til (#177), som i opplastingsjobben. */
+  field: 'songs' | 'setlists';
   role: 'content' | 'original';
-  song: SongLink;
+  /** Koblingen filen lastes opp for: sangens eller setlistens. */
+  song: SongLink | SetlistLink;
   book: BookLink;
   stagePath: string;
   target: string;

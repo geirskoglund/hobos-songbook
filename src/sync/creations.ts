@@ -13,6 +13,7 @@ import type {
   DeleteEntry,
 } from '../core/sync-model.ts';
 import type {SyncState} from './state.ts';
+import {fileKind, fileKinds} from './kinds.ts';
 
 /** New user-visible files commit first to an app-owned, never-reused path.
  * A readable destination and matching bytes alone cannot prove ownership. */
@@ -46,15 +47,20 @@ export function creationQueue(
     if (receipt) hooks.record(job, {...receipt, path: entry.path});
   }
   const isNew = (job: UploadJob) => job.rev === null && (job.kind === 'content' || job.kind === 'original');
+  // The reservation of the file's own kind follows the path (#177).
   const retarget = (job: UploadJob, path: string) => {
     job.path = path;
-    if (job.kind === 'content' && state.reservations[job.songId]) state.reservations[job.songId].path = path;
+    const reservation = job.kind === 'content' ? fileKind(job.field).reservations(state)[job.songId] : undefined;
+    if (reservation) reservation.path = path;
   };
+  // A path is taken by a file in Dropbox, a file of any kind this device has, or another new file.
   function available(job: UploadJob, path: string) {
     if (state.remote?.entries[pathKey(path)]) return false;
     if (
-      Object.values(state.reservations).some(
-        link => link.id !== job.songId && link.fileId && pathKey(link.path) === pathKey(path),
+      fileKinds.some(kind =>
+        Object.values(kind.reservations(state)).some(
+          link => link.id !== job.songId && link.fileId && pathKey(link.path) === pathKey(path),
+        ),
       )
     )
       return false;
@@ -79,7 +85,8 @@ export function creationQueue(
       job.creation = {path: stagingPath(crypto.randomUUID()), basePath: job.path, number: 1};
       choose(job);
     } else if (job.creation.collision) choose(job, true);
-    const source = job.base?.link ?? state.reservations[job.songId] ?? state.manifest.songs[job.songId],
+    // The songbook is the one the plan's link names, for every file kind (#177).
+    const source = job.link ?? fileKind(job.field).links(state.manifest)[job.songId],
       book = source && state.folders[source.songbookId];
     if (!job.creation.attempted && book?.path) {
       const folder = book.path + (job.kind === 'content' ? '/Private' : '/Originals');

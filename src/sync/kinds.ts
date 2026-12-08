@@ -3,6 +3,8 @@ import type {Conflict, Manifest, SetlistDecision, SongDecision, SyncState} from 
 import type {BookLink, FileValue, SongLink, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
 import type {SyncSession} from './session.ts';
 import {ownSong, setlistPath, songLocation, type Choice} from './model.ts';
+import {setlistFilename, songFilename} from './filenames.ts';
+import type {Song} from '../core/song.ts';
 import {adoptSetlistFile, setlistPlan} from './setlists.ts';
 import {songPlan} from './song-plan.ts';
 
@@ -129,10 +131,15 @@ export interface FileKind {
   locate(path: string): {bookPath: string; area: 'Private' | 'Shared' | 'Import'} | undefined;
   /** Koblingen en reservasjon gir for en fil funnet i sangboken `bookId`. */
   linkOf(reservation: {id: string; fileId?: string; path: string}, bookId: string): FileLink;
+  /** Filnavnet en ny fil for elementet får, før et tatt navn gir ` (2)` (#177). */
+  filename(item: object): string;
+  /**
+   * Koblingen i et krav i opplastingsindeksen har formen filtypen krever, og filtypen har filer med
+   * rollen (#177): originalen har bare sanger.
+   */
+  claimable(link: object, role: 'content' | 'original'): boolean;
   /** Feltet står bare i biblioteket når filtypen har koblinger. */
   optional: boolean;
-  /** Koblingen kan stå i biblioteket: formatet krever fil-ID og en gyldig sti for setlister. */
-  linkable(link: FileLink): boolean;
   /** Elementet på enheten synkes som egen fil; en importert sang hører til importen. */
   own(item: object): boolean;
   /** Feltene koblingen har bare for sanger: opprinnelsen. */
@@ -171,8 +178,9 @@ export const songKind: FileKind = {
   locate: path => songLocation(path),
   // A song reservation is a link with its own book.
   linkOf: reservation => ({...(reservation as SongLink)}),
+  filename: item => songFilename(item as Song),
+  claimable: link => typeof (link as Partial<SongLink>).origin?.filename === 'string',
   optional: false,
-  linkable: () => true,
   own: item => ownSong(item as SongLink),
   extra: item => ({origin: (item as SongLink).origin}),
   async adopt(s, file, book) {
@@ -228,8 +236,9 @@ export const setlistKind: FileKind = {
   },
   // A setlist reservation names no book: the book is the one its file was found in.
   linkOf: (reservation, bookId) => ({...reservation, songbookId: bookId}),
+  filename: item => setlistFilename((item as {name: string}).name),
+  claimable: (_, role) => role === 'content',
   optional: true,
-  linkable: link => Boolean(link.fileId && setlistPath.test(link.path)),
   own: () => true,
   extra: () => ({}),
   adopt: (s, file, book, library) => adoptSetlistFile(s, file, book, library),

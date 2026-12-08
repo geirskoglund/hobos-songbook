@@ -215,7 +215,7 @@ function logicalFile(link: (SongLink | SetlistLink) | undefined) {
  * (#161). Er den også slettet, følges dens lagrede mål videre. Svarer undefined når kjeden ikke ender
  * i en aktiv bok; da har boken ingen gjeldende målbok.
  */
-export function storedTarget(library: Manifest, id: string) {
+function storedTarget(library: Manifest, id: string) {
   const seen = new Set<string>();
   let book = library.books[id];
   while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
@@ -283,8 +283,12 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
       kind.links(base),
       kind.links(remote),
       logicalFile,
-      (id, value: {id: string; songbookId: string}) =>
-        deleted[id] ? undefined : followTarget(remote, value, kind.links(remote)),
+      // A link without a file is no change to a link the library has: the linked file is the item's
+      // file, and the plan takes it in (#177).
+      (id, value: {id: string; songbookId: string; fileId?: string}) =>
+        deleted[id] || (!value.fileId && kind.links(remote)[id])
+          ? undefined
+          : followTarget(remote, value, kind.links(remote)),
     );
     for (const id of Object.keys(deleted)) delete entries[id];
     if (kind.optional && !Object.keys(entries).length) delete result[kind.field];

@@ -271,7 +271,7 @@ export class SyncSession {
       known = kind.links(state.manifest)[job.songId],
       link = reservation ? kind.linkOf(reservation, known?.songbookId ?? '') : known;
     if (link) {
-      const confirmed = {...link, ...job.base?.link, fileId: value.id, path: value.path};
+      const confirmed = {...link, ...job.link, fileId: value.id, path: value.path};
       reservations[job.songId] = kind.plan.reserve(confirmed);
       if (confirmed.songbookId) (this.confirmedLinks[kind.field] ??= {})[job.songId] = confirmed;
     }

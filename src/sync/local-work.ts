@@ -13,18 +13,18 @@ export function localManifest(s: SyncSession): Manifest {
   for (const [id, {moved: _, ...book}] of Object.entries(s.snapshot.journal.deletedBooks))
     local.books[id] = {...s.state.manifest.books[id], ...s.state.folders[id], ...book};
   // Each item on the device gives its link, from the link the library confirmed or the file reserved.
+  // A new item has a link without a file: the path is reserved and the file uploaded (#177).
   for (const kind of fileKinds) {
     const links: Record<string, FileLink> = {};
     for (const item of kind.items(s.snapshot).filter(kind.own)) {
       const previous = kind.links(s.state.manifest)[item.id] ?? kind.reservations(s.state)[item.id];
-      const link = {
+      links[item.id] = {
         ...previous,
         id: item.id,
         songbookId: item.songbookId,
         ...kind.extra(item),
         path: previous?.path ?? '',
       };
-      if (kind.linkable(link)) links[item.id] = link;
     }
     local[kind.field] = links as never;
   }
