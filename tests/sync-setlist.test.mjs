@@ -655,7 +655,7 @@ test('#165 1a: a file with a new revision and the same content is no change; an 
   assert.deepEqual(state.conflicts, []);
 });
 
-test('#165 10: a file renamed by hand in the same Private folder still gets the local change', async () => {
+test('#165 10: a file renamed by hand in the same Private folder is held back, and the local change waits', async () => {
   const f = await connected();
   f.change(d => d.setlists.push(setlist()));
   await f.run(false);
@@ -3537,7 +3537,7 @@ test('F1 trinn 3: a setlist whose link was never written follows a move and a de
 });
 
 // Kontrollen av #176 del 2: setlisten står i sangboken den er flyttet til. Etter #178 flyttes filen dit, og koblingen følger.
-test('#172 4: a setlist moved to another songbook here stays there over two Synkroniser runs, and its link waits', async () => {
+test('#172 4: a setlist moved to another songbook here stays there over two Synkroniser runs, and its file and link follow in the first', async () => {
   const {a, b} = await bandDevices({gamma: true});
   b.change(d => (d.setlists.find(x => x.id === 'sl').songbookId = 'b-gamma'));
   const before = structuredClone(b.data.setlists.find(x => x.id === 'sl')),
