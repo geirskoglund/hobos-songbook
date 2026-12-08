@@ -31,6 +31,36 @@ interface SyncedFileNames {
 }
 /** En setliste slik den ligger i lageret, også fra før elementene fantes. */
 type StoredSetlist = Omit<Setlist, 'items'> & {items?: SetlistItem[]; songIds?: string[]};
+/**
+ * Det lagringen på enheten skiller på mellom filtypene: lagene som hører til elementet og skrives og
+ * slettes med det. Bare sanger har et personlig lag (F1 c).
+ */
+const storedKinds = {
+  songs: {layers: ['personal']},
+  setlists: {layers: []},
+} as const satisfies Record<'songs' | 'setlists', {layers: readonly string[]}>;
+/** Én skriving av en fil på enheten, slik den felles lagringen tar den (#180 5). */
+interface FileWrite<T> {
+  /** Feilen når lagringen ikke lykkes. */
+  problem: string;
+  /** Sangboken som må finnes; ellers lagres ingenting (MissingSongbookError). */
+  songbookId?: string;
+  /** Alle elementene i lageret leses også, og gis som `all`. */
+  all?: boolean;
+  /**
+   * Svarer elementet som lagres, null når elementet slettes, eller undefined når det står urørt.
+   * `refuse` stopper hele skrivingen med feilen; `put` skriver et lag som hører til elementet.
+   */
+  next(
+    current: T | undefined,
+    context: {
+      refuse(reason: string | Error): never;
+      all: T[];
+      layers: Record<string, unknown>;
+      put(layer: string, value: unknown): void;
+    },
+  ): T | null | undefined;
+}
 
 export function songStorage(namespace: string) {
   if (!['hobos-songbook-production', 'hobos-songbook-test'].includes(namespace))
@@ -259,63 +289,78 @@ export function songStorage(namespace: string) {
       }
     });
   }
-  async function writeSetlist(id: string, name?: string, create?: {songbookId: string}): Promise<Setlist | undefined> {
-    const normalized = name === undefined ? undefined : setlistName(name);
+  /**
+   * Den ene lagringen av en fil på enheten, for sanger og setlister (#180 5): opprette, endre, gi nytt
+   * navn, slette og oppdatere sist kjent tittel og toneart. Alt skrives i én transaksjon som føres i
+   * journalen og varsler synken (`trackLocal`); en sletting føres i slettejournalen (#179). Filtypen
+   * skiller bare i lagene som hører til elementet (F1 c). `id` er elementet som skrives; uten `id`
+   * gjelder `next` hvert element i lageret. Svarer elementene som ble lagret.
+   */
+  async function writeFile<T extends {id: string}>(
+    field: keyof typeof storedKinds,
+    id: string | null,
+    write: FileWrite<T>,
+  ): Promise<T[]> {
+    const layers = storedKinds[field].layers;
     const db = await open();
     return new Promise((resolve, reject) => {
-      let result: Setlist | undefined;
-      let problem: Error = new Error(
-        'Kunne ikke lagre setlisten. Prøv igjen; tidligere data og navneutkastet er beholdt.',
-      );
+      let problem: Error = new Error(write.problem);
+      const saved: T[] = [];
+      const refuse = (reason: string | Error): never => {
+        problem = typeof reason === 'string' ? new Error(reason) : reason;
+        throw problem;
+      };
       try {
-        const tx = db.transaction(['setlists', 'songbooks', 'sync'], 'readwrite'),
-          store = tx.objectStore('setlists');
-        // A deleted setlist is remembered in the journal, so the sync gives it a deletion mark (#179).
-        const deleted = !create && normalized === undefined;
-        trackLocal(tx, deleted ? journal => rememberDeleted(journal, 'setlists', id) : undefined);
-        const request = create ? store.getAll() : store.get(id),
-          book = create ? tx.objectStore('songbooks').get(create.songbookId) : undefined;
-        if (book)
-          book.onsuccess = () => {
-            if (book.result) return;
-            problem = new MissingSongbookError();
+        const tx = db.transaction([field, 'songbooks', 'sync', ...layers], 'readwrite'),
+          store = tx.objectStore(field);
+        const reads: IDBRequest[] = [];
+        const read = <R>(request: IDBRequest<R>) => (reads.push(request), request);
+        const items = id === null || write.all ? read(store.getAll()) : undefined,
+          current = id === null ? undefined : read(store.get(id)),
+          book = write.songbookId === undefined ? undefined : read(tx.objectStore('songbooks').get(write.songbookId)),
+          stored = id === null ? [] : layers.map(layer => [layer, read(tx.objectStore(layer).get(id))] as const);
+        let done = 0;
+        const ready = () => {
+          if (++done !== reads.length) return;
+          try {
+            if (book && !book.result) refuse(new MissingSongbookError());
+            const puts: [string, unknown][] = [];
+            const context = {
+              refuse,
+              all: (items?.result ?? []) as T[],
+              layers: Object.fromEntries(stored.map(([layer, request]) => [layer, request.result])),
+              put: (layer: string, value: unknown) => void puts.push([layer, value]),
+            };
+            const targets: (T | undefined)[] = id === null ? context.all : [current!.result as T | undefined];
+            let removed = false;
+            for (const target of targets) {
+              const next = write.next(target, context);
+              if (next === null) {
+                store.delete(id!);
+                for (const layer of layers) tx.objectStore(layer).delete(id!);
+                removed = true;
+              } else if (next) {
+                // A new item is added, so an item stored meanwhile is never overwritten.
+                if (target) store.put(next);
+                else store.add(next);
+                saved.push(next);
+              }
+            }
+            for (const [layer, value] of puts) tx.objectStore(layer).put(value);
+            if (removed || saved.length || puts.length)
+              trackLocal(tx, removed ? journal => rememberDeleted(journal, field, id!) : undefined);
+          } catch {
             try {
               tx.abort();
             } catch {
               /* Already aborted by the browser. */
             }
-          };
-        request.onsuccess = () => {
-          try {
-            if (create) {
-              const existing = request.result as Setlist[];
-              // Monotonic creation order also covers two saves in the same millisecond.
-              result = {
-                id,
-                name: normalized!,
-                createdAt: existing.reduce((time, item) => Math.max(time, item.createdAt + 1), Date.now()),
-                items: [],
-                songbookId: create.songbookId,
-              };
-              store.add(result);
-            } else if (normalized === undefined) store.delete(id);
-            else {
-              const current = request.result as StoredSetlist | undefined;
-              if (!current) {
-                problem = new Error('Setlisten finnes ikke lenger. Avbryt og åpne oversikten på nytt.');
-                tx.abort();
-                return;
-              }
-              store.put({...current, name: normalized});
-              result = readSetlist({...current, name: normalized});
-            }
-          } catch {
-            tx.abort();
           }
         };
+        for (const request of reads) request.onsuccess = ready;
         tx.oncomplete = () => {
           db.close();
-          resolve(result);
+          resolve(saved);
         };
         tx.onabort = tx.onerror = () => {
           db.close();
@@ -327,89 +372,64 @@ export function songStorage(namespace: string) {
       }
     });
   }
+  /** Oppretter, gir nytt navn til eller sletter en setliste gjennom den felles lagringen (#180 5). */
+  async function writeSetlist(id: string, name?: string, create?: {songbookId: string}): Promise<Setlist | undefined> {
+    const normalized = name === undefined ? undefined : setlistName(name);
+    const [saved] = await writeFile<StoredSetlist>('setlists', id, {
+      problem: 'Kunne ikke lagre setlisten. Prøv igjen; tidligere data og navneutkastet er beholdt.',
+      ...(create ? {songbookId: create.songbookId, all: true} : {}),
+      next(current, {refuse, all}) {
+        if (normalized === undefined) return null;
+        if (create)
+          return {
+            id,
+            name: normalized,
+            // Monotonic creation order also covers two saves in the same millisecond.
+            createdAt: all.reduce((time, item) => Math.max(time, item.createdAt + 1), Date.now()),
+            items: [],
+            songbookId: create.songbookId,
+          };
+        if (!current) refuse('Setlisten finnes ikke lenger. Avbryt og åpne oversikten på nytt.');
+        return {...current!, name: normalized};
+      },
+    });
+    return saved && (readSetlist(saved) as Setlist);
+  }
   /**
-   * Endrer setlistens elementer i én transaksjon og lagrer dem med en gang (#119 F05). Eldre
-   * `songIds` erstattes av elementene; andre felt beholdes.
+   * Endrer setlistens elementer og lagrer dem med en gang (#119 F05), gjennom den felles lagringen.
+   * Eldre `songIds` erstattes av elementene; andre felt beholdes.
    */
   async function changeSetlistItems(id: string, change: (items: SetlistItem[]) => SetlistItem[]): Promise<Setlist> {
-    const db = await open();
-    return new Promise((resolve, reject) => {
-      let result: Setlist | undefined;
-      let problem = new Error('Kunne ikke lagre setlisten. Prøv igjen; setlisten er uendret.');
-      try {
-        const tx = db.transaction(['setlists', 'sync'], 'readwrite'),
-          store = tx.objectStore('setlists'),
-          request = store.get(id);
-        trackLocal(tx);
-        request.onsuccess = () => {
-          try {
-            const current = request.result as StoredSetlist | undefined;
-            if (!current) {
-              problem = new Error('Setlisten finnes ikke lenger. Gå tilbake til oversikten.');
-              tx.abort();
-              return;
-            }
-            const next = readSetlist(current);
-            next.items = change(next.items);
-            store.put(next);
-            result = next;
-          } catch {
-            tx.abort();
-          }
-        };
-        tx.oncomplete = () => {
-          db.close();
-          resolve(result!);
-        };
-        tx.onabort = tx.onerror = () => {
-          db.close();
-          reject(problem);
-        };
-      } catch {
-        db.close();
-        reject(problem);
-      }
+    const [saved] = await writeFile<StoredSetlist>('setlists', id, {
+      problem: 'Kunne ikke lagre setlisten. Prøv igjen; setlisten er uendret.',
+      next(current, {refuse}) {
+        if (!current) refuse('Setlisten finnes ikke lenger. Gå tilbake til oversikten.');
+        const next = readSetlist(current!);
+        next.items = change(next.items);
+        return next;
+      },
     });
+    return saved as Setlist;
   }
   /**
-   * #119 F23: setlistene husker tittel og toneart slik sangene sist var i biblioteket. Bare setlister
-   * med elementer og endrede verdier skrives. Svarer om noen setliste ble endret.
+   * #119 F23: setlistene husker tittel og toneart slik sangene sist var i biblioteket, skrevet gjennom
+   * den felles lagringen. Bare setlister med elementer og endrede verdier skrives; at det ikke er en
+   * endring av setlisten, avgjør synkens sammenligning (F1 a). Svarer om noen setliste ble endret.
    */
   async function rememberSetlistSongs(
     known: ReadonlyMap<string, {title: string; key: string | null}>,
   ): Promise<boolean> {
-    const db = await open();
-    return new Promise((resolve, reject) => {
-      let changed = false;
-      const problem = new Error('Kunne ikke oppdatere sangene i setlistene.');
-      try {
-        const tx = db.transaction('setlists', 'readwrite'),
-          store = tx.objectStore('setlists'),
-          request = store.getAll();
-        request.onsuccess = () => {
-          for (const stored of request.result as StoredSetlist[]) {
-            // Eldre setlister med bare `songIds` skrives ikke om før de endres.
-            if (!stored.items) continue;
-            const current = readSetlist(stored),
-              items = rememberSongs(current.items, known);
-            if (items === current.items) continue;
-            store.put({...current, items});
-            changed = true;
-          }
-        };
-        tx.oncomplete = () => {
-          db.close();
-          resolve(changed);
-        };
-        tx.onabort = tx.onerror = () => {
-          db.close();
-          reject(problem);
-        };
-      } catch {
-        db.close();
-        reject(problem);
-      }
+    const saved = await writeFile<StoredSetlist>('setlists', null, {
+      problem: 'Kunne ikke oppdatere sangene i setlistene.',
+      next(stored) {
+        // Eldre setlister med bare `songIds` skrives ikke om før de endres.
+        if (!stored?.items) return undefined;
+        const current = readSetlist(stored),
+          items = rememberSongs(current.items, known);
+        return items === current.items ? undefined : {...current, items: [...items]};
+      },
     });
+    return saved.length > 0;
   }
 
   async function writeSongbook(id: string, name: string, create: boolean): Promise<Songbook> {
@@ -629,136 +649,54 @@ export function songStorage(namespace: string) {
       baseline: Song | null,
       change?: (current: SongPersonal) => SongPersonal,
     ): Promise<void> {
-      const db = await open();
-      return new Promise((resolve, reject) => {
-        let problem = new Error('Kunne ikke lagre sangen og personlige endringer. Prøv igjen; utkastet er beholdt.');
-        const fail = (message: string): never => {
-          problem = new Error(message);
-          throw problem;
-        };
-        try {
-          const tx = db.transaction(['songs', 'personal', 'songbooks', 'sync'], 'readwrite');
-          trackLocal(tx);
-          const songStore = tx.objectStore('songs'),
-            personalStore = tx.objectStore('personal');
-          const storedSong = songStore.get(song.id),
-            storedPersonal = personalStore.get(song.id),
-            book = tx.objectStore('songbooks').get(song.songbookId);
-          let reads = 0;
-          const ready = () => {
-            if (++reads !== 3) return;
-            try {
-              const current: Song | undefined = storedSong.result;
-              const personal = cleanPersonal(storedPersonal.result ?? {songId: song.id, chorus: {}});
-              const projected = current ? reconcilePersonal(current, song, personal) : personal;
-              const next = cleanPersonal(change ? change(projected) : projected);
-              if (!baseline) {
-                if (!book.result) {
-                  problem = new MissingSongbookError();
-                  throw problem;
-                }
-                if (current) fail('Sangen er allerede opprettet. Åpne den på nytt før videre redigering.');
-                songStore.add(song);
-              } else if (baseline.original !== song.original) {
-                if (current && importedSong(current)) fail(readOnlyImport);
-                if (!current || current.original !== baseline.original)
-                  fail(
-                    'Originalen er endret i en annen fane. Utkastet er beholdt; åpne sangen på nytt før videre lagring.',
-                  );
-                if (!song.title.trim()) fail('Skriv en tittel før sangen lagres.');
-                songStore.put({...current, original: song.original, title: song.title, key: song.key});
-              } else if (change && (!current || current.original !== baseline.original)) {
-                fail('Originalen er endret i en annen fane. Personutkastet er beholdt; åpne sangen på nytt.');
-              }
-              if (
-                change ||
-                current?.original !== song.original ||
-                JSON.stringify(personal) !== JSON.stringify(storedPersonal.result)
-              )
-                personalStore.put({...next, songId: song.id});
-            } catch {
-              tx.abort();
-            }
-          };
-          storedSong.onsuccess = ready;
-          storedPersonal.onsuccess = ready;
-          book.onsuccess = ready;
-          tx.oncomplete = () => {
-            db.close();
-            resolve();
-          };
-          tx.onabort = () => {
-            db.close();
-            reject(problem);
-          };
-        } catch {
-          db.close();
-          reject(problem);
-        }
+      await writeFile<Song>('songs', song.id, {
+        problem: 'Kunne ikke lagre sangen og personlige endringer. Prøv igjen; utkastet er beholdt.',
+        ...(baseline ? {} : {songbookId: song.songbookId}),
+        next(current, {refuse, layers, put}) {
+          const stored = layers.personal as SongPersonal | undefined;
+          const personal = cleanPersonal(stored ?? {songId: song.id, chorus: {}});
+          const projected = current ? reconcilePersonal(current, song, personal) : personal;
+          const next = cleanPersonal(change ? change(projected) : projected);
+          let result: Song | undefined;
+          if (!baseline) {
+            if (current) refuse('Sangen er allerede opprettet. Åpne den på nytt før videre redigering.');
+            result = song;
+          } else if (baseline.original !== song.original) {
+            if (current && importedSong(current)) refuse(readOnlyImport);
+            if (!current || current.original !== baseline.original)
+              refuse(
+                'Originalen er endret i en annen fane. Utkastet er beholdt; åpne sangen på nytt før videre lagring.',
+              );
+            if (!song.title.trim()) refuse('Skriv en tittel før sangen lagres.');
+            result = {...current!, original: song.original, title: song.title, key: song.key};
+          } else if (change && (!current || current.original !== baseline.original)) {
+            refuse('Originalen er endret i en annen fane. Personutkastet er beholdt; åpne sangen på nytt.');
+          }
+          if (change || current?.original !== song.original || JSON.stringify(personal) !== JSON.stringify(stored))
+            put('personal', {...next, songId: song.id});
+          return result;
+        },
       });
     },
     list: () => transaction<Song[]>('songs', 'readonly', store => store.getAll()),
     async add(song: Song): Promise<void> {
-      const db = await open();
-      return new Promise((resolve, reject) => {
-        let problem = new Error(
-          'Kunne ikke lagre sangen. Lagringen kan være full eller utilgjengelig. Prøv igjen; tidligere data er beholdt.',
-        );
-        try {
-          const tx = db.transaction(['songs', 'songbooks', 'sync'], 'readwrite'),
-            book = tx.objectStore('songbooks').get(song.songbookId);
-          trackLocal(tx);
-          book.onsuccess = () => {
-            if (!book.result) {
-              problem = new MissingSongbookError();
-              tx.abort();
-              return;
-            }
-            try {
-              tx.objectStore('songs').add(song);
-            } catch {
-              tx.abort();
-            }
-          };
-          tx.oncomplete = () => {
-            db.close();
-            resolve();
-          };
-          tx.onabort = () => {
-            db.close();
-            reject(problem);
-          };
-        } catch {
-          db.close();
-          reject(problem);
-        }
+      const problem =
+        'Kunne ikke lagre sangen. Lagringen kan være full eller utilgjengelig. Prøv igjen; tidligere data er beholdt.';
+      await writeFile<Song>('songs', song.id, {
+        problem,
+        songbookId: song.songbookId,
+        next: (current, {refuse}) => (current ? refuse(problem) : song),
       });
     },
     /**
-     * Sletter en sang med det personlige laget, og fører den i slettejournalen, så synken gir den
-     * slettemerke som en setliste (#179). Ingen grensesnitt bruker den ennå.
+     * Sletter en sang med det personlige laget gjennom den felles lagringen, og fører den i
+     * slettejournalen, så synken gir den slettemerke som en setliste (#179). Ingen grensesnitt bruker
+     * den ennå.
      */
     async deleteSong(id: string): Promise<void> {
-      const db = await open();
-      return new Promise((resolve, reject) => {
-        const problem = new Error('Kunne ikke slette sangen. Prøv igjen; sangen er beholdt.');
-        try {
-          const tx = db.transaction(['songs', 'personal', 'sync'], 'readwrite');
-          trackLocal(tx, journal => rememberDeleted(journal, 'songs', id));
-          tx.objectStore('songs').delete(id);
-          tx.objectStore('personal').delete(id);
-          tx.oncomplete = () => {
-            db.close();
-            resolve();
-          };
-          tx.onabort = tx.onerror = () => {
-            db.close();
-            reject(problem);
-          };
-        } catch {
-          db.close();
-          reject(problem);
-        }
+      await writeFile<Song>('songs', id, {
+        problem: 'Kunne ikke slette sangen. Prøv igjen; sangen er beholdt.',
+        next: () => null,
       });
     },
     personal: readPersonal,

@@ -2229,3 +2229,28 @@ for (const [kind, prepare] of Object.entries(changedDuringRun))
     }
     await expect.poll(() => file()).toContain('Lokal');
   });
+
+// #180 5: the remembered title and key of a song in a setlist are written through the same storage as
+// every other change of a file, and the write is counted in the journal. That it is no change of the
+// setlist is the sync's comparison (F1 a).
+test('#180 5: the remembered title and key in a setlist are written through the common storage, which counts the write in the journal', async ({
+  page,
+}) => {
+  await seedSongs(page, [seededSong('hold', 'Hold On', 'standard', 'Am')], []);
+  await goSetlists(page);
+  await chooseBook(page, 'Standard');
+  await page.getByLabel('Navn', {exact: true}).fill('Øving');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const dialog = await openAddSongs(page);
+  await dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option').filter({hasText: 'Hold On'}).click();
+  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  const generation = async () =>
+    (await read(page)).sync.find(record => record.id === 'private-local-v1')?.generation ?? 0;
+  const before = await generation();
+  await replaceSongs(page, [seededSong('hold', 'Hold On Tight', 'standard', 'Bm')]);
+  await expect
+    .poll(async () => (await read(page)).setlists[0].items[0])
+    .toMatchObject({title: 'Hold On Tight', key: 'Bm'});
+  await expect.poll(generation).toBeGreaterThan(before);
+});
