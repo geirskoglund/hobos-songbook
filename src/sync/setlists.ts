@@ -1,5 +1,5 @@
 import type {Setlist} from '../domain/setlist.ts';
-import type {FileValue, MoveEntry, RemoteEntry, SetlistLink, UploadResult} from '../core/sync-model.ts';
+import type {FileValue, MoveEntry, RemoteEntry, SetlistLink} from '../core/sync-model.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
 import {same, songLocation, storedTarget, validId} from './model.ts';
 import {pathKey} from './remote.ts';
@@ -16,7 +16,8 @@ import {bookFolder} from './song-plan.ts';
  * filen gjelder. Koblingen (setliste, sangbok, fil) og slettemerket står i biblioteket, filen i
  * setlistens reservasjon og grunnlaget i setlistens grunnlag på enheten, etter sky-ID som for sanger.
  *
- * Opplasting (#165): med filens versjonsmerke, så en fil som er endret i Dropbox, aldri overskrives.
+ * Opplasting (#165, #177): gjennom sangenes kø, med filens versjonsmerke, så en fil som er endret i
+ * Dropbox, aldri overskrives.
  * Første opplasting skrives direkte, fordi filen bærer setlistens ID.
  * Henting (#166), bare ved Synkroniser: koblingen sier hvilken fil som er hvilken setliste, og
  * innholdet sammenlignes som for sanger. En kopi av en fil blir en egen setliste. Endret begge steder
@@ -135,23 +136,6 @@ function readFile(text: string): SetlistFile | undefined {
   }
 }
 
-/**
- * Skriver filen og svarer med resultatet, eller null når Dropbox avviser skrivingen fordi filen
- * finnes eller er endret. Andre feil stopper kjøringen.
- */
-async function attempt(s: SyncSession, path: string, text: string, rev: string | null) {
-  await s.check();
-  let value: FileValue;
-  try {
-    value = await s.files.write(path, text, rev);
-  } catch (error) {
-    if (error instanceof SyncFailure && error.info.code === failureCodes.changed) return null;
-    throw error;
-  }
-  await s.check();
-  return value;
-}
-
 /** Mappen nye setlistefiler i sangboken legges i, slik den heter i Dropbox nå. */
 function privateFolder(s: SyncSession, merged: Manifest, bookId: string) {
   const book = merged.books[bookId];
@@ -209,7 +193,15 @@ async function createFile(s: SyncSession, setlist: Setlist, folder: string): Pro
     if (!s.index.find(path)) {
       putRecord(s.state, setlist.id, {path});
       await s.save();
-      const value = await attempt(s, path, fileText(setlist), null);
+      // Temporarily written directly (#177); a file that exists is refused, and the next name is tried.
+      let value: FileValue | undefined;
+      await s.check();
+      try {
+        value = await s.files.write(path, fileText(setlist), null);
+      } catch (error) {
+        if (!(error instanceof SyncFailure && error.info.code === failureCodes.changed)) throw error;
+      }
+      await s.check();
       if (value) return {path: value.path, fileId: value.id, rev: value.rev, base: setlistContent(setlist)};
     }
     // The index may not know a file another device has just written.
@@ -433,18 +425,17 @@ export async function createSetlistFiles(s: SyncSession, merged: Manifest, manua
 }
 
 /**
- * Midlertidig til #177 og #178: setlistens opplasting skrives direkte med filens rev. En fil som ikke
- * ligger i sangboken koblingen peker på, venter (`waiting`): en opplasting til den venter på flyttingen
- * etter skrivingen av biblioteket, og en fil i en annen aktiv sangbok flyttes ikke. En fil som er endret i Dropbox siden den ble lest (409), venter som en sang.
+ * Midlertidig til #178: en setlistefil som ikke ligger i sangboken koblingen peker på, venter
+ * (`waiting`): en opplasting til den venter på flyttingen etter skrivingen av biblioteket, og en fil i
+ * en annen aktiv sangbok flyttes ikke. Opplastingen går gjennom sangenes kø (#177).
  */
-export async function sendSetlists(
+export function holdSetlistUploads(
   s: SyncSession,
-  batch: {complete: boolean; failed: Set<string>; fail(id: string, error: unknown): void},
+  batch: {failed: Set<string>},
   plans: FilePlan[],
   books: Manifest['books'],
   waiting: Set<string>,
 ) {
-  const results = new Map<string, UploadResult>();
   for (const plan of plans) {
     const {link, contentIntent: intent} = plan,
       path = plan.content?.path ?? link.path;
@@ -456,20 +447,8 @@ export async function sendSetlists(
     ) {
       batch.failed.add(link.id);
       waiting.add(link.id);
-      continue;
     }
-    if (!intent) continue;
-    const value = await attempt(s, intent.path, intent.text, intent.rev);
-    if (value) {
-      results.set(intent.key, {value});
-      plan.content = value;
-    } else
-      batch.fail(
-        link.id,
-        new SyncFailure({code: failureCodes.changed, stage: 'sync.setlist'}, 'Setlistefilen er endret i Dropbox.'),
-      );
   }
-  return results;
 }
 
 /**
@@ -522,6 +501,16 @@ export const setlistPlan: PlanHooks = {
         content: setlistContent(item as Setlist),
       };
     return true;
+  },
+  // The base is the uploaded file, in the songbook the base or the link names.
+  uploaded(state, job, value) {
+    const file = readFile(job.text),
+      songbookId =
+        state.setlistBases?.[job.songId]?.content?.songbookId ?? state.manifest.setlists?.[job.songId]?.songbookId;
+    (state.setlistBases ??= {})[job.songId] = {
+      rev: value.rev,
+      ...(file && songbookId ? {content: setlistContent({...file, songbookId})} : {}),
+    };
   },
   unchanged: (_, item, __, base: {content?: SetlistContent}) => same(base.content, setlistContent(item as Setlist)),
   rev: (base: {rev?: string}) => base.rev ?? '',

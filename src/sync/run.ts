@@ -26,7 +26,7 @@ import {
   confirmTrashed,
   markDeletedSetlists,
   removeDeletedSetlists,
-  sendSetlists,
+  holdSetlistUploads,
   setlistMoves,
   trashFiles,
 } from './setlists.ts';
@@ -136,8 +136,8 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
         ),
         ...created.links,
       };
-    // Temporarily uploaded directly, and moved after the library is written (#177, #178): an upload to
-    // a file that is to be moved waits for the move.
+    // Temporarily moved after the library is written (#178): an upload to a file that is to be moved
+    // waits for the move.
     const waiting = new Set<string>(),
       setlistContext: SyncContext = {
         remote,
@@ -148,7 +148,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
         ready: readySetlists,
       },
       setlistSteps = {
-        transfer: (batch: SongBatch, plans: FilePlan[]) => sendSetlists(s, batch, plans, merged.books, waiting),
+        hold: (batch: SongBatch, plans: FilePlan[]) => holdSetlistUploads(s, batch, plans, merged.books, waiting),
       };
     let setlists = await syncFiles(s, setlistKind, setlistContext, setlistSteps);
     let complete = songs.complete && created.complete;
@@ -376,7 +376,9 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
   await inspectRemovals(s, remote);
   s.removedIds = new Set(Object.keys(remote.deletedSongs ?? {}));
   await s.uploads.recover();
-  for (const [id, link] of Object.entries(s.confirmedLinks)) base.songs[id] ??= structuredClone(link);
+  for (const kind of fileKinds)
+    for (const [id, link] of Object.entries(s.confirmedLinks[kind.field] ?? {}))
+      ((base[kind.field] ??= {}) as Record<string, FileLink>)[id] ??= structuredClone(link);
   if (s.identities.reconcile(remote)) {
     s.snapshot = s.identities.project();
     await s.save();
@@ -536,13 +538,7 @@ async function syncSongs(
     {remote, merged, publishedIds, manual, resolution, ready: readySongs},
     {
       before: (batch, entries) => seedPersonalFiles(s, batch, entries as SongLink[], publishedIds),
-      async transfer(batch, plans) {
-        const contentResults = await batch.send(
-          plans.flatMap(plan => (plan.contentIntent ? [plan.contentIntent] : [])),
-        );
-        await moveSongs(s, batch, plans, contentResults, merged);
-        return contentResults;
-      },
+      move: (batch, plans, contentResults) => moveSongs(s, batch, plans, contentResults, merged),
     },
   );
   return {complete, readySongs};
@@ -559,8 +555,9 @@ interface SyncContext {
 }
 
 /**
- * Synkroniserer filene av én filtype i det flettede biblioteket, med samme plan og lagring for alle
- * filtyper (#176): planlegg, last opp og flytt (`transfer`), og lagre. Svarer om alle er ferdige.
+ * Synkroniserer filene av én filtype i det flettede biblioteket, med samme plan, opplasting og lagring
+ * for alle filtyper (#176, #177): planlegg, last opp innholdet gjennom sangenes kø, flytt, og lagre.
+ * Svarer om alle er ferdige.
  */
 async function syncFiles(
   s: SyncSession,
@@ -568,7 +565,9 @@ async function syncFiles(
   context: SyncContext,
   steps: {
     before?(batch: SongBatch, entries: FileLink[]): Promise<void>;
-    transfer(batch: SongBatch, plans: FilePlan[]): Promise<UploadResults>;
+    /** Midlertidig til #178: setlistene holder tilbake en opplasting som venter på flytting. */
+    hold?(batch: SongBatch, plans: FilePlan[]): void;
+    move?(batch: SongBatch, plans: FilePlan[], contentResults: UploadResults): Promise<void>;
   },
 ) {
   const batch = songBatch(s);
@@ -578,7 +577,15 @@ async function syncFiles(
   );
   await steps.before?.(batch, entries);
   const plans = await planFiles(s, kind, batch, entries, context);
-  const contentResults = await steps.transfer(batch, plans);
+  steps.hold?.(batch, plans);
+  const contentResults = await batch.send(
+    plans.flatMap(plan => (plan.contentIntent && !batch.failed.has(plan.link.id) ? [plan.contentIntent] : [])),
+  );
+  for (const plan of plans) {
+    const result = plan.contentIntent && contentResults.get(plan.contentIntent.key);
+    if (result && 'value' in result) plan.content = result.value;
+  }
+  await steps.move?.(batch, plans, contentResults);
   await finishFiles(s, kind, batch, plans, contentResults, context.manual, context.ready);
   return batch.complete;
 }
@@ -605,6 +612,7 @@ async function seedPersonalFiles(s: SyncSession, batch: SongBatch, entries: Song
       };
       seeds.push({
         key: `seed:${entry.id}`,
+        field: 'songs',
         songId: entry.id,
         kind: 'seed',
         path: personalPath(entry.id),
@@ -661,7 +669,7 @@ async function planFiles(
       (kind.plan.settled?.(s, entry, base) ?? true),
     );
     const unfinished = Object.values(s.state.uploads ?? {}).some(
-      job => job.songId === entry.id && job.status !== 'done',
+      job => job.field === kind.field && job.songId === entry.id && job.status !== 'done',
     );
     const chosen = resolution && kind.conflict(resolution.conflict) === entry.id ? resolution : undefined;
     if (localSame && !unfinished && !chosen) {

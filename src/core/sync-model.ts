@@ -70,13 +70,17 @@ export interface RemoteEntry {
 }
 export interface UploadIntent {
   key: string;
+  /** Filtypen filen hører til (#177): feltet filtypen har i biblioteket. */
+  field: 'songs' | 'setlists';
+  /** Sangen eller setlisten filen hører til (#177: også en setliste). */
   songId: string;
   kind: 'content' | 'personal' | 'original' | 'seed';
   path: string;
   text: string;
   rev: string | null;
   fileId?: string;
-  base: {original: string; personal: PersonalFile; link?: SongLink};
+  /** Det sanger laster opp sammen med innholdet (F1 c); setlister har det ikke. */
+  base?: {original: string; personal: PersonalFile; link?: SongLink};
 }
 interface UploadSession {
   id: string;

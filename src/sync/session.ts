@@ -7,7 +7,6 @@ import {
   type FolderEntry,
   type RemoteFiles,
   type SharedListing,
-  type SongLink,
   type UploadJob,
 } from '../core/sync-model.ts';
 import {emptyManifest, type NamespaceJob, type SyncState, type UploadClaim} from './state.ts';
@@ -18,6 +17,7 @@ import {syncIdentities} from './identities.ts';
 import {uploadQueue} from './uploads.ts';
 import {namespaceQueue} from './namespace.ts';
 import {mutationFence} from './mutation.ts';
+import {fileKind, type FileKind, type FileLink} from './kinds.ts';
 
 export class PausedSync extends DeferredSync {
   constructor() {
@@ -47,7 +47,8 @@ export class SyncSession {
   fence!: ReturnType<typeof mutationFence>;
   interruption: unknown;
   removedIds = new Set<string>();
-  confirmedLinks: Record<string, SongLink> = {};
+  /** Koblingene køen har bekreftet i denne kjøringen, etter filtype. */
+  confirmedLinks: Partial<Record<FileKind['field'], Record<string, FileLink>>> = {};
   publicationMoves: Set<string> | undefined;
   claims: UploadClaim[] = [];
   /** Shared-folder listings already received in this run, so a probe is not listed twice. */
@@ -254,26 +255,26 @@ export class SyncSession {
         state.reservations[job.songId] = {...link, originalFile: {fileId: value.id, path: value.path}};
       return;
     }
-    const old = state.bases[job.songId];
-    if (job.kind === 'content') {
-      const link = state.reservations[job.songId] ?? state.manifest.songs[job.songId];
-      if (link) {
-        const confirmed = {...link, ...job.base.link, fileId: value.id, path: value.path};
-        state.reservations[job.songId] = confirmed;
-        this.confirmedLinks[job.songId] = confirmed;
-      }
+    if (job.kind === 'personal') {
       state.bases[job.songId] = {
-        original: job.text,
-        contentRev: value.rev,
-        personal: old?.personal ?? job.base.personal,
-        personalRev: old?.personalRev ?? '',
-      };
-    } else
-      state.bases[job.songId] = {
-        original: job.base.original,
-        contentRev: job.base.personal.original.rev,
-        personal: job.base.personal,
+        original: job.base!.original,
+        contentRev: job.base!.personal.original.rev,
+        personal: job.base!.personal,
         personalRev: value.rev,
       };
+      return;
+    }
+    // The file's own kind keeps its reservation and its base (#177).
+    const kind = fileKind(job.field),
+      reservations = kind.reservations(state),
+      reservation = reservations[job.songId],
+      known = kind.links(state.manifest)[job.songId],
+      link = reservation ? kind.linkOf(reservation, known?.songbookId ?? '') : known;
+    if (link) {
+      const confirmed = {...link, ...job.base?.link, fileId: value.id, path: value.path};
+      reservations[job.songId] = kind.plan.reserve(confirmed);
+      if (confirmed.songbookId) (this.confirmedLinks[kind.field] ??= {})[job.songId] = confirmed;
+    }
+    kind.plan.uploaded(state, job, value);
   }
 }

@@ -154,6 +154,7 @@ export async function prepareFile(
     choices[0] === 'upload'
       ? {
           key: `content:${link.id}`,
+          field: kind.field,
           songId: link.id,
           kind: 'content',
           path: content?.path ?? link.path,
@@ -316,6 +317,15 @@ export const songPlan: PlanHooks = {
     if (s.state.reservations[link.id]?.originalFile) link.originalFile = s.state.reservations[link.id].originalFile;
     return true;
   },
+  uploaded(state, job, value) {
+    const old = state.bases[job.songId];
+    state.bases[job.songId] = {
+      original: job.text,
+      contentRev: value.rev,
+      personal: old?.personal ?? job.base!.personal,
+      personalRev: old?.personalRev ?? '',
+    };
+  },
   saved: plan => ({personal: [plan.chosenPersonal as SongPersonal]}),
   unchanged(s, item, link, base: SongBase) {
     const song = item as Song,
@@ -364,6 +374,7 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
   if (!savedPerson)
     intents.push({
       key: `personal:${link.id}`,
+      field: 'songs',
       songId: link.id,
       kind: 'personal',
       path: personalPath(link.id),
@@ -416,6 +427,7 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
     const path = prior && pathKey(prior).startsWith(pathKey(prefix)) ? prior : prefix + sourceName;
     intents.push({
       key: `original:${link.id}`,
+      field: 'songs',
       songId: link.id,
       kind: 'original',
       path,

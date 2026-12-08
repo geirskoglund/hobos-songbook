@@ -79,7 +79,7 @@ export function creationQueue(
       job.creation = {path: stagingPath(crypto.randomUUID()), basePath: job.path, number: 1};
       choose(job);
     } else if (job.creation.collision) choose(job, true);
-    const source = job.base.link ?? state.reservations[job.songId] ?? state.manifest.songs[job.songId],
+    const source = job.base?.link ?? state.reservations[job.songId] ?? state.manifest.songs[job.songId],
       book = source && state.folders[source.songbookId];
     if (!job.creation.attempted && book?.path) {
       const folder = book.path + (job.kind === 'content' ? '/Private' : '/Originals');

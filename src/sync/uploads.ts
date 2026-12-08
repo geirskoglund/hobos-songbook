@@ -5,6 +5,7 @@ import type {FileValue, RemoteFiles, UploadIntent, UploadJob, UploadResult} from
 import {type SyncState, emptyManifest, type Manifest} from './state.ts';
 import {creationQueue} from './creations.ts';
 import {uploadBridge, claimReady} from './bridge.ts';
+import {fileKind} from './kinds.ts';
 
 const batchSize = 100,
   sessionLifetime = 7 * 24 * 60 * 60 * 1000;
@@ -42,12 +43,13 @@ export function uploadQueue(
       }
       // Paths can be reused after a remote move. Equal bytes at the old name
       // are not proof that this request wrote the file. Older journals can
-      // recover their known content ID from the persisted song link.
-      const expectedId =
-        job.fileId ??
-        (job.rev && job.kind === 'content'
-          ? (state.reservations[job.songId] ?? state.manifest.songs[job.songId])?.fileId
-          : undefined);
+      // recover their known content ID from the persisted link of the file's kind.
+      const kind = fileKind(job.field),
+        expectedId =
+          job.fileId ??
+          (job.rev && job.kind === 'content'
+            ? (kind.reservations(state)[job.songId] ?? kind.links(state.manifest)[job.songId])?.fileId
+            : undefined);
       if (job.rev && !expectedId) {
         job.status = 'planned';
         continue;

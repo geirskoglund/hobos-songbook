@@ -181,3 +181,24 @@ test('F1 trinn 0: the answer for one song goes only to that song, also when the 
   );
   assert.deepEqual(state.decisions, {});
 });
+
+// Sangenes motstykke til «#177 5»: et tapt svar på en oppdatering tas fra opplastingsjournalen.
+test('F1 trinn 16: a lost answer to an update of a song is taken from the upload journal: the next run reads the song file once and writes nothing to it', async () => {
+  const f = fixture();
+  f.change(d => {
+    d.songs = [song('one')];
+    d.personal = [{songId: 'one', version: 3, chorus: {}}];
+  });
+  await settle(f);
+  const {fileId, path} = (await library(f)).songs.one;
+  f.change(d => (d.songs[0].original += '\nNy linje'));
+  f.fail(path);
+  let state = await syncOn(f, f, false);
+  assert.equal(state.pending, true);
+  f.calls.length = 0;
+  state = await syncOn(f, f, false);
+  assert.equal(f.calls.filter(([name, target]) => name === 'write' && target === path).length, 0);
+  assert.equal(f.calls.filter(([name, target]) => name === 'read' && [fileId, path].includes(target)).length, 1);
+  assert.equal((await f.files.read(path)).text, f.data.songs[0].original);
+  assert.equal(state.pending, false);
+});

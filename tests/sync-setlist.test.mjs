@@ -214,8 +214,8 @@ test('#125: a file changed in Dropbox just before the write is kept (409), and t
   f.change(d => (d.setlists[0].name = 'Lokalt'));
   const local = structuredClone(f.data.setlists);
   // #176: Dropbox refuses the write (409), and the next run tries again, as for songs: the file stands,
-  // and the change waits.
-  let state = await f.run(false);
+  // and the change waits. #177: the run starts over at once, as the controller does for songs.
+  let state = await retried(() => f.run(false));
   assert.equal((await f.files.read(path)).text, remote);
   assert.deepEqual(f.data.setlists, local);
   assert.equal(state.pending, true);
@@ -223,6 +223,16 @@ test('#125: a file changed in Dropbox just before the write is kept (409), and t
   state = await f.run(false);
   await assertSetlistConflict(f, state, {path, remote, local, base});
 });
+
+/** Runs again when the run starts over (RetrySync), as the controller does (#177). */
+async function retried(run) {
+  for (let n = 0; ; n++)
+    try {
+      return await run();
+    } catch (error) {
+      if (!(error instanceof RetrySync) || n === 2) throw error;
+    }
+}
 
 // #165: opplastingen avgjøres av sangenes sammenligning (`direction`).
 const uploadedPath = '/Songbooks/Standard/Private/Øving.setlist';
@@ -264,6 +274,27 @@ test('#165 1b: a setlist changed only here is uploaded with the revision of the 
   const state = await f.run(false);
   assert.deepEqual(revs, [before.rev]);
   assert.equal(JSON.parse((await f.files.read(uploadedPath)).text).name, 'Lokalt');
+  assert.equal(state.pending, false);
+});
+
+test('#177 5: a lost answer to an update of a setlist is taken from the upload journal, as for songs: the run goes on, and the next run reads the file once and writes nothing', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  await f.run(false);
+  const {id} = await f.files.read(uploadedPath);
+  f.change(d => (d.setlists[0].name = 'Lokalt'));
+  f.fail(uploadedPath);
+  let state = await f.run(false);
+  assert.equal(state.pending, true);
+  f.calls.length = 0;
+  state = await f.run(false);
+  assert.equal(f.calls.filter(([name, path]) => name === 'write' && String(path).endsWith('.setlist')).length, 0);
+  assert.equal(f.calls.filter(([name, path]) => name === 'read' && [id, uploadedPath].includes(path)).length, 1);
+  const file = await f.files.read(uploadedPath);
+  assert.equal(JSON.parse(file.text).name, 'Lokalt');
+  assert.equal(setlistFiles(f).length, 1);
+  assert.equal(records(state).sl.rev, file.rev);
+  assert.equal(records(state).sl.base.name, 'Lokalt');
   assert.equal(state.pending, false);
 });
 
@@ -2811,7 +2842,8 @@ async function interruptedChoice() {
   a.files.write = async (path, ...rest) => {
     if (path.endsWith('.setlist')) {
       a.files.write = write;
-      throw Error('avbrutt');
+      // #177: an interruption stops the run, as a lost connection does for songs.
+      throw new SyncFailure({code: failureCodes.network, stage: 'test'}, 'avbrutt');
     }
     return write(path, ...rest);
   };

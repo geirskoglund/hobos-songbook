@@ -126,7 +126,7 @@ export function uploadBridge(
     for (const job of jobs) {
       const c = job.creation!;
       if (!c?.file) continue;
-      const song = job.base.link ?? state.reservations[job.songId] ?? state.manifest.songs[job.songId],
+      const song = job.base?.link ?? state.reservations[job.songId] ?? state.manifest.songs[job.songId],
         book = c.book ?? (song && state.folders[song.songbookId]);
       if (!song || !book?.folderId)
         throw new SyncFailure(

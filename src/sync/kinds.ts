@@ -1,6 +1,6 @@
 import type {SyncSnapshot} from './store.ts';
 import type {Conflict, Manifest, SetlistDecision, SongDecision, SyncState} from './state.ts';
-import type {BookLink, FileValue, SongLink, UploadIntent, UploadResult} from '../core/sync-model.ts';
+import type {BookLink, FileValue, SongLink, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
 import type {SyncSession} from './session.ts';
 import {ownSong, setlistPath, songLocation, type Choice} from './model.ts';
 import {adoptSetlistFile, setlistPlan} from './setlists.ts';
@@ -73,6 +73,11 @@ export interface PlanHooks {
   finish?(s: SyncSession, plan: FilePlan): Promise<{intents: UploadIntent[]; [extra: string]: unknown}>;
   /** Lagrer grunnlaget for elementet slik det lagres på enheten. Svarer false når filen venter. */
   store(s: SyncSession, plan: FilePlan, results: Map<string, UploadResult>, item: FileItem): boolean;
+  /**
+   * Grunnlaget etter en bekreftet opplasting av innholdet (trinn 16), også en opplasting køen
+   * gjenoppretter etter et tapt svar: filens rev og det opplastede innholdet.
+   */
+  uploaded(state: SyncState, job: UploadJob, value: FileValue): void;
   /** Det sanger lagrer sammen med elementet: persondata. */
   saved?(plan: FilePlan): Parameters<SyncSession['save']>[0];
   /** Elementet er som grunnlaget sier, og det bare sanger har, er på plass. */
@@ -234,3 +239,6 @@ export const setlistKind: FileKind = {
 };
 
 export const fileKinds = [songKind, setlistKind];
+
+/** Beskrivelsen av filtypen med feltet `field`, slik opplastingsjobben navngir den (#177). */
+export const fileKind = (field: FileKind['field']) => fileKinds.find(kind => kind.field === field)!;
