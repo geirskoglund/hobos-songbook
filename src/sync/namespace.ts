@@ -299,8 +299,8 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         } else {
           // A file to Private in the songbook its link points to, on the same terms for every file kind
           // (#178): the kind is the target's, and the link is the device's own link of that kind, or the
-          // library's, with the file's ID, and the link has the fields links of that kind have. The source
-          // book is named, and checked before the move (#168).
+          // library's, with the file's ID, and the link has the fields links of that kind have and none that
+          // only links of another kind have. The source book is named, and checked before the move (#168).
           const link = entry.link,
             kind = fileKinds.find(kind => kind.locate(entry.to)?.area === 'Private'),
             known =
@@ -313,7 +313,11 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             !link ||
             !kind ||
             known?.fileId !== entry.fileId ||
-            !Object.keys(kind.extra(known)).every(field => field in link) ||
+            fileKinds.some(other =>
+              Object.keys(other.extra(known)).some(
+                field => field in link !== Object.keys(kind.extra(known)).includes(field),
+              ),
+            ) ||
             !entry.sourceBookFolderId ||
             !books[link.songbookId] ||
             !entry.toReference

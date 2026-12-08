@@ -353,22 +353,25 @@ test('#168 1: the song move check refuses an entry link with another songbook th
  * reservation) and not yet a link in the library.
  */
 const ownMoves = {
-  song(w, {fileId = 'id:song', other = false} = {}) {
+  song(w, {fileId = 'id:song', other = false, shaped = false} = {}) {
     const file = w.byId('id:song'),
       link = {id: 'song', songbookId: 'standard', origin: {kind: 'local'}, fileId: file.id, path: file.path};
     if (other) w.state.setlistReservations.song = {id: 'song', path: file.path, fileId};
     else w.state.reservations.song = {...link, fileId};
     return {
-      ...linkMove(file, other ? {id: 'song', songbookId: 'standard', fileId: file.id, path: file.path} : link),
+      ...linkMove(
+        file,
+        other || shaped ? {id: 'song', songbookId: 'standard', fileId: file.id, path: file.path} : link,
+      ),
       key: 'song:song',
     };
   },
-  setlist(w, {fileId = 'id:moving', other = false} = {}) {
+  setlist(w, {fileId = 'id:moving', other = false, shaped = false} = {}) {
     const file = w.byId('id:moving'),
       link = {id: 'moving', songbookId: 'standard', fileId: file.id, path: file.path};
     if (other) w.state.reservations.moving = {...link, origin: {kind: 'local'}, fileId};
     else w.state.setlistReservations.moving = {id: 'moving', path: file.path, fileId};
-    return linkMove(file, other ? {...link, origin: {kind: 'local'}} : link);
+    return linkMove(file, other || shaped ? {...link, origin: {kind: 'local'}} : link);
   },
 };
 
@@ -387,6 +390,10 @@ test('#178 5: the queue moves a setlist file on the same terms as a song file: b
     // Refused when the link is of the other kind.
     w = world();
     await assert.rejects(w.queue.move([move(w, {other: true})]), invalid, `${kind}: a link of the other kind`);
+    assert.deepEqual(w.sent, [], kind);
+    // Refused when the move carries a link shaped as the other kind's, even with the own link's ID.
+    w = world();
+    await assert.rejects(w.queue.move([move(w, {shaped: true})]), invalid, `${kind}: a link shaped as the other kind`);
     assert.deepEqual(w.sent, [], kind);
     // Left, and the job dropped, when the file is no longer directly in Private of its source book.
     for (const folder of ['/Songbooks/Band/Private/gammelt', '/Songbooks/Alfa/Private']) {
