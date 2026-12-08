@@ -3,7 +3,7 @@ import {same} from './model.ts';
 import {isBookPath, libraryPath, stagingPath, uploadIndexPath} from '../core/paths.ts';
 import type {RemoteFiles, UploadJob} from '../core/sync-model.ts';
 import type {Manifest, SyncState, UploadClaim, UploadIndex} from './state.ts';
-import {fileKind, fileKinds, songKind} from './kinds.ts';
+import {fileKind, fileKinds} from './kinds.ts';
 
 export function parseUploadIndex(text: string): UploadIndex {
   try {
@@ -25,10 +25,10 @@ export function parseUploadIndex(text: string): UploadIndex {
       /^[a-zA-Z0-9_-]{1,128}$/.test(id) &&
       !['__proto__', 'constructor', 'prototype'].includes(id);
     for (const [id, row] of Object.entries(value.entries) as [string, UploadClaim][]) {
-      // The claim names the file kind (#177); the link has the form that kind requires. Older code
-      // wrote claims without a kind, and only for songs: such a claim is a song claim.
-      if (row && typeof row === 'object' && row.field === undefined) row.field = songKind.field;
-      const kind = fileKinds.find(kind => kind.field === row.field);
+      // The claim names the file kind (#177); the link has the form that kind requires. A claim without
+      // a kind, as older code wrote it, is of the kind the descriptions name for it.
+      const kind = fileKinds.find(kind => (row?.field === undefined ? kind.unnamedClaims : kind.field === row.field));
+      if (kind && row.field === undefined) row.field = kind.field;
       if (
         !/^[a-f0-9-]{36}$/.test(id) ||
         row.operationId !== id ||
