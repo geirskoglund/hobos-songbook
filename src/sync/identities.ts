@@ -207,7 +207,8 @@ export function syncIdentities(source: SyncSnapshot) {
       delete state.decisions[`${id}:content`];
       delete state.decisions[`${id}:personal`];
       state.conflicts = state.conflicts.filter(conflict => !('songId' in conflict) || conflict.songId !== id);
-      for (const [key, job] of Object.entries(state.uploads ?? {})) if (job.songId === id) delete state.uploads![key];
+      for (const [key, job] of Object.entries(state.uploads ?? {}))
+        if (job.field === 'songs' && job.songId === id) delete state.uploads![key];
       state.reservations[link.id] = {...link};
       changed = true;
     }

@@ -59,7 +59,8 @@ export function creationQueue(
     if (
       fileKinds.some(kind =>
         Object.values(kind.reservations(state)).some(
-          link => link.id !== job.songId && link.fileId && pathKey(link.path) === pathKey(path),
+          link =>
+            (kind.field !== job.field || link.id !== job.songId) && link.fileId && pathKey(link.path) === pathKey(path),
         ),
       )
     )
@@ -386,13 +387,14 @@ export function creationQueue(
     }
     throw new RetrySync();
   }
-  async function discardMany(songIds: string[], role?: 'original') {
+  /** Forkaster de uferdige første opplastingene for elementene `songIds` av filtypen `field` (#177). */
+  async function discardMany(field: UploadJob['field'], songIds: string[], role?: 'original') {
     const allowed = new Set(songIds),
       blocked = new Set<string>(),
       deletions: DeleteEntry[] = [],
       observed = new Map<string, RemoteEntry>();
     const group = Object.values(jobs).filter(
-      job => allowed.has(job.songId) && job.creation && (!role || job.kind === role),
+      job => job.field === field && allowed.has(job.songId) && job.creation && (!role || job.kind === role),
     );
     if (!group.some(job => !job.creation!.discarded)) return new Set(songIds);
     const inspectMeta = await metadata();
@@ -443,8 +445,8 @@ export function creationQueue(
     await hooks.save();
     return new Set(songIds.filter(id => !blocked.has(id)));
   }
-  async function discard(songId: string, role?: 'original') {
-    return (await discardMany([songId], role)).has(songId);
+  async function discard(field: UploadJob['field'], songId: string, role?: 'original') {
+    return (await discardMany(field, [songId], role)).has(songId);
   }
   async function sweep() {
     if (!state.abandoned?.length) return;

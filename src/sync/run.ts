@@ -362,7 +362,12 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
   s.state.skipped = {};
   if (manual) await refreshBookNames(s, remote);
   const joinedBooks = s.identities.books(remote),
-    joinedSongs = await s.identities.songs(remote, ownSong, s.uploads.discard, s.uploads.discardMany);
+    joinedSongs = await s.identities.songs(
+      remote,
+      ownSong,
+      id => s.uploads.discard('songs', id),
+      ids => s.uploads.discardMany('songs', ids),
+    );
   if (joinedBooks || joinedSongs) {
     s.snapshot = s.identities.project();
     await s.save();
@@ -418,7 +423,14 @@ async function mergeLibrary(s: SyncSession, remote: Manifest, base: Manifest, pu
   const pendingNames = await ensureBooks(s, merged);
   if (manual) {
     await discover(s, merged, published);
-    if (await s.identities.songs(merged, ownSong, s.uploads.discard, s.uploads.discardMany)) {
+    if (
+      await s.identities.songs(
+        merged,
+        ownSong,
+        id => s.uploads.discard('songs', id),
+        ids => s.uploads.discardMany('songs', ids),
+      )
+    ) {
       const previous = local;
       s.snapshot = s.identities.project();
       local = localManifest(s);
@@ -463,14 +475,18 @@ function fatal(error: unknown) {
   );
 }
 
-/** Felles bokføring for sangene i én kjøring: hvilke som feilet, og om kjøringen er komplett. */
+/**
+ * Felles bokføring for filene i én kjøring: hvilke som feilet, etter filtype og ID (#177), og om
+ * kjøringen er komplett.
+ */
 function songBatch(s: SyncSession) {
+  const failed = new Set<string>();
   const batch = {
     complete: true,
-    failed: new Set<string>(),
-    fail(id: string, error: unknown) {
+    failed: (field: FileKind['field'], id: string) => failed.has(`${field}:${id}`),
+    fail(field: FileKind['field'], id: string, error: unknown) {
       batch.complete = false;
-      batch.failed.add(id);
+      failed.add(`${field}:${id}`);
       if (error instanceof SkippedFile) {
         (s.state.skipped ??= {})[id] = true;
         return;
@@ -484,12 +500,12 @@ function songBatch(s: SyncSession) {
         for (const intent of intents) {
           const result = results.get(intent.key);
           if (result && 'failure' in result)
-            batch.fail(intent.songId, new SyncFailure(result.failure, 'En fil ble ikke overført.'));
+            batch.fail(intent.field, intent.songId, new SyncFailure(result.failure, 'En fil ble ikke overført.'));
         }
         return results;
       } catch (error) {
         if (fatal(error)) throw error;
-        for (const intent of intents) batch.fail(intent.songId, error);
+        for (const intent of intents) batch.fail(intent.field, intent.songId, error);
         await s.save();
         return new Map() as UploadResults;
       }
@@ -535,7 +551,9 @@ async function syncFiles(s: SyncSession, work: KindWork[]) {
   }
   const plans = planned.flatMap(({plans}) => plans);
   const contentResults = await batch.send(
-    plans.flatMap(plan => (plan.contentIntent && !batch.failed.has(plan.link.id) ? [plan.contentIntent] : [])),
+    plans.flatMap(plan =>
+      plan.contentIntent && !batch.failed(plan.contentIntent.field, plan.link.id) ? [plan.contentIntent] : [],
+    ),
   );
   for (const plan of plans) {
     const result = plan.contentIntent && contentResults.get(plan.contentIntent.key);
@@ -584,7 +602,7 @@ async function seedPersonalFiles(s: SyncSession, batch: SongBatch, entries: Song
       });
     } catch (error) {
       if (fatal(error)) throw error;
-      batch.fail(entry.id, error);
+      batch.fail('songs', entry.id, error);
     }
   });
   await batch.send(seeds);
@@ -601,7 +619,7 @@ async function planFiles(
   const plans: FilePlan[] = [];
   await s.parallel(entries, async entry => {
     const current = kind.items(s.snapshot).find(item => item.id === entry.id);
-    if (s.state.held?.[entry.id] || batch.failed.has(entry.id)) return;
+    if (s.state.held?.[entry.id] || batch.failed(kind.field, entry.id)) return;
     if (!manual && !current) return;
     // A file this device has as another item's file is that item's (#174), unless that item is deleted.
     if (
@@ -659,7 +677,7 @@ async function planFiles(
       else batch.complete = false;
     } catch (error) {
       if (fatal(error)) throw error;
-      batch.fail(entry.id, error);
+      batch.fail(kind.field, entry.id, error);
       await s.save();
     }
   });
@@ -683,7 +701,7 @@ async function moveFiles(
   const targets = new Set<string>();
   for (const {kind, plans, books} of work)
     for (const plan of plans) {
-      if (batch.failed.has(plan.link.id)) continue;
+      if (batch.failed(kind.field, plan.link.id)) continue;
       // The plan has the uploaded file already (syncFiles); a file whose upload failed is not moved.
       const result = plan.contentIntent && contentResults.get(plan.contentIntent.key);
       if (plan.contentIntent && (!result || !('value' in result))) continue;
@@ -742,7 +760,7 @@ async function finishFiles(
 ) {
   const finishing: Awaited<ReturnType<typeof finishFile>>[] = [];
   await s.parallel(plans, async plan => {
-    if (batch.failed.has(plan.link.id)) return;
+    if (batch.failed(kind.field, plan.link.id)) return;
     if (plan.contentIntent) {
       const result = contentResults.get(plan.contentIntent.key);
       if (!result || !('value' in result)) return;
@@ -751,14 +769,14 @@ async function finishFiles(
       finishing.push(await finishFile(s, kind, plan));
     } catch (error) {
       if (fatal(error)) throw error;
-      batch.fail(plan.link.id, error);
+      batch.fail(kind.field, plan.link.id, error);
       await s.save();
     }
   });
   const finalResults = await batch.send(finishing.flatMap(plan => plan.intents));
   for (const plan of finishing) {
     const {link, local} = plan;
-    if (batch.failed.has(link.id) || plan.intents.some(intent => !finalResults.has(intent.key))) continue;
+    if (batch.failed(kind.field, link.id) || plan.intents.some(intent => !finalResults.has(intent.key))) continue;
     const item = {...plan.chosen, songbookId: manual ? link.songbookId : (local?.songbookId ?? link.songbookId)};
     if (!kind.plan.store(s.state, plan, finalResults, item)) {
       batch.complete = false;

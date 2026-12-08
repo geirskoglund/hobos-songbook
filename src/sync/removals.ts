@@ -138,10 +138,12 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
   );
   const dropped = (job: {field: FileKind['field']; songId: string}) =>
     Boolean(remote[fileKind(job.field).deletedField]?.[job.songId]) || waiting.has(`${job.field}:${job.songId}`);
-  const discarded = Object.values(s.state.uploads ?? {})
-    .filter(job => job.creation && dropped(job))
-    .map(job => job.songId);
-  if (discarded.length) await s.uploads.discardMany([...new Set(discarded)]);
+  for (const kind of fileKinds) {
+    const discarded = Object.values(s.state.uploads ?? {})
+      .filter(job => job.field === kind.field && job.creation && dropped(job))
+      .map(job => job.songId);
+    if (discarded.length) await s.uploads.discardMany(kind.field, [...new Set(discarded)]);
+  }
   for (const [key, job] of Object.entries(s.state.uploads ?? {})) if (dropped(job)) delete s.state.uploads![key];
 }
 /**
@@ -251,7 +253,7 @@ export async function markDeletedHere(s: SyncSession, remote: Manifest) {
       // Never uploaded: the upload is discarded with its staged file (#177). A file the queue finds
       // placed after all is the item's file, and gets the mark.
       if (!kind.reservations(s.state)[id].fileId) {
-        if (await s.uploads.discard(id)) {
+        if (await s.uploads.discard(kind.field, id)) {
           for (const [key, job] of Object.entries(s.state.uploads ?? {}))
             if (job.field === kind.field && job.songId === id) delete s.state.uploads![key];
           forget(s, kind, id);

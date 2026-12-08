@@ -153,7 +153,7 @@ export async function prepareFile(
   const contentIntent: UploadIntent | undefined =
     choices[0] === 'upload'
       ? {
-          key: `content:${link.id}`,
+          key: kind.jobKey('content', link.id),
           field: kind.field,
           songId: link.id,
           kind: 'content',

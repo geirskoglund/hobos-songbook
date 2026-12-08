@@ -319,6 +319,46 @@ test('#177 8: a claim without a file kind in the upload index, as older code wro
   assert.equal(state.pending, false);
 });
 
+// Avgjørelse 7 i #152: eldre kode lagret opplastingsjobber uten filtype, med koblingen i grunnlaget, og
+// det eneste den lastet opp gjennom køen, var sanger.
+/** The files in Dropbox outside the app folder, with ID and rev. */
+const userFiles = f =>
+  Object.fromEntries(
+    [...f.entries.values()]
+      .filter(entry => !entry.folder && !entry.path.startsWith('/.app/'))
+      .map(e => [e.path, [e.id, e.rev]]),
+  );
+test('#177 10: an upload job stored without a file kind, as older code stored it, gives no failure: the interrupted first upload of a song is finished, and no file in Dropbox is deleted, moved or overwritten', async () => {
+  const f = fixture();
+  await settle(f);
+  f.change(d => {
+    d.songs.push({...song('mine'), origin: {kind: 'local', filename: 'min.txt', importedAt: '2026-01-01'}});
+    d.personal.push({songId: 'mine', version: 3, chorus: {}});
+  });
+  // The run stops after the write to the staging folder, before the placement is planned.
+  f.fail('/.app/upload-index.json');
+  await syncOn(f, f).catch(() => {});
+  const jobs = Object.values(f.data.state.uploads ?? {});
+  assert.ok(jobs.some(job => job.songId === 'mine' && job.kind === 'content' && job.creation));
+  f.change(d => {
+    for (const job of Object.values(d.state.uploads)) {
+      if (job.link) job.base = {...job.base, link: job.link};
+      delete job.link;
+      delete job.field;
+    }
+  });
+  const before = userFiles(f);
+  const state = await settle(f);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  const value = await library(f);
+  assert.equal(value.songs.mine.path, '/Songbooks/Standard/Private/min.cho');
+  assert.equal([...f.entries.values()].filter(entry => entry.path.endsWith('min.cho')).length, 1);
+  assert.deepEqual(state.uploads ?? {}, {});
+  const after = userFiles(f);
+  for (const [path, file] of Object.entries(before)) assert.deepEqual(after[path], file, path);
+});
+
 // Sangenes motstykke til setlistetestene som leser reservasjonen etter en hentet eller flyttet fil
 // («#164 4», «#172 4»): reservasjonen følger filen når den er ferdig, så stien den hadde, er ledig.
 test('F1 trinn 18: a song file renamed by hand frees its old path: a new song with that name gets it, without a number', async () => {

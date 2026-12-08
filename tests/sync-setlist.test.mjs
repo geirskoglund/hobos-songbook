@@ -3814,3 +3814,163 @@ for (const field of ['songs', 'setlists'])
     assert.deepEqual(Object.keys(value[field]), [id]);
     assert.ok(!Object.values(value[field]).some(link => link.fileId === added.id));
   });
+
+// #177: en setlistefil beholder ID-en i filen når den er ledig blant setlistene, så en sang og en
+// setliste kan ha samme sky-ID. Opplastingen skiller dem på filtypen.
+/** A new song and a new setlist with the same ID. */
+function sameIdItems(f, id) {
+  f.change(d => {
+    if (!d.songs.some(x => x.id === id)) {
+      d.songs.push(song(id));
+      d.personal.push({songId: id, version: 3, chorus: {}});
+    }
+    d.setlists.push({...setlist(id), items: [{id: 'i2', type: 'pause', minutes: 15}]});
+  });
+}
+/** The song file and the setlist file the library links for the ID, read by their file IDs. */
+async function linkedFiles(f, id) {
+  const value = await library(f),
+    byId = fileId => [...f.entries.values()].find(entry => entry.id === fileId);
+  assert.ok(value.songs[id]?.fileId, 'the library links the song');
+  assert.ok(value.setlists?.[id]?.fileId, 'the library links the setlist');
+  const songFile = byId(value.songs[id].fileId),
+    setlistFile = byId(value.setlists[id].fileId);
+  assert.ok(songFile.path.endsWith('.cho'));
+  assert.ok(setlistFile.path.endsWith('.setlist'));
+  assert.equal(songFile.path, value.songs[id].path);
+  assert.equal(setlistFile.path, value.setlists[id].path);
+  return {songFile, setlistFile};
+}
+
+test('#177 9: a new song and a new setlist with the same ID are both uploaded, linked and finished in one Synkroniser', async () => {
+  const f = fixture();
+  sameIdItems(f, 'one');
+  const state = await retried(() => f.run());
+  assert.equal(state.failure, undefined);
+  const {songFile, setlistFile} = await linkedFiles(f, 'one');
+  assert.match(songFile.text, /Hei/);
+  assert.equal(JSON.parse(setlistFile.text).id, 'one');
+  assert.equal(setlistFile.path, '/Songbooks/Standard/Private/Øving.setlist');
+  assert.equal(setlistFiles(f).length, 1);
+  assert.deepEqual(staged(f), []);
+  assert.deepEqual(state.uploads ?? {}, {});
+  assert.equal(state.pending, false);
+});
+
+test('#177 9: a song and a setlist with the same ID, both changed, each update their own file in one automatic run', async () => {
+  const f = await connected();
+  sameIdItems(f, 'one');
+  await retried(() => f.run(false));
+  const before = await linkedFiles(f, 'one');
+  f.change(d => {
+    d.songs[0].original += '\nNy linje';
+    d.setlists[0].name = 'Nytt navn';
+  });
+  const state = await retried(() => f.run(false));
+  assert.equal(state.failure, undefined);
+  const after = await linkedFiles(f, 'one');
+  assert.equal(after.songFile.id, before.songFile.id);
+  assert.equal(after.setlistFile.id, before.setlistFile.id);
+  assert.match(after.songFile.text, /Ny linje/);
+  assert.equal(JSON.parse(after.setlistFile.text).name, 'Nytt navn');
+  assert.equal(after.setlistFile.path, '/Songbooks/Standard/Private/Øving.setlist');
+  assert.equal(setlistFiles(f).length, 1);
+  assert.equal(state.pending, false);
+});
+
+for (const [when, interrupt] of [
+  ['after the write to the staging folder, before the placement is planned', stopBeforePlacing],
+  ['when the placement is sent and not performed', stopPlacing],
+  ['where the answer to the write to the staging folder is lost', loseStagingAnswer],
+])
+  test(`#177 9: a first upload of a song and a setlist with the same ID, interrupted ${when}, is finished for both by the next run`, async () => {
+    const f = await connected();
+    sameIdItems(f, 'two');
+    interrupt(f);
+    await f.run(false).catch(() => {});
+    assert.equal(staged(f).length, 2);
+    const state = await retried(() => f.run(false));
+    assert.equal(state.failure, undefined);
+    const {songFile, setlistFile} = await linkedFiles(f, 'two');
+    assert.match(songFile.text, /Hei/);
+    assert.equal(JSON.parse(setlistFile.text).id, 'two');
+    assert.equal(setlistFiles(f).length, 1);
+    assert.deepEqual(staged(f), []);
+    assert.deepEqual(state.uploads ?? {}, {});
+    assert.equal(state.pending, false);
+  });
+
+// Koden på grenen før #177 9 lagret setlistens opplastingsjobb under sangenes nøkkel `content:<id>`.
+/** Stores the setlist's upload jobs under the keys the code before #177 9 gave them. */
+function storeUnkindedKeys(f) {
+  f.change(d => {
+    const rename = key => key.replace(/^setlist:/, '');
+    d.state.uploads = Object.fromEntries(
+      Object.entries(d.state.uploads ?? {}).map(([key, job]) => [rename(key), {...job, key: rename(key)}]),
+    );
+    for (const entry of d.state.placement?.entries ?? []) entry.key = rename(entry.key);
+  });
+}
+for (const [when, interrupt] of [
+  ['after the write to the staging folder, before the placement is planned', stopBeforePlacing],
+  ['where the answer to the write to the staging folder is lost', loseStagingAnswer],
+])
+  test(`#177 9: a first upload of a setlist interrupted ${when}, stored under the key a song has, is finished by the next run, also with a new song with the same ID`, async () => {
+    const f = await connected();
+    f.change(d => d.setlists.push({...setlist('two'), items: [{id: 'i2', type: 'pause', minutes: 15}]}));
+    interrupt(f);
+    await f.run(false).catch(() => {});
+    assert.equal(staged(f).length, 1);
+    storeUnkindedKeys(f);
+    assert.ok(f.data.state.uploads['content:two']);
+    f.change(d => {
+      d.songs.push(song('two'));
+      d.personal.push({songId: 'two', version: 3, chorus: {}});
+    });
+    const state = await retried(() => f.run(false));
+    assert.equal(state.failure, undefined);
+    const {songFile, setlistFile} = await linkedFiles(f, 'two');
+    assert.match(songFile.text, /Hei/);
+    assert.equal(setlistFile.path, '/Songbooks/Standard/Private/Øving.setlist');
+    assert.equal(setlistFiles(f).length, 1);
+    assert.deepEqual(staged(f), []);
+    assert.deepEqual(state.uploads ?? {}, {});
+    assert.equal(state.pending, false);
+  });
+
+test('#177 9: a song that cannot be uploaded does not hold back the setlist with the same ID: the setlist file is updated in the same run', async () => {
+  const f = await connected();
+  sameIdItems(f, 'one');
+  await retried(() => f.run(false));
+  const before = await linkedFiles(f, 'one');
+  f.change(d => {
+    d.songs[0].original = '{t: En sang}\n' + 'x'.repeat(10_000_001);
+    d.setlists[0].name = 'Nytt navn';
+  });
+  const state = await retried(() => f.run(false));
+  const after = await linkedFiles(f, 'one');
+  assert.equal(JSON.parse(after.setlistFile.text).name, 'Nytt navn');
+  assert.equal(after.songFile.rev, before.songFile.rev);
+  assert.equal(records(state).one.base.name, 'Nytt navn');
+  assert.equal(state.pending, true);
+});
+
+test('#177 9: a setlist deleted during its interrupted first upload discards only its own staged file: the song with the same ID is placed from the file it staged', async () => {
+  const f = await connected();
+  sameIdItems(f, 'two');
+  stopBeforePlacing(f);
+  await f.run(false).catch(() => {});
+  const songStaged = staged(f).find(entry => entry.text.includes('Hei'));
+  assert.ok(songStaged);
+  assert.equal(staged(f).length, 2);
+  deleteSetlist(f, 'two');
+  const state = await retried(() => f.run(false));
+  assert.equal(state.failure, undefined);
+  const value = await library(f);
+  assert.equal(value.songs.two.fileId, songStaged.id);
+  assert.equal(value.setlists?.two, undefined);
+  assert.equal(setlistFiles(f).length, 0);
+  assert.deepEqual(staged(f), []);
+  assert.deepEqual(state.uploads ?? {}, {});
+  assert.equal(state.pending, false);
+});

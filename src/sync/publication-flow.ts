@@ -144,7 +144,7 @@ export async function executePublication(
       if (!parent?.folder || !parent.id) continue;
       if (
         Object.values(s.state.uploads ?? {}).some(
-          job => job.songId === id && job.kind === 'content' && job.status === 'committing',
+          job => job.field === 'songs' && job.songId === id && job.kind === 'content' && job.status === 'committing',
         )
       )
         continue;

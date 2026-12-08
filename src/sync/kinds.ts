@@ -148,10 +148,15 @@ export interface FileKind {
    */
   claimable(link: object, role: 'content' | 'original'): boolean;
   /**
-   * Et krav uten filtype i opplastingsindeksen er av denne filtypen: eldre kode skrev krav uten filtype,
-   * og bare for sanger (avgjørelse 7 i #152).
+   * Et krav i opplastingsindeksen eller en lagret opplastingsjobb uten filtype er av denne filtypen:
+   * eldre kode skrev begge uten filtype, og bare for sanger (avgjørelse 7 i #152).
    */
-  unnamedClaims: boolean;
+  unnamed: boolean;
+  /**
+   * Nøkkelen til filtypens opplastingsjobb for filen med rollen `role` (#177): en sang og en setliste kan
+   * ha samme sky-ID. Sangene beholder nøklene eldre kode lagret.
+   */
+  jobKey(role: UploadIntent['kind'], id: string): string;
   /**
    * Navnet et element eller en kobling kjennes igjen på ved første tilkobling (trinn 5), før filen har
    * en kobling: sangens importerte filnavn. Setlister har ikke navnet: ID-en i filen gjør jobben (F1 b).
@@ -208,7 +213,8 @@ export const songKind: FileKind = {
   linkOf: reservation => ({...(reservation as SongLink)}),
   filename: item => songFilename(item as Song),
   claimable: link => typeof (link as Partial<SongLink>).origin?.filename === 'string',
-  unnamedClaims: true,
+  unnamed: true,
+  jobKey: (role, id) => `${role}:${id}`,
   joinName: item => (item as Partial<SongLink>).origin?.filename?.normalize('NFC') || undefined,
   optional: false,
   own: item => ownSong(item as SongLink),
@@ -225,7 +231,8 @@ export const songKind: FileKind = {
   },
   forgetOwn(state, id) {
     delete state.originals?.[id];
-    for (const [key, job] of Object.entries(state.uploads ?? {})) if (job.songId === id) delete state.uploads![key];
+    for (const [key, job] of Object.entries(state.uploads ?? {}))
+      if (job.field === 'songs' && job.songId === id) delete state.uploads![key];
   },
   forgetDeleted(state, id) {
     delete state.originals?.[id];
@@ -272,7 +279,8 @@ const setlistKind: FileKind = {
   linkOf: (reservation, bookId) => ({...reservation, songbookId: bookId}),
   filename: item => setlistFilename((item as {name: string}).name),
   claimable: (_, role) => role === 'content',
-  unnamedClaims: false,
+  unnamed: false,
+  jobKey: (role, id) => `setlist:${role}:${id}`,
   joinName: () => undefined,
   optional: true,
   own: () => true,
@@ -292,3 +300,10 @@ export type Published = Record<FileKind['field'], Set<string>>;
 
 /** Beskrivelsen av filtypen med feltet `field`, slik opplastingsjobben navngir den (#177). */
 export const fileKind = (field: FileKind['field']) => fileKinds.find(kind => kind.field === field)!;
+
+/**
+ * Filtypen et krav i opplastingsindeksen eller en lagret opplastingsjobb navngir, eller undefined når
+ * navnet er ukjent. Uten navn er det filtypen beskrivelsene navngir for eldre kode (avgjørelse 7 i #152).
+ */
+export const namedKind = (field: unknown) =>
+  fileKinds.find(kind => (field === undefined ? kind.unnamed : kind.field === field));
