@@ -11,15 +11,16 @@ import {
   type SetlistConflict,
   type SetlistContent,
   type SetlistDecision,
-  type SetlistRecord,
+  type SyncState,
 } from './state.ts';
 import type {SyncSession} from './session.ts';
+import {setlistDecision} from './kinds.ts';
 
 /**
  * Setlister i sangbokens Private-mappe, ført som sanger. Hver setliste er én fil, `<navn>.setlist`,
  * med sin egen ID og sangene referert med sky-ID. Filnavnet settes når filen lages; navnet inne i
- * filen gjelder. Koblingen (setliste, sangbok, fil) og slettemerket står i biblioteket, grunnlaget i
- * setlisteposten på enheten.
+ * filen gjelder. Koblingen (setliste, sangbok, fil) og slettemerket står i biblioteket, filen i
+ * setlistens reservasjon og grunnlaget i setlistens grunnlag på enheten, etter sky-ID som for sanger.
  *
  * Opplasting (#165): med filens versjonsmerke, så en fil som er endret i Dropbox, aldri overskrives.
  * Første opplasting skrives direkte, fordi filen bærer setlistens ID.
@@ -42,6 +43,38 @@ interface SetlistFile {
   name: string;
   createdAt: number;
   items: Setlist['items'];
+}
+
+/** Setlistens fil og grunnlag slik setlistekoden leser dem: reservasjonen og grunnlaget sammen. */
+interface SetlistRecord {
+  path: string;
+  fileId?: string;
+  rev?: string;
+  /** Sist opplastede innhold. */
+  base?: SetlistContent;
+}
+
+/** Postene for setlistene med reservasjon, etter sky-ID. */
+function setlistRecords(state: SyncState): Record<string, SetlistRecord> {
+  const bases = state.setlistBases ?? {};
+  return Object.fromEntries(
+    Object.entries(state.setlistReservations ?? {}).map(([id, {path, fileId}]) => {
+      const {rev, content} = bases[id] ?? {};
+      return [id, {path, ...(fileId ? {fileId} : {}), ...(rev ? {rev} : {}), ...(content ? {base: content} : {})}];
+    }),
+  );
+}
+
+/** Lagrer posten som reservasjon og grunnlag. */
+function putRecord(state: SyncState, id: string, {path, fileId, rev, base}: SetlistRecord) {
+  (state.setlistReservations ??= {})[id] = {id, path, ...(fileId ? {fileId} : {})};
+  if (rev || base) (state.setlistBases ??= {})[id] = {...(rev ? {rev} : {}), ...(base ? {content: base} : {})};
+  else delete state.setlistBases?.[id];
+}
+
+function dropRecord(state: SyncState, id: string) {
+  delete state.setlistReservations?.[id];
+  delete state.setlistBases?.[id];
 }
 
 /** Innholdet som avgjør om setlisten er endret. Tittel og toneart er bare enhetens egen kopi. */
@@ -110,14 +143,15 @@ function readFile(text: string): SetlistFile | undefined {
 
 /** Setlister som skal lastes opp, og slettede setlister som har en fil i Dropbox. */
 export function setlistsChanged(s: SyncSession) {
-  const local = new Set(s.snapshot.setlists.map(setlist => setlist.id));
+  const local = new Set(s.snapshot.setlists.map(setlist => setlist.id)),
+    records = setlistRecords(s.state);
   return (
-    Object.keys(s.state.setlists ?? {}).some(id => !local.has(id)) ||
+    Object.keys(records).some(id => !local.has(id)) ||
     s.snapshot.setlists.some(
       setlist =>
         !s.state.manifest.books[setlist.songbookId]?.deleted &&
         !s.state.manifest.deletedSetlists?.[setlist.id] &&
-        (!s.state.setlists?.[setlist.id]?.fileId || !same(s.state.setlists[setlist.id].base, setlistContent(setlist))),
+        (!records[setlist.id]?.fileId || !same(records[setlist.id].base, setlistContent(setlist))),
     )
   );
 }
@@ -149,9 +183,6 @@ function privateFolder(s: SyncSession, merged: Manifest, bookId: string) {
 
 const parent = (path: string) => path.slice(0, path.lastIndexOf('/'));
 
-/** Nøkkelen setlistens valg i konfliktdialogen lagres under i `decisions` (#134). */
-const decisionKey = (id: string) => `${id}:setlist`;
-
 const conflictOf = (s: SyncSession, id: string) =>
   s.state.conflicts.find(
     (conflict): conflict is SetlistConflict => conflict.kind === 'setlist' && conflict.setlistId === id,
@@ -161,8 +192,8 @@ const conflictOf = (s: SyncSession, id: string) =>
  * sanger. Sangkonfliktene står.
  */
 function dropConflict(s: SyncSession, id: string) {
-  const changed = dropPost(s, id) || Boolean(s.state.decisions[decisionKey(id)]);
-  delete s.state.decisions[decisionKey(id)];
+  const changed = dropPost(s, id) || Boolean(s.state.decisions[setlistDecision(id)]);
+  delete s.state.decisions[setlistDecision(id)];
   return changed;
 }
 /** Fjerner bare konfliktposten; planen beholder valget til det er utført. */
@@ -217,8 +248,7 @@ async function prepareSetlist(
   resolution?: SetlistDecision,
 ) {
   const content = setlistContent(setlist),
-    records = s.state.setlists!,
-    key = decisionKey(setlist.id);
+    key = setlistDecision(setlist.id);
   // The choice is kept in decisions, and saved with the removal of the conflict before anything is
   // written, so it survives an interruption.
   if (resolution) s.state.decisions[key] = resolution;
@@ -257,7 +287,7 @@ async function prepareSetlist(
     }
     if (dropPost(s, setlist.id)) await s.save();
     if (choice === 'same') {
-      records[setlist.id] = {path: remote.path, fileId: record.fileId, rev: remote.rev, base: content};
+      putRecord(s.state, setlist.id, {path: remote.path, fileId: record.fileId, rev: remote.rev, base: content});
       await s.save();
       return true;
     }
@@ -269,7 +299,7 @@ async function prepareSetlist(
       }
       const {version: _, ...file} = remote.file,
         fetched = {...file, id: setlist.id, songbookId: setlist.songbookId};
-      records[setlist.id] = {path: remote.path, fileId: record.fileId, rev: remote.rev, base: remote.content};
+      putRecord(s.state, setlist.id, {path: remote.path, fileId: record.fileId, rev: remote.rev, base: remote.content});
       delete s.state.decisions[key];
       s.snapshot.setlists = s.snapshot.setlists.map(local => (local.id === setlist.id ? fetched : local));
       await s.save({setlists: [fetched]});
@@ -279,7 +309,7 @@ async function prepareSetlist(
     if (choice !== 'upload') return false;
     const value = await attempt(s, remote.path, fileText(setlist), remote.rev);
     if (value) {
-      records[setlist.id] = {path: value.path, fileId: value.id, rev: value.rev, base: content};
+      putRecord(s.state, setlist.id, {path: value.path, fileId: value.id, rev: value.rev, base: content});
       delete s.state.decisions[key];
       await s.save();
       return true;
@@ -297,7 +327,7 @@ async function prepareSetlist(
  * setlisten må vente.
  */
 async function createFile(s: SyncSession, setlist: Setlist, folder: string): Promise<SetlistRecord | undefined> {
-  const records = (s.state.setlists ??= {});
+  const records = setlistRecords(s.state);
   const record = records[setlist.id];
   // A record without a file ID reserves its path.
   let reserved: string | undefined = record?.path;
@@ -318,7 +348,7 @@ async function createFile(s: SyncSession, setlist: Setlist, folder: string): Pro
     if (tried.has(pathKey(path)) || taken.has(pathKey(path))) continue;
     tried.add(pathKey(path));
     if (!s.index.find(path)) {
-      records[setlist.id] = {path};
+      putRecord(s.state, setlist.id, {path});
       await s.save();
       const value = await attempt(s, path, fileText(setlist), null);
       if (value) return {path: value.path, fileId: value.id, rev: value.rev, base: setlistContent(setlist)};
@@ -440,7 +470,7 @@ export function inspectSetlists(s: SyncSession, remote: Manifest) {
  */
 export async function markDeletedSetlists(s: SyncSession, remote: Manifest) {
   if (!s.state.remote) return;
-  const records = s.state.setlists ?? {},
+  const records = setlistRecords(s.state),
     local = new Set(s.snapshot.setlists.map(setlist => setlist.id));
   let changed = false;
   for (const [id, record] of Object.entries(records)) {
@@ -450,8 +480,9 @@ export async function markDeletedSetlists(s: SyncSession, remote: Manifest) {
       if (existing && readFile(existing.text)?.id === id && inPrivate(s, remote, existing.path)) {
         record.fileId = existing.id;
         record.rev = existing.rev;
+        putRecord(s.state, id, record);
       } else {
-        delete records[id];
+        dropRecord(s.state, id);
         dropConflict(s, id);
         changed = true;
         continue;
@@ -459,7 +490,7 @@ export async function markDeletedSetlists(s: SyncSession, remote: Manifest) {
     }
     const fileId = record.fileId;
     if (Object.values(remote.setlists ?? {}).some(link => link.fileId === fileId && link.id !== id)) {
-      delete records[id];
+      dropRecord(s.state, id);
       dropConflict(s, id);
       changed = true;
       continue;
@@ -539,13 +570,12 @@ export async function trashFiles(s: SyncSession, merged: Manifest) {
     });
   }
   if (moves.length) await s.namespace.move(moves);
-  const records = s.state.setlists ?? {};
   let changed = false;
-  for (const [id, record] of Object.entries(records)) {
+  for (const [id, record] of Object.entries(setlistRecords(s.state))) {
     if (!merged.deletedSetlists?.[id] || s.snapshot.setlists.some(setlist => setlist.id === id)) continue;
     const entry = record.fileId ? s.index.find(record.fileId) : undefined;
     if (entry && !entry.folder && inPrivate(s, merged, entry.path)) continue;
-    delete records[id];
+    dropRecord(s.state, id);
     dropConflict(s, id);
     changed = true;
   }
@@ -562,12 +592,11 @@ export async function trashFiles(s: SyncSession, merged: Manifest) {
  */
 export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: boolean, resolution?: SetlistDecision) {
   let complete = true;
-  const records = (s.state.setlists ??= {});
   for (let setlist of s.snapshot.setlists) {
     // A setlist with a deletion mark is never uploaded again (#172); Synkroniser removes it.
     if (merged.deletedSetlists?.[setlist.id]) continue;
     let content = setlistContent(setlist);
-    let record: SetlistRecord | undefined = records[setlist.id];
+    let record: SetlistRecord | undefined = setlistRecords(s.state)[setlist.id];
     // Unchanged here, and the file has the revision of the last upload: nothing to do. Another
     // revision is read and compared below.
     if (record?.fileId && same(record.base, content) && s.index.find(record.fileId)?.rev === record.rev) continue;
@@ -590,7 +619,8 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
         complete = false;
         continue;
       }
-      record = records[setlist.id] = created;
+      record = created;
+      putRecord(s.state, setlist.id, record);
       // Synkroniser: the setlist follows its new file to the target at once, as a song does (#170 2).
       if (manual && target) {
         const moved: Setlist = {...setlist, songbookId: target};
@@ -606,11 +636,8 @@ export async function uploadSetlists(s: SyncSession, merged: Manifest, manual: b
     // Dropbox is compared below.
     if (record.base && current && record.base.songbookId !== content.songbookId) {
       if (activeBook(s, merged, current.path) === content.songbookId) {
-        record = records[setlist.id] = {
-          ...record,
-          path: current.path,
-          base: {...record.base, songbookId: content.songbookId},
-        };
+        record = {...record, path: current.path, base: {...record.base, songbookId: content.songbookId}};
+        putRecord(s.state, setlist.id, record);
         await s.save();
         if (same(record.base, content) && current.rev === record.rev) continue;
       }
@@ -657,7 +684,7 @@ function owners(s: SyncSession, books: Manifest['books'], path: string) {
  */
 export function setlistLinks(s: SyncSession, books: Manifest['books']) {
   const links: Record<string, SetlistLink> = {};
-  for (const [id, record] of Object.entries(s.state.setlists ?? {})) {
+  for (const [id, record] of Object.entries(setlistRecords(s.state))) {
     const found = owners(s, books, record.path),
       here = s.snapshot.setlists.find(setlist => setlist.id === id)?.songbookId,
       book =
@@ -682,7 +709,7 @@ export const setlistLinksPending = (s: SyncSession) =>
  * filen og ID-en koblingen gir den.
  */
 export function newFiles(s: SyncSession, library: Manifest) {
-  const records = s.state.setlists ?? {},
+  const records = setlistRecords(s.state),
     known = new Set(Object.values(records).flatMap(record => (record.fileId ? [record.fileId] : []))),
     ignored = s.state.ignoredSetlistFiles ?? {},
     linked = new Map(Object.values(library.setlists ?? {}).map(link => [link.fileId, link.id])),
@@ -712,34 +739,6 @@ export function newFiles(s: SyncSession, library: Manifest) {
   });
 }
 
-/**
- * Som for sanger: har biblioteket alt koblet filen til en annen setliste-ID enn den enheten ga den, og
- * er enhetens ID ikke skrevet til biblioteket ennå (en avbrutt kjøring), tar setlisten bibliotekets ID.
- * Har enheten alt en setliste med den ID-en, står posten, og flettingen stopper som før.
- */
-export async function adoptSetlistIds(s: SyncSession, library: Manifest) {
-  const records = s.state.setlists ?? {},
-    renamed: Setlist[] = [],
-    deleteSetlists: string[] = [];
-  let changed = false;
-  for (const [id, record] of Object.entries(records)) {
-    if (s.state.manifest.setlists?.[id]) continue;
-    const winner = Object.values(library.setlists ?? {}).find(link => link.fileId === record.fileId && link.id !== id);
-    if (!winner || records[winner.id] || s.snapshot.setlists.some(setlist => setlist.id === winner.id)) continue;
-    records[winner.id] = record;
-    delete records[id];
-    dropConflict(s, id);
-    changed = true;
-    const local = s.snapshot.setlists.find(setlist => setlist.id === id);
-    if (!local) continue;
-    const setlist = {...local, id: winner.id};
-    s.snapshot.setlists = s.snapshot.setlists.map(other => (other.id === id ? setlist : other));
-    renamed.push(setlist);
-    deleteSetlists.push(id);
-  }
-  if (changed) await s.save(renamed.length ? {setlists: renamed, deleteSetlists} : {});
-}
-
 /** Husker at filen er lest og ikke tatt inn, til den endres. */
 function ignore(s: SyncSession, fileId: string, rev: string) {
   (s.state.ignoredSetlistFiles ??= {})[fileId] = rev;
@@ -755,7 +754,7 @@ function ignore(s: SyncSession, fileId: string, rev: string) {
  * leses én gang per versjon. Filen skrives ikke om for å bytte ID-en i den.
  */
 export async function discoverSetlists(s: SyncSession, merged: Manifest) {
-  const records = (s.state.setlists ??= {}),
+  const records = setlistRecords(s.state),
     local = (id: string) => s.snapshot.setlists.find(setlist => setlist.id === id);
   const files = newFiles(s, merged).sort((a, b) => (pathKey(a.entry.path) < pathKey(b.entry.path) ? -1 : 1));
   const read = new Map<string, FileValue | null>();
@@ -784,11 +783,13 @@ export async function discoverSetlists(s: SyncSession, merged: Manifest) {
       const ownWrite = Boolean(record && pathKey(record.path) === pathKey(value.path));
       const base = ownWrite || same(setlistContent(here), content) ? content : undefined;
       records[id] = {path: value.path, fileId: value.id, rev: value.rev, ...(base ? {base} : {})};
+      putRecord(s.state, id, records[id]);
       continue;
     }
     const {version: _, ...rest} = file,
       setlist = {...rest, id, songbookId};
     records[id] = {path: value.path, fileId: value.id, rev: value.rev, base: content};
+    putRecord(s.state, id, records[id]);
     s.snapshot.setlists.push(setlist);
     fetched.push(setlist);
   }
@@ -818,9 +819,10 @@ export async function setlistMoves(s: SyncSession, merged: Manifest) {
       placement(s, merged, entry.path).kind !== 'deleted'
     )
       continue;
-    const record = s.state.setlists?.[link.id];
+    const record = setlistRecords(s.state)[link.id];
     if (record?.fileId === entry.id && record.rev && record.rev !== entry.rev) {
       delete record.rev;
+      putRecord(s.state, link.id, record);
       changed = true;
     }
     moves.push({key: 'setlist:' + link.id, link, file: {id: entry.id, path: entry.path}, parent});
@@ -844,10 +846,9 @@ export function followMovedFiles(s: SyncSession, merged: Manifest) {
  * endringene som lagres sammen med sangbøkene.
  */
 export function removeDeletedSetlists(s: SyncSession, merged: Manifest) {
-  const records = (s.state.setlists ??= {}),
-    deleteSetlists: string[] = [];
+  const deleteSetlists: string[] = [];
   for (const id of Object.keys(merged.deletedSetlists ?? {})) {
-    delete records[id];
+    dropRecord(s.state, id);
     dropConflict(s, id);
   }
   s.snapshot.setlists = s.snapshot.setlists.filter(local => {
@@ -864,7 +865,7 @@ export function removeDeletedSetlists(s: SyncSession, merged: Manifest) {
  * hentingen, så en setliste som får filen sin ved første tilkobling, følger den i samme kjøring.
  */
 export async function followLinks(s: SyncSession, merged: Manifest) {
-  const records = s.state.setlists ?? {},
+  const records = setlistRecords(s.state),
     setlists: Setlist[] = [];
   s.snapshot.setlists = s.snapshot.setlists.map(local => {
     const record = records[local.id],
@@ -877,11 +878,11 @@ export async function followLinks(s: SyncSession, merged: Manifest) {
       local.songbookId !== (record.base?.songbookId ?? local.songbookId)
     )
       return local;
-    records[local.id] = {
+    putRecord(s.state, local.id, {
       ...record,
       path: link.path,
       base: record.base && {...record.base, songbookId: link.songbookId},
-    };
+    });
     const setlist = {...local, songbookId: link.songbookId};
     setlists.push(setlist);
     return setlist;

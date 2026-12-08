@@ -162,10 +162,11 @@ export class SyncSession {
         // before the move (one with a rev; the mover clears another) takes the rev Dropbox gave the
         // move, never a rev seen later.
         if (entry.link && isSetlistLink(entry.link)) {
-          const record = state.setlists?.[entry.link.id];
-          if (record?.fileId === value.id) {
-            record.path = value.path;
-            if (value.rev && record.rev) record.rev = value.rev;
+          const reservation = state.setlistReservations?.[entry.link.id],
+            base = state.setlistBases?.[entry.link.id];
+          if (reservation?.fileId === value.id) {
+            reservation.path = value.path;
+            if (value.rev && base?.rev) base.rev = value.rev;
           }
         } else if (entry.link) {
           const link = {...entry.link, fileId: value.id, path: value.path};

@@ -28,7 +28,6 @@ import {answerChoice, awaitChoices, inspectRemovals, removedChanges} from './rem
 import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
 import {finishContent, prepareSong, songDestination, type SongPlan} from './song-plan.ts';
 import {
-  adoptSetlistIds,
   discoverSetlists,
   followMovedFiles,
   followLinks,
@@ -113,7 +112,6 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       return s.state;
     const {manifestFile, remote, base, publishedIds} = await readRemoteLibrary(s, manual);
     holdFirstJoinMatches(s);
-    await adoptSetlistIds(s, remote);
     inspectSetlists(s, remote);
     // The answer sees where the files lie now: inspectRemovals and inspectSetlists have run.
     if (answer) await answerChoice(s, remote, answer);
@@ -180,10 +178,10 @@ function unprocessed(s: SyncSession, link: SongLink) {
 
 /** Setlistefilen er borte eller har en annen rev enn enheten sist var enig med, som `unprocessed` for sanger. */
 function setlistUnprocessed(s: SyncSession, id: string) {
-  const record = s.state.setlists?.[id],
-    current = record?.fileId ? s.index.find(record.fileId) : undefined;
-  if (!record?.fileId) return false;
-  return !current || current.rev !== record.rev;
+  const reservation = s.state.setlistReservations?.[id],
+    current = reservation?.fileId ? s.index.find(reservation.fileId) : undefined;
+  if (!reservation?.fileId) return false;
+  return !current || current.rev !== s.state.setlistBases?.[id]?.rev;
 }
 
 /** Dropbox har endringer som ikke er tatt inn lokalt. */

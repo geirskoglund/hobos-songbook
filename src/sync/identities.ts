@@ -1,10 +1,11 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {SyncSnapshot, syncStorage} from './store.ts';
 import type {Manifest} from './state.ts';
+import {fileKinds} from './kinds.ts';
 
 const nameKey = (name: string) => name.normalize('NFC').toLocaleLowerCase('nb');
 const filenameKey = (name: string) => name.normalize('NFC');
-type Kind = 'books' | 'songs';
+type Kind = 'books' | 'songs' | 'setlists';
 type Changes = Parameters<ReturnType<typeof syncStorage>['commit']>[2];
 
 /** Translate at the storage boundary; cloud IDs never replace existing local IDs. */
@@ -17,10 +18,10 @@ export function syncIdentities(source: SyncSnapshot) {
     source.songbooks[0].name === 'Standard' &&
     !source.journal.generation;
   const first = () => !state.joined && !state.lastManual;
-  const wireId = (kind: Kind, id: string) => state.bindings?.[kind][id] ?? id;
+  const wireId = (kind: Kind, id: string) => state.bindings?.[kind]?.[id] ?? id;
   function bind(kind: Kind, local: string, wire: string) {
     if (local === wire) return;
-    (state.bindings ??= {books: {}, songs: {}})[kind][local] = wire;
+    ((state.bindings ??= {books: {}, songs: {}})[kind] ??= {})[local] = wire;
   }
   function localId(kind: Kind, wire: string) {
     const bindings = state.bindings?.[kind] ?? {},
@@ -64,6 +65,7 @@ export function syncIdentities(source: SyncSnapshot) {
     snapshot.personal = snapshot.personal.map(value => personal(value, id => wireId('songs', id)));
     snapshot.setlists = (snapshot.setlists ?? []).map(setlist => ({
       ...setlist,
+      id: wireId('setlists', setlist.id),
       songbookId: wireId('books', setlist.songbookId),
       items: setlist.items.map(item => (item.type === 'song' ? {...item, songId: wireId('songs', item.songId)} : item)),
     }));
@@ -76,7 +78,14 @@ export function syncIdentities(source: SyncSnapshot) {
             ...book,
             id,
             ...(book.target ? {target: wireId('books', book.target)} : {}),
-            ...(book.moved ? {moved: {...book.moved, songs: book.moved.songs.map(song => wireId('songs', song))}} : {}),
+            ...(book.moved
+              ? {
+                  moved: {
+                    songs: book.moved.songs.map(id => wireId('songs', id)),
+                    setlists: book.moved.setlists.map(id => wireId('setlists', id)),
+                  },
+                }
+              : {}),
           },
         ];
       }),
@@ -212,31 +221,36 @@ export function syncIdentities(source: SyncSnapshot) {
       state.folders[winner.id] = {...winner};
       changed = true;
     }
-    for (const local of source.songs) {
-      const id = wireId('songs', local.id),
-        reserved = state.reservations[id];
-      if (state.manifest.songs[id] || !reserved?.fileId) continue;
-      const winner = Object.values(remote.songs).find(other => other.fileId === reserved.fileId && other.id !== id);
-      if (!winner) continue;
-      if (source.songs.some(other => other.id !== local.id && wireId('songs', other.id) === winner.id))
-        throw new Error('Ambiguous local Dropbox identity');
-      bind('songs', local.id, winner.id);
-      // No invented common personal basis: independently created sidecars may differ.
-      delete state.bases[id];
-      delete state.reservations[id];
-      delete state.originals?.[id];
-      delete state.decisions[`${id}:content`];
-      delete state.decisions[`${id}:personal`];
-      for (const [key, job] of Object.entries(state.uploads ?? {})) if (job.songId === id) delete state.uploads![key];
-      state.conflicts = state.conflicts.filter(conflict => !('songId' in conflict) || conflict.songId !== id);
-      state.reservations[winner.id] = {...winner};
-      changed = true;
+    for (const kind of fileKinds) {
+      const reservations = kind.reservations(state),
+        locals = kind.items(source);
+      for (const local of locals) {
+        const id = wireId(kind.field, local.id),
+          reserved = reservations[id];
+        if (kind.links(state.manifest)[id] || !reserved?.fileId) continue;
+        const winner = Object.values(kind.links(remote)).find(
+          other => other.fileId === reserved.fileId && other.id !== id,
+        );
+        if (!winner) continue;
+        if (locals.some(other => other.id !== local.id && wireId(kind.field, other.id) === winner.id))
+          throw new Error('Ambiguous local Dropbox identity');
+        bind(kind.field, local.id, winner.id);
+        // No invented common basis: independently created files may differ.
+        delete kind.bases(state)[id];
+        delete reservations[id];
+        kind.forgetOwn?.(state, id);
+        for (const key of kind.decisions(id)) delete state.decisions[key];
+        state.conflicts = state.conflicts.filter(conflict => kind.conflict(conflict) !== id);
+        reservations[winner.id] = {...winner};
+        changed = true;
+      }
     }
     return changed;
   }
   function restore(changes: Changes = {}): Changes {
     const songId = (id: string) => localId('songs', id),
-      bookId = (id: string) => localId('books', id);
+      bookId = (id: string) => localId('books', id),
+      setlistId = (id: string) => localId('setlists', id);
     return {
       ...changes,
       ...(changes.books ? {books: changes.books.map(book => ({...book, id: bookId(book.id)}))} : {}),
@@ -248,11 +262,13 @@ export function syncIdentities(source: SyncSnapshot) {
         ? {
             setlists: changes.setlists.map(setlist => ({
               ...setlist,
+              id: setlistId(setlist.id),
               songbookId: bookId(setlist.songbookId),
               items: setlist.items.map(item => (item.type === 'song' ? {...item, songId: songId(item.songId)} : item)),
             })),
           }
         : {}),
+      ...(changes.deleteSetlists ? {deleteSetlists: changes.deleteSetlists.map(setlistId)} : {}),
       ...(changes.deleteBooks ? {deleteBooks: changes.deleteBooks.map(bookId)} : {}),
       ...(changes.deleteSongs ? {deleteSongs: changes.deleteSongs.map(songId)} : {}),
     };

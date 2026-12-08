@@ -139,13 +139,20 @@ export interface SetlistContent {
     | {id: string; type: 'reminder'; text: string}
   )[];
 }
-/** Setlistefilen i sangbokens Private-mappe. Stien reserveres før første skriving. */
-export interface SetlistRecord {
+/**
+ * Setlistefilen i sangbokens Private-mappe, som sangenes `reservations`. Stien reserveres før første
+ * skriving; fil-ID-en kommer med skrivingen, eller fra koblingen i biblioteket.
+ */
+interface SetlistReservation {
+  id: string;
   path: string;
   fileId?: string;
+  songbookId?: string;
+}
+/** Det enheten sist var enig med Dropbox om, som sangenes `bases`: innholdet og filens rev. */
+interface SetlistBase {
+  content?: SetlistContent;
   rev?: string;
-  /** Sist opplastede innhold. */
-  base?: SetlistContent;
 }
 /** One file in an import's shared folder and the song it was fetched to (#101 F13). */
 export interface ImportSourceFile {
@@ -213,10 +220,12 @@ export interface SyncState {
   joined?: boolean;
   publicationContent?: Record<string, {rev: string; title: string; key: string | null; time: string | null}>;
   // Account-local links preserve local IDs while using one cloud identity.
-  bindings?: {books: Record<string, string>; songs: Record<string, string>};
+  bindings?: {books: Record<string, string>; songs: Record<string, string>; setlists?: Record<string, string>};
   /** The last read import state file, and each import's fetch status on this device (#101 F15). */
-  /** Setlistefilene i Dropbox, etter setlistens ID (#125). */
-  setlists?: Record<string, SetlistRecord>;
+  /** Setlistefilene i Dropbox, etter setlistens sky-ID (#125). */
+  setlistReservations?: Record<string, SetlistReservation>;
+  /** Grunnlaget for hver setliste med fil, etter sky-ID. */
+  setlistBases?: Record<string, SetlistBase>;
   /**
    * Setlistefiler som er lest og ikke tatt inn: ugyldige filer og andre filer med samme setliste-ID
    * (#147). Fil-ID til rev; filen leses på nytt når rev endres.

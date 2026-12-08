@@ -41,9 +41,10 @@ function world() {
     library: {value: manifest},
     folders: {},
     reservations: {},
-    setlists: {
-      sl: {path: '/Songbooks/Standard/Private/Konsert.setlist', fileId: 'id:sl', rev: 'r4'},
+    setlistReservations: {
+      sl: {id: 'sl', path: '/Songbooks/Standard/Private/Konsert.setlist', fileId: 'id:sl'},
     },
+    setlistBases: {sl: {rev: 'r4'}},
   };
   const sent = [],
     moved = [];
@@ -111,7 +112,8 @@ test('#167: the check does not ask what kind of file it is: a song file with a d
     file = w.byId('id:own-song');
   w.state.library.value.deletedSongs = {song: {id: 'song', fileId: 'id:own-song', songbookId: 'standard'}};
   // The device's setlist records are not asked.
-  delete w.state.setlists;
+  delete w.state.setlistReservations;
+  delete w.state.setlistBases;
   await w.queue.move([trash(file)]);
   assert.equal(w.sent.length, 1);
   assert.equal(file.path, '/Songbooks/Standard/Deleted/Egen.cho');

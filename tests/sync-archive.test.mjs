@@ -1329,7 +1329,7 @@ test('#170 2: content a third device never uploaded in Band follows the answer a
   assert.deepEqual(state.conflicts, []);
   // The setlist's record follows it too, so nothing waits.
   assert.equal(state.pending, false);
-  assert.equal(state.setlists['c-list'].base.songbookId, 'standard');
+  assert.equal(state.setlistBases['c-list'].content.songbookId, 'standard');
   const standard = bookOf(c, 'Standard');
   assert.equal(c.data.songs.find(x => x.id === 'c-three').songbookId, standard);
   assert.equal(c.data.setlists.find(x => x.id === 'c-list').songbookId, standard);
