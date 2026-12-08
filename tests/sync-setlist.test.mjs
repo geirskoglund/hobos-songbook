@@ -2603,6 +2603,31 @@ test('#161: new songs and setlists the deletion moved follow the first stored ta
   assert.ok(setlistFiles(a).some(entry => entry.path === '/Songbooks/Alfa/Private/Alfaliste.setlist'));
 });
 
+// #175 8: hva enhetens egen sletting flyttet, gjelder filtypen det står under, også med samme ID.
+for (const moved of ['songs', 'setlists'])
+  test(`#175 8: only the ${moved === 'songs' ? 'song' : 'setlist'} the deletion moved follows the first stored target; the ${moved === 'songs' ? 'setlist' : 'song'} with the same ID stays in the book this device chose`, async () => {
+    const {a, b} = await bandDevices();
+    const band = bookId(b, 'Band'),
+      alfa = bookId(b, 'Alfa');
+    const [songBook, setlistBook] = moved === 'songs' ? [band, alfa] : [alfa, band];
+    b.change(d => {
+      d.songs.push({...song('same', songBook, '{t: Samme}\n[G]Hei'), title: 'Samme'});
+      d.setlists.push({...setlist('same', 'Samme liste'), songbookId: setlistBook, items: []});
+    });
+    deleteBook(a, 'Standard');
+    deleteBook(b, 'Alfa');
+    await settle(a);
+    await settle(a);
+    await settle(b, a);
+    const state = await settle(b, a);
+    assert.equal(state.failure, undefined);
+    assert.equal(state.pending, false);
+    const standard = bookId(b, 'Standard');
+    const [songTo, setlistTo] = moved === 'songs' ? [standard, alfa] : [alfa, standard];
+    assert.equal(b.data.songs.find(x => x.id === 'same').songbookId, songTo);
+    assert.equal(b.data.setlists.find(x => x.id === 'same').songbookId, setlistTo);
+  });
+
 test('#161: an automatic run on the second device neither fails nor loses anything', async () => {
   const {a, b} = await bandDevices();
   deleteBook(a, 'Standard');

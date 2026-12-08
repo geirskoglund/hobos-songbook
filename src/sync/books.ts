@@ -345,7 +345,7 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, man
     }
     return undefined;
   };
-  // Item ID → the book this device's deletion moved it to, the target stored first, and whether the
+  // Item key (kinds.ts) → the book this device's deletion moved it to, the target stored first, and whether the
   // device has that book. An item in a book the device does not have is placed in another book when
   // the app reads it: the run follows the target, and the device takes the move in when Synkroniser has
   // fetched the book.
@@ -357,13 +357,13 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, man
     if (store) followed.add(id);
     if (!book.target || !book.moved || !to || to === book.target) continue;
     for (const kind of fileKinds)
-      for (const itemId of book.moved[kind.field]) moves.set(itemId, {from: book.target, to, store});
+      for (const itemId of book.moved[kind.field]) moves.set(kind.itemKey(itemId), {from: book.target, to, store});
   }
   const changes = Object.fromEntries(
     fileKinds.map(kind => [
       kind.field,
       kind.items(s.snapshot).flatMap(item => {
-        const move = moves.get(item.id);
+        const move = moves.get(kind.itemKey(item.id));
         return move && item.songbookId === move.from ? [{item: {...item, songbookId: move.to}, store: move.store}] : [];
       }),
     ]),
