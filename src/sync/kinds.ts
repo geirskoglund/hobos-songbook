@@ -1,11 +1,11 @@
 import type {SyncSnapshot} from './store.ts';
 import type {Conflict, Manifest, SetlistDecision, SongDecision, SyncState} from './state.ts';
-import type {BookLink, FileValue, SongLink, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
+import type {FileValue, SongLink, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
 import type {SyncSession} from './session.ts';
 import {ownSong, setlistPath, songLocation, type Choice} from './model.ts';
 import {setlistFilename, songFilename} from './filenames.ts';
 import type {Song} from '../core/song.ts';
-import {adoptSetlistFile, setlistPlan} from './setlists.ts';
+import {setlistFileId, setlistPlan} from './setlists.ts';
 import {songPlan} from './song-plan.ts';
 
 /** En kobling slik den felles koden leser den: sangens eller setlistens. */
@@ -74,7 +74,7 @@ export interface PlanHooks {
   /** Det sanger laster opp når innholdet er på plass: persondata og originalen. */
   finish?(s: SyncSession, plan: FilePlan): Promise<{intents: UploadIntent[]; [extra: string]: unknown}>;
   /** Lagrer grunnlaget for elementet slik det lagres på enheten. Svarer false når filen venter. */
-  store(s: SyncSession, plan: FilePlan, results: Map<string, UploadResult>, item: FileItem): boolean;
+  store(state: SyncState, plan: FilePlan, results: Map<string, UploadResult>, item: FileItem): boolean;
   /**
    * Grunnlaget etter en bekreftet opplasting av innholdet (trinn 16), også en opplasting køen
    * gjenoppretter etter et tapt svar: filens rev og det opplastede innholdet.
@@ -159,15 +159,15 @@ export interface FileKind {
   /** Feltene koblingen har bare for sanger: opprinnelsen. */
   extra(item: object): object;
   /**
-   * Tar en ny fil i sangboken inn: svarer med koblingen den får, eller undefined når filen ikke er av
-   * filtypen etter innholdet. Elementet i filen hentes i planen, som for alle koblede filer (#176).
+   * ID-en i en ny fil av filtypen, lest fra innholdet (F1 b), eller undefined når filen ikke er av
+   * filtypen. `taken` sier om en ID alt er i bruk. Uten denne får en ny fil en ny ID uten å leses.
    */
-  adopt(
-    s: SyncSession,
-    file: {id: string; path: string},
-    book: BookLink,
-    library: Manifest,
-  ): Promise<FileLink | undefined>;
+  identify?(text: string, taken: (id: string) => boolean): string | undefined;
+  /**
+   * Det filtypen fører når en ny fil i sangboken tas inn (#166): for sanger opprinnelsen (F1 c).
+   * Svarer med koblingen. Elementet i filen hentes i planen, som for alle koblede filer (#176).
+   */
+  adopt(s: SyncSession, link: FileLink): Promise<FileLink>;
   /** Glemmer det bare sanger har: originalen og opplastingsjobbene. */
   forgetOwn?(state: SyncState, id: string): void;
   /** Glemmer det bare sanger har når elementet er slettet (#179): originalen og kopien fra valget «kopi». */
@@ -202,12 +202,9 @@ export const songKind: FileKind = {
   optional: false,
   own: item => ownSong(item as SongLink),
   extra: item => ({origin: (item as SongLink).origin}),
-  async adopt(s, file, book) {
+  async adopt(s, file) {
     const link: SongLink = {
-      id: crypto.randomUUID(),
-      songbookId: book.id,
-      fileId: file.id,
-      path: file.path,
+      ...file,
       origin: {kind: 'local', filename: file.path.split('/').at(-1)!, importedAt: new Date().toISOString()},
     };
     s.state.reservations[link.id] = link;
@@ -232,7 +229,7 @@ export const songKind: FileKind = {
 const setlistPathParts = /^(\/Songbooks\/[^/]+)\/Private\/[^/]+\.setlist$/i;
 
 /** Nøkkelen setlistens valg i konfliktdialogen lagres under i `decisions` (#134). */
-export const setlistDecision = (id: string) => `${id}:setlist`;
+const setlistDecision = (id: string) => `${id}:setlist`;
 
 const setlistKind: FileKind = {
   field: 'setlists',
@@ -267,7 +264,8 @@ const setlistKind: FileKind = {
   optional: true,
   own: () => true,
   extra: () => ({}),
-  adopt: (s, file, book, library) => adoptSetlistFile(s, file, book, library),
+  identify: setlistFileId,
+  adopt: async (_, link) => link,
   get plan() {
     return setlistPlan;
   },

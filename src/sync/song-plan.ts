@@ -302,20 +302,20 @@ export const songPlan: PlanHooks = {
   text: item => (item as Song).original,
   reserve: link => ({...link}) as never,
   finish: (s, plan) => finishContent(s, plan as SongPlan),
-  store(s, plan, results) {
+  store(state, plan, results) {
     const {link, chosenSong, nextPerson, contentChoice, personChoice, referenceRev} = plan as SongPlan & Finished;
     const base = plan.basis as SongBase | undefined,
       result = results.get(`personal:${link.id}`),
       savedPerson: FileValue | null =
         (plan.savedPerson as FileValue | null) ?? (result && 'value' in result ? result.value : null);
     if (!savedPerson) return false;
-    s.state.bases[link.id] = {
+    state.bases[link.id] = {
       original: contentChoice === 'remote' ? base!.original : chosenSong.original,
       personal: personChoice === 'remote' ? base!.personal : nextPerson,
       contentRev: referenceRev,
       personalRev: personChoice === 'remote' ? base!.personalRev : savedPerson.rev,
     };
-    if (s.state.reservations[link.id]?.originalFile) link.originalFile = s.state.reservations[link.id].originalFile;
+    if (state.reservations[link.id]?.originalFile) link.originalFile = state.reservations[link.id].originalFile;
     return true;
   },
   uploaded(state, job, value) {

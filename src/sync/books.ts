@@ -1,12 +1,11 @@
 import {songbookName} from '../domain/songbook.ts';
-import {songLocation} from './model.ts';
 import type {BookLink, MoveEntry, FolderEntry} from '../core/sync-model.ts';
 import type {Manifest} from './state.ts';
 import {failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {maxFileBytes} from '../core/limits.ts';
 import type {SyncSession} from './session.ts';
-import {fileKinds, type FileKind} from './kinds.ts';
+import {fileKinds, type FileKind, type FileLink} from './kinds.ts';
 import {
   appFolder,
   bookAreas,
@@ -207,22 +206,55 @@ export async function finishBookNames(s: SyncSession, merged: Manifest) {
       s.state.folders[book.id] = {...book};
       delete s.state.renames?.[book.id];
     }
-    for (const link of Object.values(merged.songs)) {
-      const current = s.index.find(link.fileId ?? link.path),
-        location = current && songLocation(current.path);
-      if (
-        current?.id === link.fileId &&
-        location &&
-        pathKey(location.bookPath) === pathKey(merged.books[link.songbookId].path!)
-      )
-        link.path = current!.path;
+    // Every link, of every file kind, gets the path its file has in the renamed folder (#179).
+    for (const kind of fileKinds)
+      for (const link of Object.values(kind.links(merged))) {
+        const current = s.index.find(link.fileId ?? link.path),
+          location = current && kind.locate(current.path);
+        if (
+          current?.id === link.fileId &&
+          location &&
+          pathKey(location.bookPath) === pathKey(merged.books[link.songbookId].path!)
+        )
+          link.path = current!.path;
+      }
+    // The original is a song's own (F1 c).
+    for (const link of Object.values(merged.songs))
       if (link.originalFile) {
         const original = s.index.find(link.originalFile.fileId);
         if (original) link.originalFile.path = original.path;
       }
-    }
   }
   return {waiting, changed: Boolean(moves.length)};
+}
+/**
+ * Tar en ny fil i sangboken inn, likt for alle filtyper (#166): svarer med koblingen den får, eller
+ * undefined når filen ikke er av filtypen etter innholdet. En filtype med ID-en i filen (F1 b) leser
+ * filen først; en fil som ikke kan leses som filtypen, huskes som avvist til den endres, og ID-en i filen
+ * gjelder når den er ledig. Ellers får filen en ny ID uten å leses.
+ */
+async function adopt(
+  s: SyncSession,
+  kind: FileKind,
+  file: {id: string; path: string},
+  book: BookLink,
+  library: Manifest,
+) {
+  let link: FileLink = {id: crypto.randomUUID(), songbookId: book.id, fileId: file.id, path: file.path};
+  if (kind.identify) {
+    const taken = (id: string) =>
+      Boolean(kind.links(library)[id] || library[kind.deletedField]?.[id] || kind.reservations(s.state)[id]?.fileId);
+    const value = await s.step(() => s.files.read(file.id)),
+      id = value ? kind.identify(value.text, taken) : undefined;
+    if (!value || !id) {
+      if (value) (s.state.ignoredFiles ??= {})[value.id] = value.rev;
+      await s.save();
+      return undefined;
+    }
+    s.found.set(value.id, value);
+    link = {id, songbookId: book.id, fileId: value.id, path: value.path};
+  }
+  return kind.adopt(s, link);
 }
 export async function discover(s: SyncSession, remote: Manifest, publishedIds: Set<string>) {
   for (const entry of await s.step(() => s.files.list(songbooksFolder))) {
@@ -278,7 +310,7 @@ export async function discover(s: SyncSession, remote: Manifest, publishedIds: S
       const known =
         Object.values(kind.reservations(s.state)).find(
           link => link.fileId === file.id && !remote[kind.deletedField]?.[link.id],
-        ) ?? (await kind.adopt(s, file, book, remote));
+        ) ?? (await adopt(s, kind, file, book, remote));
       if (!known) continue;
       (remote[kind.field] ??= {})[known.id] = {...kind.linkOf(known, book.id), fileId: file.id} as never;
     }

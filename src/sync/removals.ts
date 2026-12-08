@@ -1,10 +1,11 @@
 import {awaitsChoice} from './model.ts';
-import type {BookLink} from '../core/sync-model.ts';
+import type {BookLink, MoveEntry} from '../core/sync-model.ts';
 import type {DeletedBookConflict, Manifest, Resolution} from './state.ts';
 import {pathKey} from './remote.ts';
 import type {SyncSession} from './session.ts';
 import {isBookPath} from '../core/paths.ts';
 import {fileKind, fileKinds, type FileKind, type FileLink} from './kinds.ts';
+import {numberedPath} from './filenames.ts';
 /** Hvor en sang- eller setlistefil ligger, sett fra appen. */
 export type FilePlacement =
   | {kind: 'active'; book: BookLink; area: 'Private' | 'Shared' | 'Import'}
@@ -215,7 +216,7 @@ export async function answerChoice(
   await s.save(Object.fromEntries(removed.map(({kind, local}) => [kind.removeField, local])));
 }
 /** Sangbøkene med mappene slik de heter i Dropbox nå. */
-export const currentBooks = (s: SyncSession, library: Manifest) =>
+const currentBooks = (s: SyncSession, library: Manifest) =>
   Object.values(library.books).flatMap(book =>
     book.folderId ? [{...book, path: s.index.find(book.folderId)?.path ?? book.path}] : [],
   );
@@ -292,4 +293,91 @@ export function removeDeleted(s: SyncSession, merged: Manifest) {
     changes[kind.removeField] = removed;
   }
   return changes;
+}
+/** En fil direkte i Private eller Shared i en sangbok, med bokmappens sti. */
+const trashable = /^(\/Songbooks\/[^/]+)\/(?:Private|Shared)\/[^/]+$/i;
+/**
+ * Sangboken filen til et slettemerke ligger i når appen skal flytte den til bokens Deleted, likt for
+ * alle filtyper (#179): en fil direkte i Private eller Shared i en sangbok, aktiv eller slettet. En
+ * importert kopi flyttes aldri. En aktiv bok går foran en slettet bok med samme sti.
+ */
+function trashSource(s: SyncSession, library: Manifest, path: string) {
+  const match = trashable.exec(path);
+  if (!match) return undefined;
+  const owners = currentBooks(s, library).filter(book => book.path && pathKey(book.path) === pathKey(match[1]));
+  return owners.find(book => !book.deleted) ?? owners.find(book => book.deleted);
+}
+/** Filen ligger direkte i en sangboks Deleted-mappe. */
+const trashed = (path: string) => /^\/Songbooks\/[^/]+\/Deleted\/[^/]+$/i.test(path);
+/**
+ * Kvitterer på slettemerket når filen er funnet i en sangboks Deleted (#167), likt for alle filtyper.
+ * Etter kvitteringen flyttes filen aldri igjen: en fil brukeren legger tilbake for hånd, kommer tilbake
+ * som et nytt element. Svarer om biblioteket er endret.
+ */
+export function confirmTrashed(s: SyncSession, library: Manifest) {
+  let changed = false;
+  for (const mark of fileKinds.flatMap(kind => Object.values(library[kind.deletedField] ?? {}))) {
+    const entry = mark.fileId && !mark.trashed ? s.index.find(mark.fileId) : undefined;
+    if (entry && !entry.folder && trashed(entry.path)) {
+      mark.trashed = true;
+      changed = true;
+    }
+  }
+  return changed;
+}
+/**
+ * Flytter filene med slettemerke til Deleted i sangboken filen ligger i (#167, #179), likt for alle
+ * filtyper, gjennom køen med Dropbox-ID og mål relativt til mappens ID; slettemerket godkjenner
+ * flyttingen. Gjelder en fil direkte i Private eller Shared i en sangbok, også en slettet sangbok før
+ * arkiveringen (#170), på hvilken som helst enhet, så en avbrutt sletting fullføres av neste synk. En
+ * importert kopi flyttes aldri, og heller ikke en fil biblioteket har koblet til et levende element
+ * (#170 8). Innholdet kontrolleres ikke (TV-4): slettingen vinner, og det som lå i Dropbox, ligger i
+ * Deleted. Et navn som er tatt, gir ` (2)`, ` (3)` osv. Et element slettet her glemmes på enheten når
+ * filen ikke lenger ligger der den ville blitt flyttet fra. Svarer om biblioteket har fått kvittering
+ * for en flytting; kvitteringen skrives sammen med arkiv og navnebytte.
+ */
+export async function trashFiles(s: SyncSession, merged: Manifest) {
+  const moves: MoveEntry[] = [],
+    planned = new Set<string>();
+  // A file the library links to a living item is not the mark's (#170 8): an old mark keeps the file ID
+  // when the file is put back by hand.
+  const linked = new Set(fileKinds.flatMap(kind => Object.values(kind.links(merged)).map(link => link.fileId)));
+  for (const mark of fileKinds.flatMap(kind => Object.values(merged[kind.deletedField] ?? {}))) {
+    if (!mark.fileId || mark.trashed || linked.has(mark.fileId)) continue;
+    const entry = s.index.find(mark.fileId),
+      book = entry && !entry.folder ? trashSource(s, merged, entry.path) : undefined;
+    if (!entry || !book?.path) continue;
+    const folder = `${book.path}/Deleted`,
+      folderId = s.index.find(folder)?.id ?? (await s.folder(folder)).id,
+      first = `${folder}/${entry.path.split('/').at(-1)}`;
+    let path: string | undefined;
+    for (let n = 1; n <= 999 && !path; n++) {
+      const candidate = numberedPath(first, n);
+      if (!s.index.find(candidate) && !planned.has(pathKey(candidate))) path = candidate;
+    }
+    if (!path) continue;
+    planned.add(pathKey(path));
+    moves.push({
+      key: 'trash:' + mark.fileId,
+      from: mark.fileId,
+      fileId: mark.fileId,
+      to: path,
+      toReference: `${folderId}/${path.split('/').at(-1)}`,
+      trash: true,
+    });
+  }
+  if (moves.length) await s.namespace.move(moves);
+  let changed = false;
+  for (const kind of fileKinds) {
+    const here = new Set(kind.items(s.snapshot).map(item => item.id));
+    for (const [id, reservation] of Object.entries(kind.reservations(s.state))) {
+      if (!merged[kind.deletedField]?.[id] || here.has(id)) continue;
+      const entry = reservation.fileId ? s.index.find(reservation.fileId) : undefined;
+      if (entry && !entry.folder && trashSource(s, merged, entry.path)) continue;
+      forget(s, kind, id);
+      changed = true;
+    }
+  }
+  if (changed) await s.save();
+  return confirmTrashed(s, merged);
 }

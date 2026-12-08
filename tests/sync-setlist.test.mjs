@@ -1406,6 +1406,94 @@ for (const field of ['songs', 'setlists'])
     assert.equal(f.calls.length, 0);
   });
 
+test('#179 1: a song deleted through the storage gets a deletion mark, its file moves to Deleted in its songbook, its personal file goes, and Synkroniser removes it on another device', async () => {
+  const {a, b} = await twoDevices();
+  await syncOn(b, a);
+  assert.ok(b.data.songs.some(x => x.id === 'b-one'));
+  const link = (await library(a)).songs.one,
+    file = await a.files.read(link.fileId);
+  assert.ok(await a.files.read('/.app/songs/one.json'));
+  deleteSong(a, 'one');
+  const state = await a.run(true);
+  const value = await library(a);
+  assert.equal(value.deletedSongs?.one?.fileId, file.id);
+  // The receipt is written: the file is never moved again.
+  assert.equal(value.deletedSongs.one.trashed, true);
+  assert.equal(value.songs.one, undefined);
+  const moved = a.entries.get(`/songbooks/standard/deleted/${file.path.split('/').at(-1)}`.toLowerCase());
+  assert.equal(moved?.id, file.id);
+  assert.ok(!songFiles(a).some(entry => entry.id === file.id && entry.path.includes('/Private/')));
+  assert.equal(await a.files.read('/.app/songs/one.json'), null);
+  assert.equal(state.pending, false);
+  const after = await syncOn(b, a);
+  assert.ok(!b.data.songs.some(x => x.id === 'b-one'));
+  assert.equal(after.pending, false);
+  // An automatic run on B uploads nothing back.
+  await syncOn(b, a, false);
+  assert.equal((await library(a)).songs.one, undefined);
+  assert.ok(!songFiles(a).some(entry => entry.path.includes('/Private/')));
+});
+
+/** A songbook rename that the run finishes after the old folder with the name is archived (#179 6). */
+async function renamedOverDeleted() {
+  const f = await connected();
+  f.change(d => {
+    d.songbooks.push({id: 'band', name: 'Band'});
+    d.setlists.push(setlist());
+  });
+  await f.run(true);
+  assert.ok(f.entries.get('/songbooks/band')?.folder);
+  // Band is deleted, and Standard takes its name while Band's folder still stands: the rename waits
+  // until the folder is archived, and the same run finishes it.
+  f.change(d => {
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true};
+    d.songbooks = d.songbooks.filter(book => book.id !== 'band');
+    d.songbooks.find(book => book.id === 'standard').name = 'Band';
+  });
+  await retried(() => f.run(true));
+  assert.equal(f.data.state.renames?.standard, undefined);
+  const value = await library(f);
+  assert.equal(value.books.standard.path, '/Songbooks/Band');
+  return {f, value};
+}
+/** The link has the path its file has in the renamed folder, in the library and as confirmed here. */
+function assertRenamed(f, value, field, id) {
+  const link = value[field][id];
+  assert.ok(link.path.startsWith('/Songbooks/Band/Private/'));
+  assert.equal(f.entries.get(link.path.toLowerCase())?.id, link.fileId);
+  assert.equal(f.entries.get(link.path.toLowerCase())?.path, link.path);
+  assert.equal(f.data.state.manifest[field][id].path, link.path);
+}
+
+test('#179 6: after the run that finishes a songbook rename, the song link and the setlist link both have the new path in the library', async () => {
+  const {f, value} = await renamedOverDeleted();
+  assertRenamed(f, value, 'setlists', 'sl');
+  assertRenamed(f, value, 'songs', 'one');
+});
+
+test('#179: after the run that finishes a songbook rename, the song link has the new path in the library', async () => {
+  const {f, value} = await renamedOverDeleted();
+  assertRenamed(f, value, 'songs', 'one');
+});
+
+test('#179 1: a song deleted through the storage is moved to Deleted by an automatic run and forgotten on the device, as a setlist', async () => {
+  const f = await connected();
+  const file = await f.files.read(f.data.state.reservations.one.fileId);
+  deleteSong(f, 'one');
+  const state = await f.run(false);
+  const value = await library(f);
+  assert.equal(value.deletedSongs?.one?.fileId, file.id);
+  assert.equal(value.deletedSongs.one.trashed, true);
+  assert.equal(f.entries.get(`/songbooks/standard/deleted/${file.path.split('/').at(-1)}`.toLowerCase())?.id, file.id);
+  assert.equal(state.reservations.one, undefined);
+  assert.equal(state.bases.one, undefined);
+  assert.equal(state.pending, false);
+  // Nothing left to do.
+  f.calls.length = 0;
+  await f.run(false);
+  assert.equal(f.calls.length, 0);
+});
+
 /**
  * #167 11: A deletes the setlist, and the run stops after the library with the deletion mark is
  * written and before the move to Deleted is sent.

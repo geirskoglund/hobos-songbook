@@ -228,7 +228,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           // #167: a file whose ID has a deletion mark in the library, to the Deleted folder of the
           // songbook folder it lies in. The check does not ask what kind of file it is.
           const reference = entry.toReference?.split('/'),
-            marks = [...Object.values(manifest?.deletedSetlists ?? {}), ...Object.values(manifest?.deletedSongs ?? {})];
+            marks = fileKinds.flatMap(kind => Object.values(manifest?.[kind.deletedField] ?? {}));
           if (
             entry.folder ||
             entry.link ||
@@ -281,15 +281,17 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
               {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-move'},
               'Arkivkilden er endret.',
             );
-          // A song or setlist link still pointing to the book, or with its file in the folder (#168).
+          // A link of any file kind still pointing to the book, or with its file in the folder (#168).
           if (
-            [...Object.values(manifest!.songs), ...Object.values(manifest!.setlists ?? {})].some(link => {
-              const current = view ? view.find(link.fileId ?? link.path) : hooks.find(link.fileId ?? link.path);
-              return (
-                link.songbookId === book.id ||
-                (current && pathKey(current.path).startsWith(pathKey(archive.sourcePath) + '/'))
-              );
-            })
+            fileKinds
+              .flatMap(kind => Object.values(kind.links(manifest!)))
+              .some(link => {
+                const current = view ? view.find(link.fileId ?? link.path) : hooks.find(link.fileId ?? link.path);
+                return (
+                  link.songbookId === book.id ||
+                  (current && pathKey(current.path).startsWith(pathKey(archive.sourcePath) + '/'))
+                );
+              })
           )
             throw invalid();
         } else if (entry.folder) {

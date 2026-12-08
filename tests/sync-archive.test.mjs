@@ -4,8 +4,7 @@ import {fixture, song} from './sync-fixture.mjs';
 import {syncEngine} from '../src/sync/engine.ts';
 import {BatchStatusUnconfirmed, RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {archiveBooks} from '../src/sync/archive.ts';
-import {inspectRemovals} from '../src/sync/removals.ts';
-import {trashFiles} from '../src/sync/setlists.ts';
+import {inspectRemovals, trashFiles} from '../src/sync/removals.ts';
 import {mergeManifest} from '../src/sync/model.ts';
 import {emptyManifest, offeredConflict} from '../src/sync/state.ts';
 
@@ -1398,8 +1397,8 @@ test('#170 3: a song file with a deletion mark in a deleted songbook moves to it
   };
   const moves = [];
   const s = {
-    state: {},
-    snapshot: {setlists: []},
+    state: {reservations: {}, bases: {}},
+    snapshot: {songs: [], setlists: []},
     index: {find: key => entries.find(entry => entry.id === key || entry.path === key)},
     folder: async path => ({id: 'id:deleted', path}),
     namespace: {move: async batch => moves.push(...batch)},
@@ -1811,8 +1810,8 @@ test('#170 8: the post for a deleted songbook stays behind a song conflict at ev
 function trashSession(entries) {
   const moves = [];
   const s = {
-    state: {},
-    snapshot: {setlists: []},
+    state: {reservations: {}, bases: {}},
+    snapshot: {songs: [], setlists: []},
     index: {find: key => entries.find(entry => entry.id === key || entry.path === key)},
     folder: async path => ({id: 'id:deleted', path}),
     namespace: {move: async batch => moves.push(...batch)},

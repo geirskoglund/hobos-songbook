@@ -1,5 +1,5 @@
 import {awaitsChoice, hash, mergeManifest, ownSong, parseManifest, same} from './model.ts';
-import type {FileValue, MoveEntry, PersonalFile, SetlistLink, SongLink, UploadIntent} from '../core/sync-model.ts';
+import type {FileValue, MoveEntry, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
 import {emptyManifest, type DeletedBookConflict, type Manifest, type Resolution} from './state.ts';
 import {
   DeferredSync,
@@ -16,10 +16,17 @@ import {claimReady} from './bridge.ts';
 import {archiveBooks, needsArchive} from './archive.ts';
 import type {SyncSession} from './session.ts';
 import {hasLocalWork, hasUnconfirmedNamespaceChanges, localManifest} from './local-work.ts';
-import {answerChoice, awaitChoices, inspectRemovals, markDeletedHere, removeDeleted} from './removals.ts';
+import {
+  answerChoice,
+  awaitChoices,
+  confirmTrashed,
+  inspectRemovals,
+  markDeletedHere,
+  removeDeleted,
+  trashFiles,
+} from './removals.ts';
 import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
 import {finishFile, prepareFile} from './song-plan.ts';
-import {confirmTrashed, trashFiles} from './setlists.ts';
 import {fileKinds, type FileDecision, type FileKind, type FileLink, type FilePlan} from './kinds.ts';
 import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
@@ -44,10 +51,11 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  *    derfra (#177).
  * 5. Skriv biblioteket én gang, med koblingene fra planen, og bekreft det lokalt. Manuelt tas
  *    sangbøker og slettinger inn lokalt.
- * 6. Manuelt fjernes sanger og setlister med slettemerke (removeDeleted). Flytt filene til setlister med
- *    slettemerke til sangbokens Deleted (trashFiles). Midlertidig etter skrivingen, med en skriving til
- *    når noe er flyttet (#179).
- * 7. Fullfør arkivering og navneendringer.
+ * 6. Manuelt fjernes sanger og setlister med slettemerke (removeDeleted). Filene med slettemerke flyttes
+ *    til sangbokens Deleted, likt for alle filtyper (trashFiles, #179); slettemerket i det skrevne
+ *    biblioteket godkjenner flyttingen.
+ * 7. Fullfør arkivering og navneendringer, og skriv kvitteringene for flyttingen til Deleted sammen med
+ *    dem.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
   // The answer about content in a deleted songbook (#170), or a song conflict choice. The answer is
@@ -70,7 +78,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     !s.state.pending &&
     !s.state.awaitingDownload &&
     !Object.keys(s.state.held ?? {}).length &&
-    !s.snapshot.songs.some(song => s.state.manifest.deletedSongs?.[song.id]) &&
+    !fileKinds.some(kind => kind.items(s.snapshot).some(item => s.state.manifest[kind.deletedField]?.[item.id])) &&
     !s.snapshot.songbooks.some(book => s.state.manifest.books[book.id]?.deleted);
   delete s.state.error;
   delete s.state.failure;
@@ -139,8 +147,8 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) await finishRemovals(s);
     acknowledgeLibrary(s, merged, local);
     if (manual) await applyLibrary(s, merged, local);
-    if (await trashFiles(s, merged)) await writeTrashed(s, merged);
-    complete = (await settleNamespace(s, merged)) && complete;
+    const trashed = await trashFiles(s, merged);
+    complete = (await settleNamespace(s, merged, trashed)) && complete;
     await clearReceipts(s, merged);
     // Every item on the device, of every file kind, has its link ready: a file held back waits (#176).
     complete &&=
@@ -703,7 +711,7 @@ async function moveFiles(
         to: target,
         toReference: destination.id + '/' + target.split('/').at(-1),
         fileId: file.id,
-        link: {...(plan.link as SongLink | SetlistLink), path: target},
+        link: {...plan.link, path: target} as MoveEntry['link'],
         ...(sourceBookFolderId ? {sourceBookFolderId} : {}),
       });
     }
@@ -755,7 +763,7 @@ async function finishFiles(
     const {link, local} = plan;
     if (batch.failed.has(link.id) || plan.intents.some(intent => !finalResults.has(intent.key))) continue;
     const item = {...plan.chosen, songbookId: manual ? link.songbookId : (local?.songbookId ?? link.songbookId)};
-    if (!kind.plan.store(s, plan, finalResults, item)) {
+    if (!kind.plan.store(s.state, plan, finalResults, item)) {
       batch.complete = false;
       continue;
     }
@@ -832,18 +840,6 @@ async function writeLibrary(s: SyncSession, manifestFile: FileValue | null, merg
   // Conditional whole-manifest write preserves independent remote changes or stops for retry.
   if (!manifestFile || !same(parseManifest(manifestFile.text), merged))
     await s.write(libraryPath, finalText, manifestFile?.rev ?? null);
-}
-
-/**
- * Midlertidig til #179: skriver biblioteket en gang til når filer er flyttet til Deleted etter den
- * første skrivingen, og bekrefter det.
- */
-async function writeTrashed(s: SyncSession, merged: Manifest) {
-  const text = JSON.stringify(merged);
-  parseManifest(text);
-  await s.write(libraryPath, text, s.state.library?.rev ?? null);
-  acknowledgeLinks(s, merged);
-  if (merged.deletedSetlists) s.state.manifest.deletedSetlists = {...merged.deletedSetlists};
 }
 
 /**
@@ -935,20 +931,28 @@ async function applyLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
 }
 
 /**
- * Arkiverer slettede sangbøker og fullfører navneendringer. Svarer false hvis en navneendring må vente
- * på en senere kjøring.
+ * Arkiverer slettede sangbøker og fullfører navneendringer, og skriver kvitteringene for filene som er
+ * flyttet til Deleted (`trashed`) sammen med dem, i samme skriving når det er en. Skrivingen bekrefter
+ * koblingene og slettemerkene for alle filtyper. Svarer false hvis en navneendring må vente på en senere
+ * kjøring.
  */
-async function settleNamespace(s: SyncSession, merged: Manifest) {
+async function settleNamespace(s: SyncSession, merged: Manifest, trashed: boolean) {
+  let unwritten = trashed;
   const publish = async (value: Manifest) => {
     const text = JSON.stringify(value);
     parseManifest(text);
     await s.write(libraryPath, text, s.state.library?.rev ?? null);
+    unwritten = false;
     for (const book of Object.values(value.books))
       if (book.deleted || s.state.manifest.books[book.id]) s.state.manifest.books[book.id] = structuredClone(book);
-    for (const link of Object.values(value.songs)) {
-      const previous = s.state.manifest.songs[link.id];
-      if (previous?.fileId === link.fileId && previous?.songbookId === link.songbookId)
-        s.state.manifest.songs[link.id] = structuredClone(link);
+    for (const kind of fileKinds) {
+      const confirmed = kind.links(s.state.manifest);
+      for (const link of Object.values(kind.links(value))) {
+        const previous = confirmed[link.id];
+        if (previous?.fileId === link.fileId && previous?.songbookId === link.songbookId)
+          confirmed[link.id] = structuredClone(link);
+      }
+      if (value[kind.deletedField]) s.state.manifest[kind.deletedField] = structuredClone(value[kind.deletedField]);
     }
     await s.save();
   };
@@ -960,7 +964,7 @@ async function settleNamespace(s: SyncSession, merged: Manifest) {
     publish,
   });
   const names = await finishBookNames(s, merged);
-  if (names.changed) await publish(merged);
+  if (names.changed || unwritten) await publish(merged);
   s.state.archivePending = names.waiting;
   return !names.waiting;
 }
