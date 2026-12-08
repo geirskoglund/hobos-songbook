@@ -1,4 +1,3 @@
-import type {Song} from '../core/song.ts';
 import {awaitsChoice, hash, mergeManifest, ownSong, parseManifest, same, songLocation} from './model.ts';
 import type {FileValue, MoveEntry, PersonalFile, SetlistLink, SongLink, UploadIntent} from '../core/sync-model.ts';
 import {emptyManifest, type DeletedBookConflict, type Manifest, type Resolution} from './state.ts';
@@ -392,35 +391,38 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
 }
 
 /**
- * Første synkronisering på en enhet: en lokal sang som har samme navn som en annen enhets
- * uferdige første opplasting i samme sangbok, venter til den opplastingen er ferdig.
+ * Første synkronisering på en enhet: et lokalt element som har samme navn som en annen enhets
+ * uferdige første opplasting i samme sangbok, venter til den opplastingen er ferdig. Navnet er
+ * filtypens (#177); en filtype uten navn kjennes igjen på ID-en i filen.
  */
 function holdFirstJoinMatches(s: SyncSession) {
   if (s.state.joined || s.state.lastManual) return;
-  const key = (song: Song) => JSON.stringify([song.songbookId, song.origin.filename.normalize('NFC')]);
-  const locals = s.snapshot.songs.filter(ownSong);
-  for (const song of locals) {
-    if (!song.origin.filename) continue;
-    if (
-      s.state.reservations[song.id]?.fileId ||
-      s.state.manifest.songs[song.id] ||
-      Object.entries(s.state.reservations).some(([id, link]) => id.startsWith('copy:') && link.id === song.id) ||
-      locals.filter(other => key(other) === key(song)).length !== 1
-    )
-      continue;
-    // Temporarily until part 3 of #177: only the claims of songs are matched at first connection.
-    const matches = s.claims.filter(
-      claim =>
-        claim.field === songKind.field &&
-        claim.role === 'content' &&
-        claim.song.id !== song.id &&
-        claim.book.folderId === s.state.folders[song.songbookId]?.folderId &&
-        (claim.song as SongLink).origin.filename.normalize('NFC') === song.origin.filename.normalize('NFC'),
-    );
-    if (new Set(matches.map(claim => claim.song.id)).size === 1) {
-      s.state.held ??= {};
-      s.state.held[song.id] = true;
-      s.state.awaitingDownload = true;
+  for (const kind of fileKinds) {
+    const reservations = kind.reservations(s.state),
+      locals = kind.items(s.snapshot).filter(kind.own),
+      key = (item: object & {songbookId: string}) => JSON.stringify([item.songbookId, kind.joinName(item)]);
+    for (const item of locals) {
+      const name = kind.joinName(item);
+      if (!name) continue;
+      if (
+        reservations[item.id]?.fileId ||
+        kind.links(s.state.manifest)[item.id] ||
+        Object.entries(reservations).some(([id, link]) => id.startsWith('copy:') && link.id === item.id) ||
+        locals.filter(other => key(other) === key(item)).length !== 1
+      )
+        continue;
+      const matches = s.claims.filter(
+        claim =>
+          claim.role === 'content' &&
+          claim.song.id !== item.id &&
+          claim.book.folderId === s.state.folders[item.songbookId]?.folderId &&
+          kind.joinName(claim.song) === name,
+      );
+      if (new Set(matches.map(claim => claim.song.id)).size === 1) {
+        s.state.held ??= {};
+        s.state.held[item.id] = true;
+        s.state.awaitingDownload = true;
+      }
     }
   }
 }
@@ -758,11 +760,9 @@ async function moveSongs(
   const moves: FileMove[] = [];
   for (const plan of plans) {
     if (batch.failed.has(plan.link.id)) continue;
-    if (plan.contentIntent) {
-      const result = contentResults.get(plan.contentIntent.key);
-      if (!result || !('value' in result)) continue;
-      plan.content = result.value;
-    }
+    // The plan has the uploaded file already (syncFiles); a file whose upload failed is not moved.
+    const result = plan.contentIntent && contentResults.get(plan.contentIntent.key);
+    if (plan.contentIntent && (!result || !('value' in result))) continue;
     if (!plan.content) continue;
     if (plan.contentIntent?.rev === null) plan.link.path = plan.content.path;
     moves.push({

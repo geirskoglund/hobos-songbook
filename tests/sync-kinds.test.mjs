@@ -5,6 +5,7 @@ import {syncEngine} from '../src/sync/engine.ts';
 import {RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {mergeManifest} from '../src/sync/model.ts';
 import {emptyManifest} from '../src/sync/state.ts';
+import {creationQueue} from '../src/sync/creations.ts';
 
 const syncOn = (device, cloud, manual = true) =>
   syncEngine(device.storage, cloud.files, 'account', {valid: () => true, changed() {}}).run(manual);
@@ -202,3 +203,78 @@ test('F1 trinn 16: a lost answer to an update of a song is taken from the upload
   assert.equal((await f.files.read(path)).text, f.data.songs[0].original);
   assert.equal(state.pending, false);
 });
+
+/** A's first upload is placed, and the run stops before the library with its link is written. */
+async function unfinishedOn(a, change) {
+  a.change(change);
+  const write = a.files.write;
+  a.files.write = async (path, ...rest) => {
+    if (path === '/.app/library.json')
+      throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.request'}, 'lost');
+    return write(path, ...rest);
+  };
+  await assert.rejects(syncOn(a, a, false));
+  a.files.write = write;
+}
+const nameless = id => ({...song(id), origin: {kind: 'local', filename: '', importedAt: '2026-01-01'}});
+const plainSetlist = id => ({id, name: 'Øving', createdAt: 1, songbookId: 'standard', items: []});
+
+// Trinn 5: ved første tilkobling venter et element som har samme navn som en annen enhets uferdige
+// første opplasting. Et element uten navn venter ikke: en sang uten filnavn, og en setliste, som
+// kjennes igjen på ID-en i filen (F1 b).
+for (const [kind, ext, add] of [
+  [
+    'song without a file name',
+    '.cho',
+    (d, id) => {
+      d.songs = [nameless(id)];
+      d.personal = [{songId: id, version: 3, chorus: {}}];
+    },
+  ],
+  ['setlist', '.setlist', (d, id) => d.setlists.push(plainSetlist(id))],
+])
+  test(`F1 trinn 5: at first connection a ${kind} is not held for another device's unfinished first upload of the same kind in the songbook: it gets its own file`, async () => {
+    const a = fixture();
+    await settle(a);
+    await unfinishedOn(a, d => add(d, 'theirs'));
+    const files = () =>
+      [...a.entries.values()].filter(entry => entry.path.includes('/Private/') && entry.path.endsWith(ext)).length;
+    const before = files();
+    const b = fixture();
+    b.change(d => add(d, 'mine'));
+    const state = await settle(b, a);
+    assert.equal(state.failure, undefined);
+    assert.deepEqual(state.held ?? {}, {});
+    assert.equal(files(), before + 1);
+  });
+
+// Trinn 14: en ny fil får aldri stien til en fil enheten har, av noen filtype, også når listingen fra
+// Dropbox ikke viser den ennå.
+for (const [field, ext] of [
+  ['songs', 'cho'],
+  ['setlists', 'setlist'],
+])
+  test(`F1 trinn 14: a new file of the ${field} never gets the path of a file of that kind this device has, also when Dropbox's listing does not show it yet`, async () => {
+    const f = fixture();
+    const path = `/Songbooks/Standard/Private/Øving.${ext}`,
+      state = {
+        reservations: {},
+        setlistReservations: {},
+        uploads: {},
+        folders: {},
+        manifest: emptyManifest(),
+        remote: {entries: {}},
+      },
+      reserved = {id: 'other', songbookId: 'standard', fileId: 'id:other', path};
+    if (field === 'songs') state.reservations.other = reserved;
+    else state.setlistReservations.other = reserved;
+    const queue = creationQueue(f.files, state, {
+      check: async () => {},
+      save: async () => {},
+      record() {},
+      beforePlace: async () => {},
+    });
+    const job = {key: 'content:new', field, songId: 'new', kind: 'content', path, text: 'x', rev: null};
+    await queue.prepare(job);
+    assert.equal(job.path, `/Songbooks/Standard/Private/Øving (2).${ext}`);
+  });

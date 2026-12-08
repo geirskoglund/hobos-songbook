@@ -107,6 +107,126 @@ test('#177 1: a new setlist is written to the upload staging folder first and pl
   assert.equal(state.pending, false);
 });
 
+/** The files in the upload staging folder (#177). */
+const staged = f => [...f.entries.values()].filter(entry => entry.path.startsWith('/.app/uploads/'));
+/**
+ * The run stops after the write to the staging folder, before the placement is planned (#177): the
+ * answer to the claim in the upload index is lost.
+ */
+const stopBeforePlacing = f => f.fail('/.app/upload-index.json');
+/** The placement is sent, and the run stops before Dropbox performs it (#177). */
+function stopPlacing(f) {
+  const moveBatch = f.files.moveBatch;
+  f.files.moveBatch = async () => {
+    f.files.moveBatch = moveBatch;
+    throw lost();
+  };
+}
+/** The answer to the write to the staging folder is lost (#177). */
+function loseStagingAnswer(f) {
+  const commitBatch = f.files.commitBatch;
+  f.files.commitBatch = async (...args) => {
+    f.files.commitBatch = commitBatch;
+    await commitBatch(...args);
+    throw lost();
+  };
+}
+
+for (const [when, interrupt] of [
+  ['after the write to the staging folder, before the placement is planned', stopBeforePlacing],
+  ['when the placement is sent and not performed', stopPlacing],
+  ['where the answer to the write to the staging folder is lost', loseStagingAnswer],
+])
+  test(`#177 2: a first upload interrupted ${when} is finished by the next run, with one file in place and nothing left in the staging folder`, async () => {
+    const f = await connected();
+    f.change(d => d.setlists.push(setlist()));
+    interrupt(f);
+    // The run stops, or ends with the file waiting.
+    await f.run(false).catch(() => {});
+    assert.equal(staged(f).length, 1);
+    assert.equal(setlistFiles(f).length, 0);
+    const state = await retried(() => f.run(false));
+    const [file] = setlistFiles(f);
+    assert.equal(setlistFiles(f).length, 1);
+    assert.equal(file.path, '/Songbooks/Standard/Private/Øving.setlist');
+    assert.equal(JSON.parse(file.text).id, 'sl');
+    assert.deepEqual(staged(f), []);
+    assert.deepEqual((await library(f)).setlists.sl, {
+      id: 'sl',
+      songbookId: 'standard',
+      fileId: file.id,
+      path: file.path,
+    });
+    assert.equal(records(state).sl.fileId, file.id);
+    assert.equal(state.pending, false);
+    // Nothing more to do: the next run writes nothing.
+    f.calls.length = 0;
+    await f.run(false);
+    assert.equal(f.calls.filter(([name]) => ['write', 'commitBatch', 'moveBatch'].includes(name)).length, 0);
+  });
+
+test('#177 6: an interrupted first upload of a setlist in a songbook deleted without a target is discarded, as for a song: the staged file goes, and the setlist waits for the answer', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  stopBeforePlacing(f);
+  await f.run(false).catch(() => {});
+  assert.equal(staged(f).length, 1);
+  assert.ok(Object.keys(f.data.state.uploads).length);
+  // The songbook folder is removed in Dropbox: the book is deleted without a target.
+  for (const [key, entry] of [...f.entries]) if (entry.path.startsWith('/Songbooks/Standard')) f.entries.delete(key);
+  const state = await f.run().catch(() => f.data.state);
+  assert.deepEqual(state.uploads ?? {}, {});
+  assert.deepEqual(staged(f), []);
+  assert.deepEqual(setlistFiles(f), []);
+  assert.ok(f.data.setlists.some(x => x.id === 'sl'));
+  assert.equal(state.pending, true);
+});
+
+test('#177 4: a setlist deleted after its file was written to the staging folder and before it was placed leaves no file: the staged file and the upload are discarded', async () => {
+  const f = await connected();
+  f.change(d => d.setlists.push(setlist()));
+  stopBeforePlacing(f);
+  await f.run(false).catch(() => {});
+  assert.equal(staged(f).length, 1);
+  deleteSetlist(f);
+  const state = await f.run(false);
+  assert.equal(setlistFiles(f).length, 0);
+  assert.deepEqual(staged(f), []);
+  assert.deepEqual(state.uploads ?? {}, {});
+  const index = await f.files.read('/.app/upload-index.json');
+  assert.deepEqual(index ? JSON.parse(index.text).entries : {}, {});
+  assert.equal((await library(f)).deletedSetlists, undefined);
+  assert.equal(records(state)?.sl, undefined);
+  assert.equal(state.pending, false);
+});
+
+test('#177 3: Synkroniser on another device does not take in a setlist file whose first upload is unfinished, as for a song: the setlist comes when the library has its link', async () => {
+  const {a, b} = await twoDevices();
+  await syncOn(b, a);
+  // A places a new setlist file, and the run stops before the library with its link is written.
+  a.change(d => d.setlists.push(setlist('ny', 'Ny')));
+  const write = a.files.write;
+  a.files.write = async (path, ...rest) => {
+    if (path === '/.app/library.json') throw lost();
+    return write(path, ...rest);
+  };
+  await assert.rejects(a.run(false));
+  a.files.write = write;
+  assert.ok(await a.files.read('/Songbooks/Standard/Private/Ny.setlist'));
+  let state = await syncOn(b, a);
+  assert.deepEqual(
+    b.data.setlists.map(x => x.id),
+    ['sl'],
+  );
+  assert.equal(records(state).ny, undefined);
+  // When A has written the library, B gets the setlist with the same file.
+  await a.run(false);
+  state = await syncOn(b, a);
+  assert.deepEqual(b.data.setlists.map(x => x.id).sort(), ['ny', 'sl']);
+  assert.equal(setlistFiles(a).length, 2);
+  assert.equal(state.pending, false);
+});
+
 test('#125: a file with the same name in Dropbox is never overwritten', async () => {
   const f = await connected();
   const other = JSON.stringify({version: 1, id: 'other', name: 'Øving', createdAt: 0, items: []});

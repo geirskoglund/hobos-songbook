@@ -6,7 +6,7 @@ import {filePlacement} from './removals.ts';
 import {numberedPath, setlistFilename} from './filenames.ts';
 import type {Manifest, SetlistConflict, SetlistContent, SyncState} from './state.ts';
 import type {SyncSession} from './session.ts';
-import {fileKinds, setlistDecision, type FilePlan, type PlanHooks} from './kinds.ts';
+import {fileKinds, setlistDecision, setlistKind, type FilePlan, type PlanHooks} from './kinds.ts';
 import {bookFolder} from './song-plan.ts';
 
 /**
@@ -189,9 +189,9 @@ const inPrivate = (s: SyncSession, library: Manifest, path: string) =>
 /**
  * Setlister slettet på enheten (#167): setlisten får slettemerke i biblioteket før det skrives, med
  * filen og sangboken den var koblet til, og koblingen går ut. Filen flyttes til sangbokens Deleted
- * etter skrivingen (trashFiles). En setliste som aldri ble lastet opp, etterlater ingenting: en
- * reservert sti er setlistens fil bare når svaret på første opplasting gikk tapt. En fil biblioteket
- * har koblet til en annen setliste, er ikke denne setlistens og får ikke merket.
+ * etter skrivingen (trashFiles). En setliste som aldri ble lastet opp, etterlater ingenting: køen
+ * forkaster opplastingen og filen i mellomlageret (#177); et tapt svar er alt tatt fra journalen. En
+ * fil biblioteket har koblet til en annen setliste, er ikke denne setlistens og får ikke merket.
  */
 export async function markDeletedSetlists(s: SyncSession, remote: Manifest) {
   if (!s.state.remote) return;
@@ -200,18 +200,19 @@ export async function markDeletedSetlists(s: SyncSession, remote: Manifest) {
   let changed = false;
   for (const [id, record] of Object.entries(records)) {
     if (local.has(id) || remote.deletedSetlists?.[id]) continue;
+    // Never uploaded: the upload is discarded with its staged file, as for songs (#177). A file the
+    // queue finds placed after all is the setlist's file, and gets the mark.
     if (!record.fileId) {
-      const existing = await s.step(() => (s.files.inspectFile ?? s.files.read)(record.path));
-      if (existing && readFile(existing.text)?.id === id && inPrivate(s, remote, existing.path)) {
-        record.fileId = existing.id;
-        record.rev = existing.rev;
-        putRecord(s.state, id, record);
-      } else {
+      if (await s.uploads.discard(id)) {
+        for (const [key, job] of Object.entries(s.state.uploads ?? {}))
+          if (job.field === setlistKind.field && job.songId === id) delete s.state.uploads![key];
         dropRecord(s.state, id);
         dropConflict(s, id);
         changed = true;
         continue;
       }
+      Object.assign(record, setlistRecords(s.state)[id]);
+      if (!record.fileId) continue;
     }
     const fileId = record.fileId;
     if (Object.values(remote.setlists ?? {}).some(link => link.fileId === fileId && link.id !== id)) {
@@ -416,9 +417,8 @@ export const setlistPlan: PlanHooks = {
  * huskes som avvist til den endres. Filen får ID-en i filen når den er ledig (ingen kobling,
  * slettemerke eller post har den, og den har en gyldig form), ellers en ny; en kopi av en fil blir
  * altså en egen setliste. Filen skrives ikke om for å bytte ID-en i den. Har enheten setlisten uten fil
- * (første tilkobling), blir filen dens fil; filen ved stien som var reservert for første opplasting, er
- * vår egen skriving med tapt svar, og samme innhold er grunnlaget. Setlisten hentes i planen, som en
- * sang, uten at filen leses på nytt (#176). Svarer med koblingen.
+ * (første tilkobling), blir filen dens fil i planen, som for sanger (#147). Setlisten hentes i planen,
+ * som en sang, uten at filen leses på nytt (#176). Svarer med koblingen.
  */
 export async function adoptSetlistFile(
   s: SyncSession,
@@ -436,15 +436,7 @@ export async function adoptSetlistFile(
   const records = setlistRecords(s.state),
     taken = (id: string) =>
       !validId(id) || Boolean(library.setlists?.[id] || library.deletedSetlists?.[id] || records[id]?.fileId),
-    id = taken(file.id) ? crypto.randomUUID() : file.id,
-    here = s.snapshot.setlists.find(setlist => setlist.id === id);
-  if (here) {
-    const content = setlistContent({...file, songbookId: book.id}),
-      ownWrite = Boolean(records[id] && pathKey(records[id].path) === pathKey(value.path)),
-      base = ownWrite || same(setlistContent(here), content) ? content : undefined;
-    putRecord(s.state, id, {path: value.path, fileId: value.id, rev: value.rev, ...(base ? {base} : {})});
-    await s.save();
-  }
+    id = taken(file.id) ? crypto.randomUUID() : file.id;
   s.found.set(value.id, value);
   return {id, songbookId: book.id, fileId: value.id, path: value.path};
 }

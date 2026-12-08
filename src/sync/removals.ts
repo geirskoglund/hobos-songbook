@@ -4,7 +4,7 @@ import type {DeletedBookConflict, Manifest, Resolution} from './state.ts';
 import {pathKey} from './remote.ts';
 import type {SyncSession} from './session.ts';
 import {isBookPath} from '../core/paths.ts';
-import {fileKinds, type FileKind, type FileLink} from './kinds.ts';
+import {fileKind, fileKinds, type FileKind, type FileLink} from './kinds.ts';
 /** Hvor en sang- eller setlistefil ligger, sett fra appen. */
 export type FilePlacement =
   | {kind: 'active'; book: BookLink; area: 'Private' | 'Shared' | 'Import'}
@@ -123,20 +123,25 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
       else s.state.held[link.id] = true;
     }
   }
-  // Songs on the device in a deleted songbook follow its current target, or wait for the user's choice
+  // Items on the device in a deleted songbook follow its current target, or wait for the user's choice
   // (#169, #173): the deletion of a songbook never deletes them.
-  // A song waiting for the user's choice stays on the device, and its upload intents are dropped (#173).
+  // An item waiting for the user's choice stays on the device, and an item with a deletion mark goes:
+  // their upload intents are dropped, for every file kind (#173, #177).
   const waiting = new Set(
-    s.snapshot.songs
-      .filter(song => awaitsChoice(remote, remote.songs[song.id]?.songbookId ?? song.songbookId))
-      .map(song => song.id),
+    fileKinds.flatMap(kind =>
+      kind
+        .items(s.snapshot)
+        .filter(item => awaitsChoice(remote, kind.links(remote)[item.id]?.songbookId ?? item.songbookId))
+        .map(item => `${kind.field}:${item.id}`),
+    ),
   );
-  const dropped = (id: string) => Boolean(remote.deletedSongs?.[id]) || waiting.has(id);
+  const dropped = (job: {field: FileKind['field']; songId: string}) =>
+    Boolean(remote[fileKind(job.field).deletedField]?.[job.songId]) || waiting.has(`${job.field}:${job.songId}`);
   const discarded = Object.values(s.state.uploads ?? {})
-    .filter(job => job.creation && dropped(job.songId))
+    .filter(job => job.creation && dropped(job))
     .map(job => job.songId);
   if (discarded.length) await s.uploads.discardMany([...new Set(discarded)]);
-  for (const [key, job] of Object.entries(s.state.uploads ?? {})) if (dropped(job.songId)) delete s.state.uploads![key];
+  for (const [key, job] of Object.entries(s.state.uploads ?? {})) if (dropped(job)) delete s.state.uploads![key];
 }
 /**
  * Innhold i en sangbok som er slettet uten gjeldende målbok, venter på brukerens valg (#173): én post

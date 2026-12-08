@@ -138,6 +138,11 @@ export interface FileKind {
    * rollen (#177): originalen har bare sanger.
    */
   claimable(link: object, role: 'content' | 'original'): boolean;
+  /**
+   * Navnet et element eller en kobling kjennes igjen på ved første tilkobling (trinn 5), før filen har
+   * en kobling: sangens importerte filnavn. Setlister har ikke navnet: ID-en i filen gjør jobben (F1 b).
+   */
+  joinName(item: object): string | undefined;
   /** Feltet står bare i biblioteket når filtypen har koblinger. */
   optional: boolean;
   /** Elementet på enheten synkes som egen fil; en importert sang hører til importen. */
@@ -180,6 +185,7 @@ export const songKind: FileKind = {
   linkOf: reservation => ({...(reservation as SongLink)}),
   filename: item => songFilename(item as Song),
   claimable: link => typeof (link as Partial<SongLink>).origin?.filename === 'string',
+  joinName: item => (item as Partial<SongLink>).origin?.filename?.normalize('NFC') || undefined,
   optional: false,
   own: item => ownSong(item as SongLink),
   extra: item => ({origin: (item as SongLink).origin}),
@@ -238,6 +244,7 @@ export const setlistKind: FileKind = {
   linkOf: (reservation, bookId) => ({...reservation, songbookId: bookId}),
   filename: item => setlistFilename((item as {name: string}).name),
   claimable: (_, role) => role === 'content',
+  joinName: () => undefined,
   optional: true,
   own: () => true,
   extra: () => ({}),
