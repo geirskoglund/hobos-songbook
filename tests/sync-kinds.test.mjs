@@ -278,3 +278,42 @@ for (const [field, ext] of [
     await queue.prepare(job);
     assert.equal(job.path, `/Songbooks/Standard/Private/Øving (2).${ext}`);
   });
+
+// Avgjørelse 7 i #152: en enhet skal kunne begynne på nytt fra Dropbox. Eldre kode skrev krav uten
+// filtype i opplastingsindeksen, og det eneste den skrev, var sangkrav.
+test('#177 8: a claim without a file kind in the upload index, as older code wrote it, gives no failure, and the unfinished song upload is handled as before', async () => {
+  const a = fixture();
+  await settle(a);
+  await unfinishedOn(a, d => {
+    d.songs.push({...song('mine'), origin: {kind: 'local', filename: 'min.txt', importedAt: '2026-01-01'}});
+    d.personal.push({songId: 'mine', version: 3, chorus: {}});
+  });
+  const index = await a.files.read('/.app/upload-index.json'),
+    value = JSON.parse(index.text);
+  assert.ok(Object.values(value.entries).some(claim => claim.field === 'songs' && claim.role === 'content'));
+  for (const claim of Object.values(value.entries)) delete claim.field;
+  await a.files.write('/.app/upload-index.json', JSON.stringify(value), index.rev);
+  // A new device does not take in the unfinished song file.
+  const c = fixture();
+  c.change(d => {
+    d.songs = [];
+    d.personal = [];
+  });
+  let state = await settle(c, a);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(
+    c.data.songs.map(x => x.id),
+    ['one'],
+  );
+  // The device that wrote the claim finishes its upload: one file, the link in the library, no claim left.
+  state = await settle(a);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  assert.equal((await library(a)).songs.mine.path, '/Songbooks/Standard/Private/min.cho');
+  assert.deepEqual(JSON.parse((await a.files.read('/.app/upload-index.json')).text).entries, {});
+  assert.equal([...a.entries.values()].filter(entry => entry.path.endsWith('min.cho')).length, 1);
+  state = await settle(c, a);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(c.data.songs.map(x => x.id).sort(), ['mine', 'one']);
+  assert.equal(state.pending, false);
+});
