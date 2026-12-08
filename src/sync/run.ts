@@ -63,8 +63,9 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  *    (discoverSetlists), og bokvalget følger koblingen (followLinks). Flytt filene til setlister med
  *    slettemerke til sangbokens Deleted (trashFiles), og setlistefilene i slettede sangbøker til
  *    sangboken koblingen peker på, med sangenes flytter (moveSetlists): biblioteket er skrevet og
- *    godkjenner flyttingen. Planlegg hver setliste med fil (uploadSetlists): last opp, hent (bare
- *    manuelt) eller før konflikt. Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
+ *    godkjenner flyttingen. En flyttet fil som aldri er hentet, tas inn der den kom (discoverSetlists).
+ *    Planlegg hver setliste med fil (uploadSetlists): last opp, hent (bare manuelt) eller før konflikt.
+ *    Hentingen kommer etter sangbøkene, så setlistene har en bok å stå i.
  * 7. Fullfør arkivering og navneendringer.
  */
 export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
@@ -135,6 +136,8 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) await followLinks(s, merged);
     const trashed = await trashFiles(s, merged);
     const moved = await moveSetlists(s, merged);
+    // A setlist file never fetched here is taken in where the move put it, in the same run (#170 1).
+    if (manual && moved) await discoverSetlists(s, merged);
     complete = (await uploadSetlists(s, merged, manual, setlistResolution)) && complete;
     await linkSetlists(s, merged, local, base, trashed || moved);
     complete = (await settleNamespace(s, merged)) && complete;

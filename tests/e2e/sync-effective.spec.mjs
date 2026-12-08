@@ -1134,6 +1134,67 @@ test('#170 11: Slett in the question removes the content from the lists and leav
   await expect(dialog).toHaveCount(0);
 });
 
+test('#170 11: Flytt puts a setlist never uploaded in the chosen songbook in the run with the answer', async ({
+  page,
+  context,
+}) => {
+  const mock = await setup(page, context, []);
+  const library = () => JSON.parse(mock.find('/.app/library.json').text);
+  const put = (store, value) =>
+    page.evaluate(
+      ([store, value]) =>
+        new Promise((resolve, reject) => {
+          const r = indexedDB.open('hobos-songbook-test');
+          r.onsuccess = () => {
+            const db = r.result,
+              tx = db.transaction([store, 'sync'], 'readwrite'),
+              journal = tx.objectStore('sync').get('private-local-v1');
+            journal.onsuccess = () => {
+              const j = journal.result ?? {
+                id: 'private-local-v1',
+                version: 1,
+                generation: 0,
+                deletedBooks: {},
+                sessions: {},
+              };
+              tx.objectStore('sync').put({...j, generation: j.generation + 1});
+            };
+            tx.objectStore(store).put(value);
+            tx.oncomplete = () => {
+              db.close();
+              document.dispatchEvent(new Event('library-local-change'));
+              resolve();
+            };
+            tx.onabort = () => reject(tx.error);
+          };
+        }),
+      [store, value],
+    );
+  await put('songbooks', {id: 'band', name: 'Band'});
+  await synchronize(page);
+  await expect.poll(() => Boolean(library().books.band?.folderId)).toBe(true);
+  // Another device deletes Band without a target; then a setlist is made in Band here.
+  const value = library();
+  value.books.band.deleted = true;
+  mock.put('/.app/library.json', JSON.stringify(value));
+  await put('setlists', {id: 'band-list', name: 'Øving', createdAt: 1, songbookId: 'band', items: []});
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toContainText(
+    '1 setliste er lagt til sangboken "Band", som er slettet. Skal den slettes eller legges i en annen sangbok?',
+  );
+  await dialog.getByRole('button', {name: /^Sangbok:/}).click();
+  await page.getByRole('option', {name: 'Standard', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Flytt', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  // No further Synkroniser.
+  await expect.poll(async () => (await setlistsOf(page)).find(s => s.id === 'band-list')?.songbookId).toBe('standard');
+  await expect.poll(() => library().setlists?.['band-list']?.path).toBe('/Songbooks/Standard/Private/Øving.setlist');
+  expect(account(await state(page)).conflicts).toEqual([]);
+  expect((await state(page)).songbooks.map(book => book.name)).toEqual(['Standard']);
+});
+
 test('#170 10: a songbook with another local ID than in Dropbox is still left out of the choices', async ({
   page,
   context,

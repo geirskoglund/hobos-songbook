@@ -1415,6 +1415,90 @@ test('#170 4: the answer delete for content never uploaded removes it and the so
   assert.equal(library.deletedSetlists?.['b-list'], undefined);
 });
 
+test('#170 1: the answer Standard for content never uploaded puts it in Standard on the device and in Dropbox in the run with the answer', async () => {
+  const {a, b} = await addedInDeletedBand();
+  assert.equal(posts(await settle(b, a)).length, 1);
+  // The one run that processes the answer.
+  const state = await answer(b, a, {songbookId: bookOf(b, 'Standard')});
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(state.conflicts, []);
+  const standard = bookOf(b, 'Standard');
+  assert.equal(b.data.songs.find(x => x.id === 'b-two')?.songbookId, standard);
+  assert.equal(b.data.setlists.find(x => x.id === 'b-list')?.songbookId, standard);
+  assert.equal(bookOf(b, 'Band'), undefined);
+  const library = manifest(a);
+  assert.equal(library.books.band.target, 'standard');
+  assert.equal(library.songs['b-two']?.songbookId, 'standard');
+  assert.match(fileOf(a, library.songs['b-two'].fileId).path, /^\/Songbooks\/Standard\/Private\/[^/]+\.cho$/);
+  assert.equal(library.setlists?.['b-list']?.songbookId, 'standard');
+  assert.equal(fileOf(a, library.setlists['b-list'].fileId).path, '/Songbooks/Standard/Private/Fra B.setlist');
+});
+
+test('#170 1: the answer Standard on the device that uploaded the content puts it in Standard in the run with the answer', async () => {
+  const {a, b, song, setlist} = await uploadedInBand();
+  // Another device deletes Band without a target.
+  const value = manifest(a);
+  value.books.band.deleted = true;
+  await a.files.write('/.app/library.json', JSON.stringify(value), a.entries.get('/.app/library.json').rev);
+  assert.equal(posts(await settle(b, a)).length, 1);
+  const state = await answer(b, a, {songbookId: bookOf(b, 'Standard')});
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(state.conflicts, []);
+  assert.equal(bookOf(b, 'Band'), undefined);
+  inStandard(b, a, song, setlist);
+});
+
+/** One run with the answer, retried on RetrySync as the controller does, without a further Synkroniser. */
+async function answerOnce(device, cloud, choice) {
+  const conflict = posts(device.data.state)[0];
+  for (let attempt = 0; ; attempt++)
+    try {
+      return await syncEngine(device.storage, cloud.files, 'account', {valid: () => true, changed() {}}).run(true, {
+        conflict,
+        choice,
+      });
+    } catch (error) {
+      if (!(error instanceof RetrySync) || attempt === 2) throw error;
+    }
+}
+
+for (const [name, add] of [
+  ['a setlist', (d, band) => d.setlists.push(newSetlist(band))],
+  ['a song', (d, band) => d.songs.push(newSong(band))],
+]) {
+  test(`#170 1: ${name} A never downloaded is in the chosen songbook on A after the one run with the answer`, async () => {
+    // Import2 is already the target of another deleted songbook.
+    const {a, b} = await devices([
+      {id: 'import2', name: 'Import2'},
+      {id: 'old', name: 'Old'},
+    ]);
+    a.change(d => {
+      d.songbooks = d.songbooks.filter(x => x.id !== 'old');
+      d.journal.deletedBooks.old = {id: 'old', name: 'Old', deleted: true, target: 'import2'};
+    });
+    await settle(a);
+    const band = bookOf(b, 'Band');
+    b.change(d => add(d, band));
+    await settle(b, a, false);
+    deleteBandOn(a, false);
+    assert.equal(posts(await syncOn(a, a)).length, 1);
+    const state = await answerOnce(a, a, {songbookId: 'import2'});
+    assert.equal(state.failure, undefined);
+    assert.deepEqual(state.conflicts, []);
+    const library = manifest(a);
+    for (const [kind, id] of [
+      ['songs', 'b-two'],
+      ['setlists', 'b-list'],
+    ]) {
+      const link = library[kind]?.[id];
+      if (!link) continue;
+      assert.equal(a.data[kind].find(x => x.id === id)?.songbookId, 'import2', `${kind} on A`);
+      assert.match(fileOf(a, link.fileId).path, /^\/Songbooks\/Import2\/Private\//);
+    }
+    assert.ok(library.songs['b-two'] || library.setlists?.['b-list']);
+  });
+}
+
 test('#170 5: the answer delete applies to what the dialog showed; a song that came to Band since waits in a new post', async () => {
   const {a, song, setlist} = await postOnA();
   const shown = structuredClone(posts(a.data.state)[0]);
