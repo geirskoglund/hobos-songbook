@@ -1971,7 +1971,10 @@ async function bandDeletedAutomatically() {
   const devices = await bandDevices({songInBand: false});
   deleteBand(devices.a);
   devices.a.calls.length = 0;
-  assert.equal((await settle(devices.a, devices.a, false)).pending, false);
+  // #178: as for a song, the automatic run does not move the setlist A never fetched, and the songbook
+  // is held back until Synkroniser.
+  assert.equal((await settle(devices.a, devices.a, false)).pending, true);
+  assert.equal((await libraryOf(devices.a)).books.band.deleted, undefined);
   assert.equal(named(devices.a, 'Øving').path, '/Songbooks/Standard/Private/Øving.setlist');
   return devices;
 }
@@ -1981,7 +1984,8 @@ test('#168 13a: a setlist changed after an automatic run deleted its songbook is
   a.change(d => (d.setlists.find(x => x.id === 'sl').name = 'Ny'));
   const state = await settle(a, a, false);
   assert.equal(JSON.parse(named(a, 'Øving').text).name, 'Ny');
-  assert.equal(state.pending, false);
+  // #178: the songbook is still held back until Synkroniser.
+  assert.equal(state.pending, true);
   assert.equal(setlistReads(a, named(a, 'Øving')), 0);
 });
 
@@ -1991,7 +1995,8 @@ test('#168 13b: a setlist deleted after an automatic run deleted its songbook mo
   const state = await settle(a, a, false);
   assert.equal(named(a, 'Øving').path, trashedPath);
   assert.equal(records(state).sl, undefined);
-  assert.equal(state.pending, false);
+  // #178: the songbook is still held back until Synkroniser.
+  assert.equal(state.pending, true);
   assert.equal(setlistReads(a, named(a, 'Øving')), 0);
   await settle(b, a);
   assert.ok(!b.data.setlists.some(x => x.id === 'sl'));
@@ -3258,7 +3263,7 @@ test('F1 trinn 3: a setlist whose link was never written follows a move and a de
   assert.equal(setlistFiles(f).length, 1);
 });
 
-// Kontrollen av #176 del 2: koblingen følger ikke bokvalget før filen er flyttet, så setlisten står.
+// Kontrollen av #176 del 2: setlisten står i sangboken den er flyttet til. Etter #178 flyttes filen dit, og koblingen følger.
 test('#172 4: a setlist moved to another songbook here stays there over two Synkroniser runs, and its link waits', async () => {
   const {a, b} = await bandDevices({gamma: true});
   b.change(d => (d.setlists.find(x => x.id === 'sl').songbookId = 'b-gamma'));
@@ -3270,8 +3275,11 @@ test('#172 4: a setlist moved to another songbook here stays there over two Synk
       b.data.setlists.find(x => x.id === 'sl'),
       before,
     );
-    assert.deepEqual((await library(a)).setlists.sl, link);
-    assert.equal(state.pending, true);
+    // #178: as for a song, the file is moved and the link follows it in the same run.
+    const path = '/Songbooks/Gamma/Private/Øving.setlist';
+    assert.deepEqual((await library(a)).setlists.sl, {...link, songbookId: 'gamma', path});
+    assert.equal(setlistFiles(a).find(entry => entry.id === link.fileId).path, path);
+    assert.equal(state.pending, false);
   }
 });
 
@@ -3421,4 +3429,62 @@ test('#176 5: a linked setlist file that is not a setlist, or too large to read,
     assert.match((await f.files.read(library.songs.one.fileId)).text, /Ny linje/);
     assert.equal(state.pending, true);
   }
+});
+
+test('#178 1: a deleted songbook with a song and a setlist moves both files in one move job before the library is written, with as many move jobs and library writes as with the song alone', async () => {
+  const deleting = async withSetlist => {
+    const a = fixture();
+    a.change(d => {
+      d.songbooks.push({id: 'alfa', name: 'Alfa'}, {id: 'band', name: 'Band'});
+      d.songs[0].songbookId = 'band';
+      if (withSetlist) d.setlists.push({...setlist(), songbookId: 'band'});
+    });
+    await settle(a);
+    const files = [...a.entries.values()]
+      .filter(entry => !entry.folder && entry.path.startsWith('/Songbooks/Band/Private/'))
+      .map(entry => entry.id);
+    assert.equal(files.length, withSetlist ? 2 : 1);
+    deleteBand(a);
+    // Each move job of files is marked in the calls, in the order it is sent.
+    const moveBatch = a.files.moveBatch;
+    a.files.moveBatch = async (entries, ...rest) => {
+      const moved = entries.filter(entry => !entry.folder).map(entry => entry.fileId);
+      if (moved.length) a.calls.push(['fileMoves', moved]);
+      return moveBatch(entries, ...rest);
+    };
+    a.calls.length = 0;
+    await settle(a);
+    const steps = a.calls.filter(
+      ([name, path]) => name === 'fileMoves' || (name === 'write' && path === '/.app/library.json'),
+    );
+    const jobs = steps.filter(([name]) => name === 'fileMoves'),
+      firstWrite = steps.findIndex(([name]) => name === 'write'),
+      together = steps.findIndex(([name, moved]) => name === 'fileMoves' && files.every(id => moved.includes(id)));
+    assert.ok(together >= 0, 'every file of the deleted songbook moves in one job');
+    assert.ok(firstWrite < 0 || together < firstWrite, 'the files move before the library is written');
+    const placed = new Map([...a.entries.values()].map(entry => [entry.id, entry.path]));
+    assert.ok(files.every(id => placed.get(id)?.startsWith('/Songbooks/Standard/Private/')));
+    return {jobs: jobs.length, writes: steps.length - jobs.length};
+  };
+  const both = await deleting(true),
+    song = await deleting(false);
+  assert.deepEqual(both, song);
+});
+
+test('#178 25: the receipt of a setlist move is kept until the library confirms the link, and then goes, as for a song', async () => {
+  const {a} = await bandDevices({songInBand: false});
+  let receipt;
+  const commit = a.storage.commit;
+  a.storage.commit = async (...args) => {
+    receipt ??= structuredClone(args[1].movedSetlists?.sl);
+    return commit(...args);
+  };
+  deleteBand(a);
+  const state = await settle(a);
+  assert.equal(state.pending, false);
+  // The move gave a receipt with the new path, and the library confirming the link removed it.
+  assert.equal(receipt?.path, '/Songbooks/Standard/Private/Øving.setlist');
+  assert.equal(receipt.songbookId, 'standard');
+  assert.equal(state.movedSetlists?.sl, undefined);
+  assert.equal((await library(a)).setlists.sl.path, receipt.path);
 });

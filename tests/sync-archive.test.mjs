@@ -1230,6 +1230,25 @@ test('#169 7: a song A moved to Gamma before deleting Band with Standard as targ
   assert.equal(manifest(a).songs['b-two'].songbookId, 'gamma');
 });
 
+// Brudd-prøve for trinn 19 (#178): sangen alene, som setlisten i «#168 13a».
+test('F1 trinn 19: an automatic run on the device that deleted the songbook holds it back while a song there is not fetched, until Synkroniser', async () => {
+  const {a, b} = await devices();
+  b.change(d => d.songs.push(newSong(bookOf(b, 'Band'))));
+  await settle(b, a, false);
+  const song = manifest(a).songs['b-two'];
+  assert.ok(song?.fileId);
+  deleteBandOn(a);
+  const automatic = await settle(a, a, false);
+  assert.equal(automatic.failure, undefined);
+  assert.equal(automatic.pending, true);
+  assert.equal(manifest(a).books.band.deleted, undefined);
+  assert.deepEqual(manifest(a).songs['b-two'], song);
+  const state = await settle(a);
+  assert.equal(state.failure, undefined);
+  assert.equal(manifest(a).books.band.deleted, true);
+  assert.equal(manifest(a).songs['b-two'].songbookId, 'standard');
+});
+
 test('#169 7: an automatic run on the device that deleted the songbook waits for Synkroniser, without error or loss', async () => {
   const {a, b} = await devices();
   b.change(d => {

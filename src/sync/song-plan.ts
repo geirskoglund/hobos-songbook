@@ -344,6 +344,7 @@ export const songPlan: PlanHooks = {
   baseText: (base: SongBase) => base.original,
   settled: (s, link, base: SongBase) => s.index.unchangedFile(undefined, base.personalRev, personalPath(link.id)),
   destination: (s, link, books) => songDestination(s, link, books),
+  personal: true,
 };
 type Person = Awaited<ReturnType<typeof personalFile>>;
 type SongBase = SyncState['bases'][string];
@@ -444,7 +445,7 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
 /** Mappen til sangboken koblingen peker på, slik enheten kjenner den. */
 export const bookFolder = (s: SyncSession, link: FileLink, books: Manifest['books']) =>
   s.state.folders[link.songbookId]?.path ?? bookPath(books[link.songbookId].name);
-export function songDestination(s: SyncSession, link: FileLink, books: Manifest['books']) {
+function songDestination(s: SyncSession, link: FileLink, books: Manifest['books']) {
   const parent = bookFolder(s, link, books);
   const currentPath = s.index.find(link.fileId ?? link.path)?.path ?? link.path,
     current = songLocation(currentPath);

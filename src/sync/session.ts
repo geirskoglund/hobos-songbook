@@ -1,7 +1,6 @@
 import type {syncStorage, SyncSnapshot} from './store.ts';
 import {parseManifest, same} from './model.ts';
 import {
-  isSetlistLink,
   type BookLink,
   type FileValue,
   type FolderEntry,
@@ -17,7 +16,7 @@ import {syncIdentities} from './identities.ts';
 import {uploadQueue} from './uploads.ts';
 import {namespaceQueue} from './namespace.ts';
 import {mutationFence} from './mutation.ts';
-import {fileKind, type FileKind, type FileLink} from './kinds.ts';
+import {fileKind, fileKinds, type FileKind, type FileLink} from './kinds.ts';
 
 export class PausedSync extends DeferredSync {
   constructor() {
@@ -57,6 +56,8 @@ export class SyncSession {
   indexFresh = false;
   /** Files read when they were found in this run, by file ID, so the plan reads each file once (#176). */
   found = new Map<string, FileValue>();
+  /** The rev Dropbox's own answer to a move gave each file this run, by file ID (#178). */
+  movedRevs = new Map<string, string>();
   snapshot!: SyncSnapshot;
   state!: SyncState;
   generation = 0;
@@ -138,6 +139,7 @@ export class SyncSession {
     this.importListings = new Map();
     this.indexFresh = false;
     this.found = new Map();
+    this.movedRevs = new Map();
     this.interruption = undefined;
     this.snapshot = await storage.snapshot(accountId);
     this.state = this.snapshot.state;
@@ -162,21 +164,17 @@ export class SyncSession {
       },
       moved: (entry, value) => {
         const {state} = this;
-        // #168: the setlist record follows its file, from the link. A record in step with the file
-        // before the move (one with a rev; the mover clears another) takes the rev Dropbox gave the
-        // move, never a rev seen later.
-        if (entry.link && isSetlistLink(entry.link)) {
-          const reservation = state.setlistReservations?.[entry.link.id],
-            base = state.setlistBases?.[entry.link.id];
-          if (reservation?.fileId === value.id) {
-            reservation.path = value.path;
-            if (value.rev && base?.rev) base.rev = value.rev;
-          }
-        } else if (entry.link) {
-          const link = {...entry.link, fileId: value.id, path: value.path};
-          state.reservations[link.id] = link;
-          const receipts = entry.publication ? (state.movedPublications ??= {}) : (state.movedSongs ??= {});
-          receipts[link.id] = link;
+        // The moved file's link is the receipt of its own kind, for every file kind (#178), and updates
+        // the reservation the device has; it never makes a new one, so a file the device does not have
+        // is not taken for one deleted here. The kind is the one of the target.
+        const kind = entry.link && fileKinds.find(kind => kind.locate(entry.to));
+        if (entry.link && kind) {
+          const link = {...entry.link, fileId: value.id, path: value.path},
+            reservations = kind.reservations(state);
+          if (value.rev) this.movedRevs.set(value.id, value.rev);
+          if (reservations[link.id]) reservations[link.id] = kind.plan.reserve(link);
+          const receipts = entry.publication ? (state.movedPublications ??= {}) : (state[kind.movedField] ??= {});
+          (receipts as Record<string, FileLink>)[link.id] = link;
           if (entry.publication) this.publicationMoves?.add(this.identities.localId('songs', link.id));
         }
         if (entry.book) {

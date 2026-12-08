@@ -44,8 +44,6 @@ export interface SetlistLink {
   /** `.setlist`-filen direkte i sangbokens Private. */
   path: string;
 }
-/** A setlist link has no origin; a song link always has one. */
-export const isSetlistLink = (link: SongLink | SetlistLink): link is SetlistLink => !('origin' in link);
 export interface PersonalFile {
   version: 1;
   songId: string;

@@ -12,10 +12,10 @@ import {
   PublicationInProgress,
 } from '../core/failure.ts';
 import {metadataView, pathKey} from './remote.ts';
-import {ownSong, songLocation} from './model.ts';
+import {ownSong, same, songLocation} from './model.ts';
+import {fileKinds} from './kinds.ts';
 import {bookPath, deletedFolder, isBookPath, personalPath, renameStagingPath} from '../core/paths.ts';
 import {
-  isSetlistLink,
   type DeleteEntry,
   type FolderEntry,
   type MoveEntry,
@@ -37,8 +37,6 @@ type Hooks = {
   /** `rev` only from Dropbox's own answer to the move, never from a later lookup. */
   moved(entry: MoveEntry, value: {id: string; path: string; rev?: string}): void;
 };
-const setlistFile = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;
-const setlistSource = /^(\/Songbooks\/[^/]+)\/Private\/[^/]+\.setlist$/i;
 const parentPath = (path: string) => path.slice(0, path.lastIndexOf('/'));
 class MissingCreatedFolder extends Error {}
 const publicationJob = (job: NamespaceJob) =>
@@ -299,22 +297,24 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           if (!book || (entry.book && entry.book.id !== book.id) || !/^\/Songbooks\/[^/]+$/.test(entry.to))
             throw invalid();
         } else {
-          // A song file to Private in its songbook. A setlist file moves the same way, with its link in
-          // the library and to the songbook the link points to (#168). Neither kind moves the other.
+          // A file to Private in the songbook its link points to, on the same terms for every file kind
+          // (#178): the kind is the target's, and the link is the device's own link of that kind, or the
+          // library's, with the file's ID. The source book is named, and checked before the move (#168).
           const link = entry.link,
-            setlist = setlistFile.test(entry.to),
-            known = !link
-              ? undefined
-              : setlist
-                ? manifest?.setlists?.[link.id]
-                : (state.reservations[link.id] ?? manifest?.songs[link.id] ?? state.manifest.songs[link.id]);
+            kind = fileKinds.find(kind => kind.locate(entry.to)?.area === 'Private'),
+            known =
+              link &&
+              kind &&
+              (kind.reservations(state)[link.id] ??
+                (manifest && kind.links(manifest)[link.id]) ??
+                kind.links(state.manifest)[link.id]);
           if (
             !link ||
-            isSetlistLink(link) !== setlist ||
+            !kind ||
             known?.fileId !== entry.fileId ||
-            (setlist && (known.songbookId !== link.songbookId || !entry.sourceBookFolderId)) ||
+            !same(kind.extra(link), kind.extra(known)) ||
+            !entry.sourceBookFolderId ||
             !books[link.songbookId] ||
-            (!setlist && !/^\/Songbooks\/[^/]+\/Private\/[^/]+\.cho$/i.test(entry.to)) ||
             !entry.toReference
           )
             throw invalid();
@@ -326,7 +326,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             (await inspect(parent.path.slice(0, parent.path.lastIndexOf('/'))))?.id !== book.folderId ||
             parent.path.split('/').at(-1)!.toLowerCase() !== 'private' ||
             entry.toReference.split('/')[1] !== entry.to.split('/').at(-1) ||
-            (actual && (actual.folder || /\.setlist$/i.test(actual.path) !== setlist))
+            (actual && (actual.folder || fileKinds.some(other => other !== kind && other.isFile(actual.path))))
           )
             throw invalid();
         }
@@ -667,14 +667,10 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
     } else if (job.kind === 'move')
       for (const entry of job.entries as MoveEntry[])
         if (entry.sourceBookFolderId) {
-          // A setlist file must still lie directly in Private of its source book (#168).
+          // The file must still lie where its kind lies in its source book (#168), for every file kind.
           const actual = await inspect(entry.fileId),
-            bookPath =
-              actual && !actual.folder
-                ? setlistFile.test(entry.to)
-                  ? setlistSource.exec(actual.path)?.[1]
-                  : songLocation(actual.path)?.bookPath
-                : undefined;
+            kind = fileKinds.find(kind => kind.locate(entry.to)),
+            bookPath = actual && !actual.folder ? kind?.locate(actual.path)?.bookPath : undefined;
           const source = bookPath && (await inspect(bookPath));
           if (!source || source.id !== entry.sourceBookFolderId) {
             delete state.namespaceJob;

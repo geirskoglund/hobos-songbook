@@ -6,7 +6,7 @@ import {filePlacement} from './removals.ts';
 import {numberedPath, setlistFilename} from './filenames.ts';
 import type {Manifest, SetlistConflict, SetlistContent, SyncState} from './state.ts';
 import type {SyncSession} from './session.ts';
-import {fileKinds, setlistDecision, setlistKind, type FilePlan, type PlanHooks} from './kinds.ts';
+import {fileKinds, setlistDecision, setlistKind, type PlanHooks} from './kinds.ts';
 import {bookFolder} from './song-plan.ts';
 
 /**
@@ -56,13 +56,6 @@ function setlistRecords(state: SyncState): Record<string, SetlistRecord> {
       return [id, {path, ...(fileId ? {fileId} : {}), ...(rev ? {rev} : {}), ...(content ? {base: content} : {})}];
     }),
   );
-}
-
-/** Lagrer posten som reservasjon og grunnlag. */
-function putRecord(state: SyncState, id: string, {path, fileId, rev, base}: SetlistRecord) {
-  (state.setlistReservations ??= {})[id] = {id, path, ...(fileId ? {fileId} : {})};
-  if (rev || base) (state.setlistBases ??= {})[id] = {...(rev ? {rev} : {}), ...(base ? {content: base} : {})};
-  else delete state.setlistBases?.[id];
 }
 
 function dropRecord(state: SyncState, id: string) {
@@ -313,35 +306,6 @@ export async function trashFiles(s: SyncSession, merged: Manifest) {
 }
 
 /**
- * Midlertidig til #178: en setlistefil som ikke ligger i sangboken koblingen peker på, venter
- * (`waiting`): en opplasting til den venter på flyttingen etter skrivingen av biblioteket, og en fil i
- * en annen aktiv sangbok flyttes ikke. Opplastingen går gjennom sangenes kø (#177).
- */
-export function holdSetlistUploads(
-  s: SyncSession,
-  batch: {failed: Set<string>},
-  plans: FilePlan[],
-  books: Manifest['books'],
-  waiting: Set<string>,
-) {
-  for (const plan of plans) {
-    const {link, contentIntent: intent} = plan,
-      path = plan.content?.path ?? link.path;
-    // A file in a deleted songbook is moved after the write; only an upload to it waits for that. A
-    // file in another active songbook is not moved, and the setlist waits as it is. A new file has no
-    // file to move: the queue places it in the songbook the link points to (#177).
-    if (
-      plan.content &&
-      (intent || placement(s, {books} as Manifest, path).kind === 'active') &&
-      pathKey(parent(path)) !== pathKey(setlistPlan.destination(s, link, books))
-    ) {
-      batch.failed.add(link.id);
-      waiting.add(link.id);
-    }
-  }
-}
-
-/**
  * Setlistens del i planen og lagringen (#176): formatet i filen, og innholdet som sammenlignes, uten
  * tittel og toneart. Sangboken er koblingens, som for sanger, og sammenlignes ikke som innhold.
  */
@@ -410,6 +374,7 @@ export const setlistPlan: PlanHooks = {
   baseText: (base: {content?: SetlistContent}, id) =>
     base.content && JSON.stringify({version: 1, id, ...base.content, songbookId: undefined}),
   destination: (s, link, books) => `${bookFolder(s, link, books)}/Private`,
+  personal: false,
 };
 
 /**
@@ -439,50 +404,6 @@ export async function adoptSetlistFile(
     id = taken(file.id) ? crypto.randomUUID() : file.id;
   s.found.set(value.id, value);
   return {id, songbookId: book.id, fileId: value.id, path: value.path};
-}
-
-/**
- * Setlistefilene sangenes flytter skal flytte (#168): en `.setlist`-fil direkte i Private i en slettet
- * sangbok, med kobling til en aktiv sangbok, til Private i den boken slik mappen heter nå. En post som
- * ikke er i takt med filen, mister versjonsmerket før flyttingen, så kvitteringen ikke gir den filens
- * nye versjonsmerke, og filen leses og sammenlignes etterpå.
- */
-export async function setlistMoves(s: SyncSession, merged: Manifest) {
-  const moves: {key: string; link: SetlistLink; file: {id: string; path: string}; parent: string}[] = [];
-  let changed = false;
-  for (const link of Object.values(merged.setlists ?? {})) {
-    const book = merged.books[link.songbookId],
-      folder = book && !book.deleted && book.folderId ? s.index.find(book.folderId) : undefined,
-      entry = s.index.find(link.fileId),
-      parent = folder?.folder ? `${folder.path}/Private` : undefined;
-    if (
-      !entry?.id ||
-      entry.folder ||
-      !parent ||
-      !/\.setlist$/i.test(entry.path) ||
-      placement(s, merged, entry.path).kind !== 'deleted'
-    )
-      continue;
-    const record = setlistRecords(s.state)[link.id];
-    if (record?.fileId === entry.id && record.rev && record.rev !== entry.rev) {
-      delete record.rev;
-      putRecord(s.state, link.id, record);
-      changed = true;
-    }
-    moves.push({key: 'setlist:' + link.id, link, file: {id: entry.id, path: entry.path}, parent});
-  }
-  if (changed) await s.save();
-  return moves;
-}
-
-/** Koblingene får stien til filen når den ligger direkte i Private i sangboken koblingen peker på. */
-export function followMovedFiles(s: SyncSession, merged: Manifest) {
-  for (const link of Object.values(merged.setlists ?? {})) {
-    const entry = s.index.find(link.fileId),
-      place = entry && !entry.folder ? placement(s, merged, entry.path) : undefined;
-    if (place?.kind === 'active' && place.book.id === link.songbookId && /\.setlist$/i.test(entry!.path))
-      link.path = entry!.path;
-  }
 }
 
 /**

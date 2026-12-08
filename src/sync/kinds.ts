@@ -94,6 +94,11 @@ export interface PlanHooks {
   settled?(s: SyncSession, link: FileLink, base: never): boolean;
   /** Mappen filen skal ligge direkte i. */
   destination(s: SyncSession, link: FileLink, books: Manifest['books']): string;
+  /**
+   * Filtypen har et personlig lag (F1 c), og personfilen viser til filens rev. En flyttet fil beholder
+   * da rev-en fra før flyttingen (#158); uten personlig lag tar den rev-en Dropbox ga flyttingen (#178).
+   */
+  personal: boolean;
 }
 
 /**
@@ -108,6 +113,10 @@ export interface FileKind {
   deletedField: 'deletedSongs' | 'deletedSetlists';
   /** Feltet i endringene til enheten som fjerner elementer. */
   removeField: 'deleteSongs' | 'deleteSetlists';
+  /** Feltet i synktilstanden for kvitteringene på flyttede filer biblioteket ennå ikke bekrefter (#178). */
+  movedField: 'movedSongs' | 'movedSetlists';
+  /** Navnet på filtypen i nøkkelen til en flytting i køen. */
+  moveKey: 'song' | 'setlist';
   /** Elementene på enheten. */
   items(snapshot: Pick<SyncSnapshot, 'songs' | 'setlists'>): {id: string; songbookId: string}[];
   /** Koblingene i et bibliotek, etter sky-ID. */
@@ -169,6 +178,8 @@ export const songKind: FileKind = {
   field: 'songs',
   deletedField: 'deletedSongs',
   removeField: 'deleteSongs',
+  movedField: 'movedSongs',
+  moveKey: 'song',
   items: snapshot => snapshot.songs,
   links: manifest => manifest.songs,
   reservations: state => state.reservations,
@@ -221,6 +232,8 @@ export const setlistKind: FileKind = {
   field: 'setlists',
   deletedField: 'deletedSetlists',
   removeField: 'deleteSetlists',
+  movedField: 'movedSetlists',
+  moveKey: 'setlist',
   items: snapshot => snapshot.setlists ?? [],
   links: manifest => manifest.setlists ?? {},
   reservations: state => (state.setlistReservations ??= {}),

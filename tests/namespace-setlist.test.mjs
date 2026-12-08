@@ -327,15 +327,6 @@ test('#167 2: a move to Deleted is refused with a link, with a source book folde
 test('#168 1: the song move check refuses an entry link with another songbook than the library, and another name by folder ID than by path', async () => {
   const cases = [
     [
-      'an entry link with another songbook than the library, to Private in that songbook',
-      w =>
-        linkMove(
-          w.byId('id:moving'),
-          {...linked(w), songbookId: 'alfa'},
-          {parent: 'id:alfa-private', folderPath: '/Songbooks/Alfa/Private'},
-        ),
-    ],
-    [
       'a setlist file with another name by folder ID than by path',
       w => ({...linkMove(w.byId('id:moving'), linked(w)), toReference: 'id:std-private/Annet.setlist'}),
     ],
@@ -354,5 +345,58 @@ test('#168 1: the song move check refuses an entry link with another songbook th
     const w = world();
     await assert.rejects(w.queue.move([entry(w)]), invalid, name);
     assert.deepEqual(w.sent, [], name);
+  }
+});
+
+/**
+ * #178 5: the move of a song file and of a setlist file, each with the device's own link (its
+ * reservation) and not yet a link in the library.
+ */
+const ownMoves = {
+  song(w, {fileId = 'id:song', other = false} = {}) {
+    const file = w.byId('id:song'),
+      link = {id: 'song', songbookId: 'standard', origin: {kind: 'local'}, fileId: file.id, path: file.path};
+    if (other) w.state.setlistReservations.song = {id: 'song', path: file.path, fileId};
+    else w.state.reservations.song = {...link, fileId};
+    return {
+      ...linkMove(file, other ? {id: 'song', songbookId: 'standard', fileId: file.id, path: file.path} : link),
+      key: 'song:song',
+    };
+  },
+  setlist(w, {fileId = 'id:moving', other = false} = {}) {
+    const file = w.byId('id:moving'),
+      link = {id: 'moving', songbookId: 'standard', fileId: file.id, path: file.path};
+    if (other) w.state.reservations.moving = {...link, origin: {kind: 'local'}, fileId};
+    else w.state.setlistReservations.moving = {id: 'moving', path: file.path, fileId};
+    return linkMove(file, other ? {...link, origin: {kind: 'local'}} : link);
+  },
+};
+
+test('#178 5: the queue moves a setlist file on the same terms as a song file: by the own link with its ID, not with another ID, not by a link of the other kind, and not when the file left Private of its source book', async () => {
+  for (const [kind, move] of Object.entries(ownMoves)) {
+    const fileId = kind === 'song' ? 'id:song' : 'id:moving';
+    // Accepted with the device's own link, before the library has it.
+    let w = world();
+    await w.queue.move([move(w)]);
+    assert.equal(w.sent.length, 1, kind);
+    assert.equal(w.byId(fileId).path.startsWith('/Songbooks/Standard/Private/'), true, kind);
+    // Refused when the own link has another file ID.
+    w = world();
+    await assert.rejects(w.queue.move([move(w, {fileId: 'id:own-song'})]), invalid, `${kind}: another file ID`);
+    assert.deepEqual(w.sent, [], kind);
+    // Refused when the link is of the other kind.
+    w = world();
+    await assert.rejects(w.queue.move([move(w, {other: true})]), invalid, `${kind}: a link of the other kind`);
+    assert.deepEqual(w.sent, [], kind);
+    // Left, and the job dropped, when the file is no longer directly in Private of its source book.
+    for (const folder of ['/Songbooks/Band/Private/gammelt', '/Songbooks/Alfa/Private']) {
+      w = world();
+      const entry = move(w),
+        file = w.byId(fileId);
+      file.path = `${folder}/${file.path.split('/').at(-1)}`;
+      await assert.rejects(w.queue.move([entry]), RetrySync, `${kind}: ${folder}`);
+      assert.deepEqual(w.sent, [], `${kind}: ${folder}`);
+      assert.equal(w.state.namespaceJob, undefined, `${kind}: ${folder}`);
+    }
   }
 });

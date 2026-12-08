@@ -206,6 +206,7 @@ export interface SyncState {
   /** The lock file as this device released it. While its rev is current, nobody has taken the lock since. */
   mutationRelease?: {rev: string; libraryRev: string | null};
   movedSongs?: Record<string, SongLink>;
+  movedSetlists?: Record<string, SetlistLink>;
   movedPublications?: Record<string, SongLink>;
   movedBooks?: Record<string, BookLink>;
   createdBooks?: Record<string, BookLink>;
