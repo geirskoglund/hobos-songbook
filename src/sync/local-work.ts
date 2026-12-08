@@ -108,7 +108,7 @@ export function hasUnconfirmedNamespaceChanges(s: SyncSession) {
   return (
     s.state.namespaceJob?.submitted ||
     s.state.archivePending ||
-    Object.keys(s.state.movedSongs ?? {}).length ||
+    fileKinds.some(kind => Object.keys(s.state[kind.movedField] ?? {}).length) ||
     Object.keys(s.state.movedPublications ?? {}).length ||
     Object.keys(s.state.movedBooks ?? {}).length ||
     Object.keys(s.state.renames ?? {}).length

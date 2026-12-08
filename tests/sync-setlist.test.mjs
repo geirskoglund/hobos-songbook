@@ -3718,6 +3718,32 @@ test('#178 25: the receipt of a setlist move is kept until the library confirms 
 });
 
 /**
+ * #178 8: a file of a deleted songbook is moved, and the library write fails. The move is not confirmed
+ * by the library, so the device keeps the lock after the failed run, for a setlist as for a song.
+ */
+for (const field of ['songs', 'setlists'])
+  test(`#178 8: the lock is kept after a failed run while the move of a ${field === 'songs' ? 'song' : 'setlist'} file is not confirmed by the library`, async () => {
+    const {a} = await bandDevices({songInBand: field === 'songs', ownSetlist: field === 'setlists'});
+    const id = field === 'songs' ? 'one' : 'sl',
+      moved = field === 'songs' ? 'movedSongs' : 'movedSetlists';
+    deleteBand(a);
+    const write = a.files.write;
+    a.files.write = async (path, ...rest) => {
+      if (path === '/.app/library.json') throw lost();
+      return write(path, ...rest);
+    };
+    await assert.rejects(syncOn(a, a));
+    a.files.write = write;
+    assert.ok(a.data.state[moved]?.[id], 'the move has a receipt the library has not confirmed');
+    assert.ok(JSON.parse(a.entries.get('/.app/mutation.json').text).owner);
+    // The next run confirms the move and releases the lock.
+    const state = await settle(a);
+    assert.equal(state[moved]?.[id], undefined);
+    assert.equal(JSON.parse(a.entries.get('/.app/mutation.json').text).owner, null);
+    assert.equal(state.pending, false);
+  });
+
+/**
  * #179 7: a file is moved by hand from Private to a folder in Private, and a new file with the same name
  * is put where it was. The link still has the old path, so the new file lies at a published link's path:
  * discover asks the set of published items of the file's own kind, and the new file is not taken in.
