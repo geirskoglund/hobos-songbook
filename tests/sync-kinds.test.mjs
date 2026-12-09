@@ -541,3 +541,47 @@ for (const [field, path] of [
       error => error instanceof SyncFailure && error.message === 'Dropbox-filen har flere identiteter.',
     );
   });
+
+// #180: koblingen med slettemerke fjernes, og en kobling uten fil er ingen endring av koblingen
+// biblioteket har. Begge deler gjelder sanger og setlister likt.
+const kindLink = (field, id, values = {}) => ({
+  id,
+  songbookId: 'standard',
+  path: `/Songbooks/Standard/Private/${id}.${field === 'songs' ? 'cho' : 'setlist'}`,
+  ...(field === 'songs' ? {origin: {kind: 'local', filename: `${id}.txt`, importedAt: '2026-01-01'}} : {}),
+  ...values,
+});
+const kindLibrary = () => {
+  const value = emptyManifest();
+  value.books.standard = {id: 'standard', name: 'Standard', path: '/Songbooks/Standard'};
+  value.books.band = {id: 'band', name: 'Band', path: '/Songbooks/Band'};
+  return value;
+};
+for (const field of ['songs', 'setlists']) {
+  const name = field === 'songs' ? 'song' : 'setlist',
+    deletedField = field === 'songs' ? 'deletedSongs' : 'deletedSetlists';
+  test(`#180: a deletion mark removes the ${name} link with the same ID, also when Dropbox has the link`, () => {
+    const sides = {base: kindLibrary(), local: kindLibrary(), remote: kindLibrary()};
+    sides.local[deletedField] = {gone: {id: 'gone', fileId: 'id:gone'}};
+    sides.remote[field] = {
+      gone: kindLink(field, 'gone', {fileId: 'id:gone'}),
+      kept: kindLink(field, 'kept', {fileId: 'id:kept'}),
+    };
+    const merged = mergeManifest(sides.base, sides.local, sides.remote);
+    assert.equal(merged[field]?.gone, undefined);
+    assert.deepEqual(merged[field]?.kept, sides.remote[field].kept);
+    assert.deepEqual(merged[deletedField], sides.local[deletedField]);
+  });
+
+  test(`#180: a ${name} link without a file here is no change to the library's link: the ${name} follows the file to its songbook`, () => {
+    const sides = {base: kindLibrary(), local: kindLibrary(), remote: kindLibrary()};
+    sides.local[field] = {mine: kindLink(field, 'mine')};
+    const linked = kindLink(field, 'mine', {
+      songbookId: 'band',
+      path: sides.local[field].mine.path.replace('Standard', 'Band'),
+      fileId: 'id:mine',
+    });
+    sides.remote[field] = {mine: linked};
+    assert.deepEqual(mergeManifest(sides.base, sides.local, sides.remote)[field], {mine: linked});
+  });
+}
