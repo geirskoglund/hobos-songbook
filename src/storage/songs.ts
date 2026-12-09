@@ -6,7 +6,7 @@ import {rememberDeleted, trackLocal} from './journal.ts';
 import {importedSong} from '../domain/song.ts';
 import {readOnlyImport} from '../domain/edit-session.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
-import {transferPlan, type TransferPlan} from '../domain/transfer.ts';
+import {transferPlan, type TransferFiles, type TransferNames, type TransferPlan} from '../domain/transfer.ts';
 import {syncStateKey} from '../core/paths.ts';
 const schemaVersion = 5;
 export interface LibrarySnapshot {
@@ -16,22 +16,27 @@ export interface LibrarySnapshot {
   /** Hvilken sangbok hver setliste hører til; en sangbok med setlister er ikke tom. */
   setlists: Pick<Setlist, 'id' | 'songbookId'>[];
 }
-/** Det sanglageret leser fra synktilstanden i lageret `sync`: filnavnet hver sang har i Dropbox. */
+/** Det sanglageret leser fra synktilstanden i lageret `sync`: filnavnet hver fil har i Dropbox. */
 interface SyncedFileNames {
-  bindings?: {songs: Record<string, string>};
+  bindings?: Partial<Record<keyof typeof storedKinds, Record<string, string>>>;
   reservations: Record<string, {path: string}>;
-  manifest: {songs: Record<string, {path: string}>};
+  setlistReservations?: Record<string, {path: string}>;
+  manifest: Partial<Record<keyof typeof storedKinds, Record<string, {path: string}>>>;
 }
 /** En setliste slik den ligger i lageret, også fra før elementene fantes. */
 type StoredSetlist = Omit<Setlist, 'items'> & {items?: SetlistItem[]; songIds?: string[]};
 /**
  * Det lagringen på enheten skiller på mellom filtypene: lagene som hører til elementet og skrives og
- * slettes med det. Bare sanger har et personlig lag (F1 c).
+ * slettes med det, og hvor synken fører filene enheten har skrevet (F1 d). Bare sanger har et
+ * personlig lag (F1 c).
  */
 const storedKinds = {
-  songs: {layers: ['personal']},
-  setlists: {layers: []},
-} as const satisfies Record<'songs' | 'setlists', {layers: readonly string[]}>;
+  songs: {layers: ['personal'], reservations: (state: SyncedFileNames) => state.reservations},
+  setlists: {layers: [], reservations: (state: SyncedFileNames) => state.setlistReservations},
+} as const satisfies Record<
+  'songs' | 'setlists',
+  {layers: readonly string[]; reservations(state: SyncedFileNames): Record<string, {path: string}> | undefined}
+>;
 /** Én skriving av en fil på enheten, slik den felles lagringen tar den (#180 5). */
 interface FileWrite<T> {
   /** Feilen når lagringen ikke lykkes. */
@@ -475,24 +480,31 @@ export function songStorage(namespace: string) {
       }
     });
   }
-  function transferNames(songs: Song[], state?: SyncedFileNames) {
-    const names: Record<string, string> = {};
-    for (const song of songs) {
-      const wire = state?.bindings?.songs[song.id] ?? song.id,
-        link = state?.reservations[wire] ?? state?.manifest.songs[wire];
-      if (link?.path) names[song.id] = link.path.split('/').at(-1)!;
+  /** Filnavnet hver fil har i Dropbox, for hver filtype, etter ID-en på enheten. */
+  function transferNames(files: TransferFiles, state?: SyncedFileNames): TransferNames {
+    const names: TransferNames = {};
+    for (const field of Object.keys(storedKinds) as (keyof typeof storedKinds)[]) {
+      const known: Record<string, string> = (names[field] = {});
+      for (const item of files[field] ?? []) {
+        const wire = state?.bindings?.[field]?.[item.id] ?? item.id,
+          link = (state && storedKinds[field].reservations(state)?.[wire]) ?? state?.manifest[field]?.[wire];
+        if (link?.path) known[item.id] = link.path.split('/').at(-1)!;
+      }
     }
     return names;
   }
+  /** Kontrollen før overføringen når en sangbok slettes: mulige duplikater i målboken, for alle filtypene. */
   async function prepareTransfer(sourceId: string, targetId: string | null, accountId?: string): Promise<TransferPlan> {
     const db = await open();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['songs', 'sync']),
+      const tx = db.transaction(['songs', 'setlists', 'sync']),
         songs = tx.objectStore('songs').getAll(),
+        setlists = tx.objectStore('setlists').getAll(),
         state = accountId ? tx.objectStore('sync').get(syncStateKey(accountId)) : undefined;
       tx.oncomplete = () => {
         db.close();
-        resolve(transferPlan(songs.result, sourceId, targetId, transferNames(songs.result, state?.result)));
+        const files = {songs: songs.result, setlists: setlists.result};
+        resolve(transferPlan(files, sourceId, targetId, transferNames(files, state?.result)));
       };
       tx.onabort = tx.onerror = () => {
         db.close();
@@ -534,12 +546,8 @@ export function songStorage(namespace: string) {
             )
               throw new Error('Velg en annen sangbok som sangene og setlistene skal overføres til.');
             if (approval) {
-              const current = transferPlan(
-                readSongs.result,
-                id,
-                targetId,
-                transferNames(readSongs.result, readState?.result),
-              );
+              const files = {songs: readSongs.result, setlists: readSetlists.result};
+              const current = transferPlan(files, id, targetId, transferNames(files, readState?.result));
               if (current.signature !== approval.plan.signature)
                 throw new Error('Sanglisten er endret. Kontroller flyttingen og prøv igjen.');
             }

@@ -1034,6 +1034,62 @@ test('a book that gains a setlist while its empty-book question is open requires
   expect((await snapshot(page)).setlists.map(item => item.songbookId)).toEqual(['band']);
 });
 
+test('#180 9: a setlist with the same file name in the destination is asked about like a song; Avbryt cancels the whole deletion and Behold begge moves it', async ({
+  page,
+}) => {
+  await seed(page);
+  await putSetlist(page, {id: 'mine', name: 'Kveld', createdAt: 1, songIds: [], songbookId: 'standard'});
+  await putSetlist(page, {id: 'theirs', name: 'Kveld', createdAt: 2, songIds: [], songbookId: 'band'});
+  await page.reload();
+  await expect(page.locator('#add-song')).toBeEnabled();
+  const before = await snapshot(page);
+  await goBooks(page);
+  await rowMenu(page, 'standard', 'Slett');
+  await choose(page, 'Band', dialog(page, 'Slett sangbok'));
+  await button(dialog(page, 'Slett sangbok'), 'Slett').click();
+  const copy = dialog(page, 'Flytt kopi');
+  await expect(copy).toContainText('Kveld.setlist');
+  await expect(button(copy, 'Avbryt')).toBeFocused();
+  await button(copy, 'Avbryt').click();
+  await expect(copy).toHaveCount(0);
+  await expect(dialog(page, 'Slett sangbok')).toHaveCount(0);
+  expect(await snapshot(page)).toEqual(before);
+  await rowMenu(page, 'standard', 'Slett');
+  await choose(page, 'Band', dialog(page, 'Slett sangbok'));
+  await button(dialog(page, 'Slett sangbok'), 'Slett').click();
+  await expect(copy).toContainText('Kveld.setlist');
+  await button(copy, 'Behold begge').click();
+  await expect(dialog(page, 'Slett sangbok')).toHaveCount(0);
+  const after = await snapshot(page);
+  expect(after.songbooks.some(book => book.id === 'standard')).toBe(false);
+  expect(after.setlists.map(item => [item.id, item.songbookId]).sort()).toEqual([
+    ['mine', 'band'],
+    ['refs', 'band'],
+    ['theirs', 'band'],
+  ]);
+});
+
+test('#180 9: setlist approvals are rejected atomically when the destination gains another setlist while the question is open', async ({
+  page,
+}) => {
+  await seed(page);
+  await putSetlist(page, {id: 'mine', name: 'Kveld', createdAt: 1, songIds: [], songbookId: 'standard'});
+  await putSetlist(page, {id: 'theirs', name: 'Kveld', createdAt: 2, songIds: [], songbookId: 'band'});
+  await page.reload();
+  await goBooks(page);
+  await rowMenu(page, 'standard', 'Slett');
+  await choose(page, 'Band', dialog(page, 'Slett sangbok'));
+  await button(dialog(page, 'Slett sangbok'), 'Slett').click();
+  await expect(dialog(page, 'Flytt kopi')).toBeVisible();
+  await putSetlist(page, {id: 'late', name: 'Natt', createdAt: 3, songIds: [], songbookId: 'band'});
+  await button(dialog(page, 'Flytt kopi'), 'Behold begge').click();
+  await expect(dialog(page, 'Slett sangbok').getByRole('alert')).toContainText('endret');
+  const data = await snapshot(page);
+  expect(data.songbooks.some(book => book.id === 'standard')).toBe(true);
+  expect(data.setlists.find(item => item.id === 'mine').songbookId).toBe('standard');
+  expect(data.sync).toEqual([]);
+});
+
 /** #180 7: Ny sang og Ny setliste velger sangbok gjennom det samme forslaget og den samme gjenopprettingen. */
 const kinds = {
   sang: {

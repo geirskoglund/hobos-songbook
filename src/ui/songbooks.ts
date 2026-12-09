@@ -285,7 +285,7 @@ export function startSongbooks(
             plan = await storage.prepareTransfer(book.id, target.selected(), accountId);
           const destination = snapshot.songbooks.find(item => item.id === target.selected())?.name ?? '';
           for (const match of plan.matches)
-            if (!(await confirmTransferCopy(match.title, match.filename, destination, deleteButton))) {
+            if (!(await confirmTransferCopy(match.field, match.title, match.filename, destination, deleteButton))) {
               lifecycle.close();
               return;
             }
