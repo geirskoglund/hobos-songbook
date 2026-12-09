@@ -2776,3 +2776,136 @@ test('#180 5: Tilbake from a setlist whose save keeps failing asks before leavin
   await expect(page.locator('#setlists')).toBeVisible();
   expect((await read(page)).setlists[0].items.map(item => item.songId)).toEqual(['hold']);
 });
+
+// K13 (#180): after Dropbox is chosen in the conflict dialog that follows an automatic run, the app
+// shows the Dropbox version, and the next change is made to it, so what the other device added stays.
+// Song and setlist alike, because the view is read again after every run that fetched a file.
+const conflictDialog = page => page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+test('#180 K13: Dropbox chosen for a setlist after an automatic run is shown, and the next change keeps what the other device added', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    file = () => JSON.parse(mock.find(path).text);
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await expect.poll(() => mock.find(path) && file().name).toBe('Øving');
+  mock.put(
+    path,
+    JSON.stringify({...file(), name: 'Fra Dropbox', items: [{id: 'r1', type: 'reminder', text: 'Husk kapo'}]}),
+  );
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Lokal');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const dialog = conflictDialog(page);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', {name: 'Dropbox', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText([/^Fra Dropbox/]);
+  await page.locator('#setlist-list .row-choice').click();
+  await expect(page.locator('#page-title')).toHaveText('Fra Dropbox');
+  await expect(page.locator('#setlist-items .row-title')).toHaveCount(1);
+  await page.locator('#setlist-mode').click();
+  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Visning');
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
+  await page.locator('#back').click();
+  await expect
+    .poll(() =>
+      file()
+        .items.map(item => item.type)
+        .sort(),
+    )
+    .toEqual(['pause', 'reminder']);
+  expect(file().name).toBe('Fra Dropbox');
+  await expect(dialog).toHaveCount(0);
+});
+test('#180 K13: Dropbox chosen for a song after an automatic run is shown, and the next change keeps what the other device added', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await importAndOpenSong(page, 'Alpha.cho', '{t: Alpha}\nText');
+  await goSongs(page);
+  const library = () => JSON.parse(mock.find('/.app/library.json').text);
+  await expect.poll(() => Object.keys(library().songs ?? {}).length).toBe(1);
+  const [alpha] = await savedSongs(page),
+    file = () => mock.find(library().songs[alpha.id].path)?.text;
+  mock.put(library().songs[alpha.id].path, '{t: Fra Dropbox}\nText\nHusk kapo');
+  await page.locator('#song-list .row-choice').click();
+  await tool(page, 'Tittel');
+  await fillValue(page, 'Tittel', 'Lokal');
+  await goSongs(page);
+  const dialog = conflictDialog(page);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', {name: 'Dropbox', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#song-list .row-choice')).toHaveText([/^Fra Dropbox/]);
+  await page.locator('#song-list .row-choice').click();
+  await tool(page, 'Tittel');
+  await fillValue(page, 'Tittel', 'Ny tittel');
+  await goSongs(page);
+  await expect.poll(file).toContain('Ny tittel');
+  expect(file()).toContain('Husk kapo');
+  await expect(dialog).toHaveCount(0);
+});
+
+// K13 (#180): a page never writes over a stored file other than the one it opened. The save is
+// refused and the change stays on the page, for a song and a setlist alike.
+async function replaceStored(page, store, value) {
+  await page.evaluate(
+    ({store, value}) =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const db = request.result,
+            tx = db.transaction(store, 'readwrite');
+          tx.objectStore(store).put(value);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+    {store, value},
+  );
+}
+test('#180 K13: a song stored anew while it is open is not written over by the page', async ({page}) => {
+  await seedSongs(page, [seededSong('hold', 'Hold On', 'standard', 'Am')], []);
+  await page.locator('#song-list .row-choice').click();
+  await tool(page, 'Tittel');
+  const [song] = (await read(page)).songs;
+  await replaceStored(page, 'songs', {...song, original: `${song.original}Annen versjon\n`});
+  await fillValue(page, 'Tittel', 'Ny tittel');
+  await expect(page.locator('#song-status')).toHaveText(
+    'Originalen er endret i en annen fane. Utkastet er beholdt; åpne sangen på nytt før videre lagring.',
+  );
+  await expect(page.getByRole('button', {name: 'Prøv lagring igjen', exact: true})).toBeVisible();
+  expect((await read(page)).songs[0].original).toContain('Annen versjon');
+  expect((await read(page)).songs[0].original).not.toContain('Ny tittel');
+});
+test('#180 K13: a setlist stored anew while it is open is not written over by the page', async ({page}) => {
+  await seedSongs(page, [seededSong('hold', 'Hold On', 'standard', 'Am')], []);
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await page.locator('#setlist-list .row-choice').click();
+  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Visning');
+  const [setlist] = (await read(page)).setlists;
+  await replaceStored(page, 'setlists', {...setlist, items: [{id: 'r1', type: 'reminder', text: 'Annen versjon'}]});
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
+  await expect(page.locator('#setlist-status')).toHaveText(
+    'Setlisten er endret i en annen fane. Utkastet er beholdt; åpne setlisten på nytt før videre lagring.',
+  );
+  await expect(page.getByRole('button', {name: 'Prøv lagring igjen', exact: true})).toBeVisible();
+  expect((await read(page)).setlists[0].items.map(item => item.type)).toEqual(['reminder']);
+});

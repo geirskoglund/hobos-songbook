@@ -51,6 +51,10 @@ function setlistDraft(saved: Setlist) {
       if (draft === baseline) draft = setlist;
       baseline = setlist;
     },
+    /** Den lagrede setlisten utkastet startet fra; lagringen skriver ikke over en annen (K13). */
+    get baseline() {
+      return baseline;
+    },
     dirty: () => draft !== baseline,
     snapshot: () => draft,
     markSaved(snapshot: Setlist) {
@@ -118,7 +122,9 @@ export function setlistPage(
     holder: 'setlist',
     status,
     unsaved: 'Kunne ikke lagre. Prøv igjen.',
-    write: async (_draft, snapshot) => ({file: await storage.changeSetlistItems(snapshot.id, () => snapshot.items)}),
+    write: async (draft, snapshot) => ({
+      file: await storage.changeSetlistItems(snapshot.id, () => snapshot.items, draft.baseline),
+    }),
   };
   const saver = createDraftSaver(kind, library, options.files, {
     draft: () => draft,

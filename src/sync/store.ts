@@ -28,6 +28,8 @@ interface ImportsRecord {
   removals?: ImportRemoval[];
 }
 export function syncStorage(open: () => Promise<IDBDatabase>) {
+  /** Lagringene som har tatt inn noe fra Dropbox på enheten; visningen leses på nytt når tallet øker. */
+  let received = 0;
   async function database() {
     try {
       return await open();
@@ -114,7 +116,8 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
       } = {},
     guard: () => boolean = () => true,
   ) {
-    const db = await database();
+    const db = await database(),
+      receives = Object.values(changes).some(value => Array.isArray(value) && value.length);
     return new Promise<void>((resolve, reject) => {
       const tx = db.transaction([...fileFields, 'songbooks', 'personal', 'sync'], 'readwrite'),
         store = tx.objectStore('sync'),
@@ -145,6 +148,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
       };
       tx.oncomplete = () => {
         db.close();
+        if (receives) received++;
         resolve();
       };
       tx.onabort = tx.onerror = () => {
@@ -317,5 +321,16 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
       };
     });
   }
-  return {snapshot, status, commit, session, recoverSessions, transport, placementReceipt, imports, saveImports};
+  return {
+    snapshot,
+    status,
+    commit,
+    received: () => received,
+    session,
+    recoverSessions,
+    transport,
+    placementReceipt,
+    imports,
+    saveImports,
+  };
 }

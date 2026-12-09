@@ -29,21 +29,28 @@ interface SyncedFileNames {
 type StoredSetlist = Omit<Setlist, 'items'> & {items?: SetlistItem[]; songIds?: string[]};
 /**
  * Det lagringen på enheten skiller på mellom filtypene: lageret og feltet for slettingene i synkens
- * endringer (F1 d), lesingen av formatet (F1 b), lagene som hører til elementet og skrives og slettes
- * med det, og hvor synken fører filene enheten har skrevet (F1 d). Bare sanger har et personlig lag
- * (F1 c). Den felles koden for lesing, lagring, synkens lagring og flytting spør beskrivelsen.
+ * endringer (F1 d), lesingen av formatet (F1 b), innholdet et utkast sammenlignes med (K13), lagene
+ * som hører til elementet og skrives og slettes med det, og hvor synken fører filene enheten har
+ * skrevet (F1 d). Bare sanger har et personlig lag (F1 c). Den felles koden for lesing, lagring,
+ * synkens lagring og flytting spør beskrivelsen.
  */
 export const storedKinds = {
   songs: {
     layers: ['personal'],
     remove: 'deleteSongs',
     read: (stored: Song): Song => stored,
+    content: (song: Song) => song.original,
     reservations: (state: SyncedFileNames) => state.reservations,
   },
   setlists: {
     layers: [],
     remove: 'deleteSetlists',
     read: (stored: StoredSetlist): Setlist => readSetlist(stored),
+    content: (setlist: Setlist) =>
+      JSON.stringify([
+        setlist.name,
+        setlist.items.map(item => (item.type === 'song' ? {...item, title: undefined, key: undefined} : item)),
+      ]),
     reservations: (state: SyncedFileNames) => state.setlistReservations,
   },
 } as const satisfies {
@@ -51,6 +58,8 @@ export const storedKinds = {
     layers: readonly string[];
     remove: string;
     read(stored: never): LibraryFiles[K][number];
+    /** Innholdet i filen; tittel og toneart i en setliste er bare enhetens egen kopi. */
+    content(item: never): string;
     reservations(state: SyncedFileNames): Record<string, {path: string}> | undefined;
   };
 };
@@ -84,6 +93,11 @@ interface FileWrite<T> {
       all: T[];
       layers: Record<string, unknown>;
       put(layer: string, value: unknown): void;
+      /**
+       * Den lagrede filen er en annen enn `baseline`, den skjermbildet startet fra, eller finnes ikke:
+       * utkastet skal ikke skrives over den (K13).
+       */
+      replaced(baseline: T): boolean;
     },
   ): T | null | undefined;
 }
@@ -298,7 +312,8 @@ export function songStorage(namespace: string) {
     id: string | null,
     write: FileWrite<T>,
   ): Promise<T[]> {
-    const layers = storedKinds[field].layers;
+    const kind = storedKinds[field],
+      layers = kind.layers;
     const db = await open();
     return new Promise((resolve, reject) => {
       let problem: Error = new Error(write.problem);
@@ -322,11 +337,13 @@ export function songStorage(namespace: string) {
           try {
             if (book && !book.result) refuse(new MissingSongbookError());
             const puts: [string, unknown][] = [];
+            const content = (item: T) => kind.content(kind.read(item as never) as never);
             const context = {
               refuse,
               all: (items?.result ?? []) as T[],
               layers: Object.fromEntries(stored.map(([layer, request]) => [layer, request.result])),
               put: (layer: string, value: unknown) => void puts.push([layer, value]),
+              replaced: (baseline: T) => !current?.result || content(current.result as T) !== content(baseline),
             };
             const targets: (T | undefined)[] = id === null ? context.all : [current!.result as T | undefined];
             let removed = false;
@@ -394,13 +411,22 @@ export function songStorage(namespace: string) {
   }
   /**
    * Endrer setlistens elementer og lagrer dem med en gang (#119 F05), gjennom den felles lagringen.
-   * Eldre `songIds` erstattes av elementene; andre felt beholdes.
+   * Eldre `songIds` erstattes av elementene; andre felt beholdes. Lagringen avvises når den lagrede
+   * setlisten er en annen enn `baseline`, den skjermbildet startet fra, som for en sang (K13).
    */
-  async function changeSetlistItems(id: string, change: (items: SetlistItem[]) => SetlistItem[]): Promise<Setlist> {
+  async function changeSetlistItems(
+    id: string,
+    change: (items: SetlistItem[]) => SetlistItem[],
+    baseline: Setlist,
+  ): Promise<Setlist> {
     const [saved] = await writeFile<StoredSetlist>('setlists', id, {
       problem: 'Kunne ikke lagre setlisten. Prøv igjen; endringen er beholdt.',
-      next(current, {refuse}) {
+      next(current, {refuse, replaced}) {
         if (!current) refuse('Setlisten finnes ikke lenger. Gå tilbake til oversikten.');
+        if (replaced(baseline))
+          refuse(
+            'Setlisten er endret i en annen fane. Utkastet er beholdt; åpne setlisten på nytt før videre lagring.',
+          );
         const next = readSetlist(current!);
         next.items = change(next.items);
         return next;
@@ -649,7 +675,7 @@ export function songStorage(namespace: string) {
       await writeFile<Song>('songs', song.id, {
         problem: 'Kunne ikke lagre sangen og personlige endringer. Prøv igjen; utkastet er beholdt.',
         ...(baseline ? {} : {songbookId: song.songbookId}),
-        next(current, {refuse, layers, put}) {
+        next(current, {refuse, layers, put, replaced}) {
           const stored = layers.personal as SongPersonal | undefined;
           const personal = cleanPersonal(stored ?? {songId: song.id, chorus: {}});
           const projected = current ? reconcilePersonal(current, song, personal) : personal;
@@ -660,13 +686,13 @@ export function songStorage(namespace: string) {
             result = song;
           } else if (baseline.original !== song.original) {
             if (current && importedSong(current)) refuse(readOnlyImport);
-            if (!current || current.original !== baseline.original)
+            if (replaced(baseline))
               refuse(
                 'Originalen er endret i en annen fane. Utkastet er beholdt; åpne sangen på nytt før videre lagring.',
               );
             if (!song.title.trim()) refuse('Skriv en tittel før sangen lagres.');
             result = {...current!, original: song.original, title: song.title, key: song.key};
-          } else if (change && (!current || current.original !== baseline.original)) {
+          } else if (change && replaced(baseline)) {
             refuse('Originalen er endret i en annen fane. Personutkastet er beholdt; åpne sangen på nytt.');
           }
           if (change || current?.original !== song.original || JSON.stringify(personal) !== JSON.stringify(stored))

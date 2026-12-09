@@ -205,6 +205,9 @@ export function syncController(
     const previousFailure = error,
       previousEntry = errorEntry;
     let completed = false;
+    const received = syncStore.received(),
+      /** Kjøringen har tatt inn noe fra Dropbox, også en automatisk kjøring med et valg i konfliktdialogen. */
+      fetched = () => syncStore.received() !== received;
     activeManual = wasManual;
     activeEpoch = ticket;
     requestedManual = false;
@@ -274,7 +277,8 @@ export function syncController(
         await refreshImports(user.id, ticket);
         timing.phase('importliste');
       }
-      if (wasManual) {
+      // Sanger og setlister vises slik de er lagret etter hver kjøring som har hentet noe (K13).
+      if (wasManual || fetched()) {
         timing.phase('visning');
         await hooks.downloaded();
         await refresh();
@@ -292,6 +296,7 @@ export function syncController(
           clearFailure();
       } else failed(cause);
       try {
+        if (fetched()) await hooks.downloaded();
         await refresh();
       } catch {
         /* Keep the actual failure visible. */
