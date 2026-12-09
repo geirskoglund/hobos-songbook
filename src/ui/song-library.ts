@@ -28,6 +28,8 @@ export function startSongLibrary(
     filterChanged: () => void;
     open: (song: Song) => void;
     importing: () => boolean;
+    /** Sangsiden er i ferd med å opprette en sang eller gå ut. */
+    blocked: () => boolean;
     add: (action: 'create' | 'import') => void;
     reload: () => void;
     /** Bokvalget D10 med forslaget som startverdi. */
@@ -186,6 +188,16 @@ export function startSongLibrary(
     options.chooseTarget(title, opener, suggested(), accepted, cancelled);
   }
   /**
+   * Opprett, Importer og Ny setliste: ikke mens en sang opprettes, sangsiden går ut eller en import
+   * pågår. Biblioteket leses på nytt før bokvalget, så forslaget og bøkene er de gjeldende. Felles for
+   * sanger og setlister (#180).
+   */
+  async function chooseNew(title: string, opener: HTMLElement, accepted: (id: string) => void) {
+    if (options.blocked() || options.importing()) return;
+    if (!(await refresh())) return;
+    chooseBook(title, opener, accepted);
+  }
+  /**
    * Lagrer en ny sang eller setliste i sangboken brukeren valgte, og husker boken. Er boken slettet i
    * mellomtiden, åpnes bokvalget igjen med forslaget, og lagringen prøves i boken brukeren velger.
    * Svarer null når brukeren avbryter, og kaster feilen fra lagringen når sangbøkene ikke kan leses.
@@ -226,7 +238,7 @@ export function startSongLibrary(
     /** Alle lokale sanger og sangbøker, uansett filter. */
     songs: () => files.songs as readonly Song[],
     localBooks: () => songbooks as readonly Songbook[],
-    chooseBook,
+    chooseNew,
     saveInBook,
     /** Setlistene slik de sist ble lest; ingen når lesingen mislyktes eller ikke er gjort. */
     setlists: () => (ready ? (files.setlists as readonly Setlist[]) : undefined),

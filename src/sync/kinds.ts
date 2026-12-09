@@ -198,6 +198,11 @@ export interface FileKind {
   forgetOwn?(state: SyncState, id: string): void;
   /** Glemmer det bare sanger har når elementet er slettet (#179): originalen og kopien fra valget «kopi». */
   forgetDeleted?(state: SyncState, id: string): void;
+  /**
+   * Elementet med ID-ene i innholdet oversatt med `id` (F1 b): sangreferansene i en setliste. Elementets
+   * egen ID og sangbok oversetter den felles koden.
+   */
+  references(item: object, id: (field: 'songs', id: string) => string): object;
   /** Planen og lagringen (#176). */
   plan: PlanHooks;
 }
@@ -251,6 +256,7 @@ export const songKind: FileKind = {
     delete state.originals?.[id];
     delete state.reservations[`copy:${id}`];
   },
+  references: item => item,
   // Read when used: the plan and the kinds import each other.
   get plan() {
     return songPlan;
@@ -303,6 +309,15 @@ const setlistKind: FileKind = {
   imported: false,
   identify: setlistFileId,
   adopt: async (_, link) => link,
+  references: (item, id) => {
+    const setlist = item as {items: {type: string; songId?: string}[]};
+    return {
+      ...setlist,
+      items: setlist.items.map(entry =>
+        entry.type === 'song' ? {...entry, songId: id('songs', entry.songId!)} : entry,
+      ),
+    };
+  },
   get plan() {
     return setlistPlan;
   },

@@ -9,6 +9,7 @@ import {
   importListChecked,
   tool,
   fillValue,
+  beginCreate,
 } from './song-helpers.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 const url = '/hobos-songbook/test/';
@@ -2584,3 +2585,50 @@ for (const [kind, prepare] of Object.entries(fetchedWhileOpen))
     await rows.first().click();
     await expect(title).toHaveText('Fra Dropbox');
   });
+
+// #180 7: a new file is open in the edit session from its first save, as a new song is. The same
+// scenario is run for a song and a setlist.
+const newFiles = {
+  song: {
+    async create(page) {
+      await beginCreate(page);
+      await page.locator('#original-text').fill('{title: Ny}\nOrd');
+      await page
+        .getByRole('dialog', {name: 'Råtekst', exact: true})
+        .getByRole('button', {name: 'Lagre', exact: true})
+        .click();
+      await expect(page.locator('.raw-editor')).toHaveCount(0);
+      await expect.poll(async () => (await savedSongs(page)).length).toBe(1);
+    },
+    leave: page => goSongs(page),
+  },
+  setlist: {
+    async create(page) {
+      await goSetlists(page);
+      await chooseBook(page);
+      await page.getByLabel('Navn', {exact: true}).fill('Ny');
+      await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+      await expect(page.locator('#page-title')).toHaveText('Ny');
+      await expect.poll(async () => (await read(page)).setlists.length).toBe(1);
+    },
+    leave: page => page.locator('#back').click(),
+  },
+};
+for (const [kind, {create, leave}] of Object.entries(newFiles)) {
+  test(`#180 7: a new ${kind} is not uploaded while it is open after its first save, and is uploaded when the user leaves it`, async ({
+    page,
+    context,
+  }) => {
+    const mock = await dropboxMock(context);
+    await page.goto(url);
+    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+    const uploads = () => mock.calls.filter(call => call.endpoint.includes('/upload')).length,
+      before = uploads();
+    await create(page);
+    await otherChange(page);
+    await page.waitForTimeout(500);
+    expect(uploads()).toBe(before);
+    await leave(page);
+    await expect.poll(uploads).toBeGreaterThan(before);
+  });
+}

@@ -10,8 +10,6 @@ export function startSongImport(
   storage: ReturnType<typeof songStorage>,
   library: SongLibrary,
   options: {
-    /** Sangsiden er i ferd med å opprette en sang eller gå ut. */
-    blocked: () => boolean;
     create: (songbookId: string) => void;
     imported: () => Promise<void>;
     resume: () => void;
@@ -21,9 +19,7 @@ export function startSongImport(
   let importing = false,
     importBook: string | null = null;
   async function choose(action: 'create' | 'import') {
-    if (options.blocked() || importing) return;
-    if (!(await library.refresh())) return;
-    library.chooseBook(action === 'create' ? 'Opprett i sangbok' : 'Importer i sangbok', library.addButton, id => {
+    await library.chooseNew(action === 'create' ? 'Opprett i sangbok' : 'Importer i sangbok', library.addButton, id => {
       if (action === 'create') options.create(id);
       else {
         importBook = id;

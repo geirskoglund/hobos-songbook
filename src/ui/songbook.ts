@@ -49,6 +49,7 @@ export function startSongbook() {
     },
     open: song => void songPage.open(song),
     importing: () => importer.importing(),
+    blocked: () => songPage.blocked(),
     add: action => void importer.choose(action),
     reload: () => void load(),
     chooseTarget: (...choice) => bookManager.chooseTarget(...choice),
@@ -70,7 +71,7 @@ export function startSongbook() {
     details: library.details,
     localBooks: library.localBooks,
     bookName: id => bookManager.bookName(id),
-    chooseBook: library.chooseBook,
+    chooseNew: library.chooseNew,
     saveInBook: library.saveInBook,
     show: item => showEntry(item),
     entry: item => entryPage.show(item),
@@ -155,7 +156,6 @@ export function startSongbook() {
   files.page(setlists.file);
   files.page(songPage.file);
   const importer = startSongImport(storage, library, {
-    blocked: songPage.blocked,
     create: id => void songPage.create(id),
     imported: () => navigate('library'),
     resume: () => cloud.resume(),
@@ -209,7 +209,7 @@ export function startSongbook() {
     }
     const left = await songPage.close(
       async () => {
-        setlists.reset();
+        await setlists.reset();
         entryPage.clear();
         showPage(page);
         // Sanger og Setlister leser biblioteket på nytt, sanger og setlister sammen (#180).

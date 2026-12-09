@@ -1183,6 +1183,31 @@ for (const [kind, flow] of Object.entries(kinds))
     ]);
   });
 
+for (const [kind, flow] of Object.entries(kinds))
+  test(`#180 7: the book choice for a new ${kind} reads the library again first, so a book added elsewhere on the device is offered`, async ({
+    page,
+  }) => {
+    await seed(page, false);
+    await flow.go(page);
+    await page.evaluate(
+      () =>
+        new Promise(resolve => {
+          const request = indexedDB.open('hobos-songbook-test');
+          request.onsuccess = () => {
+            const tx = request.result.transaction('songbooks', 'readwrite');
+            tx.objectStore('songbooks').put({id: 'later', name: 'Senere bok'});
+            tx.oncomplete = () => {
+              request.result.close();
+              resolve();
+            };
+          };
+        }),
+    );
+    const step = await flow.open(page);
+    await step.getByRole('button', {name: /^Sangbok:/}).click();
+    await expect(page.getByRole('option', {name: 'Senere bok', exact: true})).toBeVisible();
+  });
+
 test('#180 7: the last used book is shared: a song saved in Band is suggested for a new setlist, and the other way', async ({
   page,
 }) => {

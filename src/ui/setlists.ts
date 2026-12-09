@@ -31,8 +31,8 @@ export function startSetlists(
     localBooks: () => readonly Songbook[];
     /** Navnet på en lokal sangbok. */
     bookName: (id: string) => string | undefined;
-    /** Bokvalget for en ny setliste, med forslaget som for en ny sang (D23). */
-    chooseBook: (title: string, opener: HTMLElement, accepted: (id: string) => void) => void;
+    /** Bokvalget for en ny setliste, med steget før og forslaget som for en ny sang (D23, #180). */
+    chooseNew: (title: string, opener: HTMLElement, accepted: (id: string) => void) => Promise<void>;
     /** Lagrer en ny setliste i valgt sangbok som en ny sang, med bokvalget igjen hvis boken er slettet. */
     saveInBook: <T>(
       songbookId: string,
@@ -73,9 +73,9 @@ export function startSetlists(
   let drawn = '';
   let writing: Promise<void> | undefined, nameEditor: ReturnType<typeof nameDialog> | undefined;
   const filter = songbookFilter('setlist-songbook-filter', 'setlists', options.books, options.selected, options.select);
-  const add = floatingAction('Ny setliste', () =>
-    options.chooseBook('Opprett i sangbok', add, id => edit(add, undefined, id)),
-  );
+  const add = floatingAction('Ny setliste', () => {
+    void options.chooseNew('Opprett i sangbok', add, id => edit(add, undefined, id));
+  });
   const detail = setlistPage(storage, {
     songs: options.songs,
     details: options.details,
@@ -248,15 +248,25 @@ export function startSetlists(
   /**
    * Oppretter setlisten i valgt sangbok som en ny sang. Er boken slettet etter bokvalget, åpnes
    * bokvalget igjen over navnedialogen med navnet beholdt. Avbryt der lar navnedialogen vise feilen.
+   * Som en ny sang åpnes setlisten i redigeringsøkten før første lagring, så synken venter fra den
+   * lagres til brukeren går ut av den (#180). Lagres den ikke, avsluttes økten.
    */
   async function create(id: string, name: string, songbookId: string): Promise<Setlist> {
-    const saved = await options.saveInBook(
-      songbookId,
-      () => query('setlist-name'),
-      book => storage.createSetlist(id, name, book),
-    );
-    if (!saved) throw new MissingSongbookError();
-    return saved;
+    const files = options.files();
+    await files.open('setlist', id, true);
+    try {
+      const saved = await options.saveInBook(
+        songbookId,
+        () => query('setlist-name'),
+        book => storage.createSetlist(id, name, book),
+      );
+      if (!saved) throw new MissingSongbookError();
+      await files.changed('setlist');
+      return saved;
+    } catch (cause) {
+      await files.close('setlist');
+      throw cause;
+    }
   }
   function remove(opener: HTMLElement, item: Setlist) {
     const box = dialogFrame('Slett setliste', 'name-dialog');
@@ -338,20 +348,21 @@ export function startSetlists(
       showPage('setlist');
       if (shown) detail.mark(shown);
     },
-    reset: () => {
+    /** Går ut av setlisten uten å vise oversikten; som for en sang venter utgangen på at økten lukkes. */
+    reset: async () => {
       playing = undefined;
       setSetlistPlay(false);
-      detail.close();
       selected = undefined;
       returnView = undefined;
+      await detail.close();
     },
     /** Tilbake fra setlisten; synken venter til oversikten vises, som når brukeren går ut av en sang. */
     back: () =>
       options.files().leave(async () => {
-        detail.close();
         const view = returnView;
         selected = undefined;
         returnView = undefined;
+        await detail.close();
         if (view) {
           await restoreUpdateView(view, () => currentPage() === 'setlists');
           focusUpdateView(view);
@@ -399,7 +410,8 @@ export function startSetlists(
       forget(view) {
         playing = undefined;
         setSetlistPlay(false);
-        detail.close();
+        // Filen ble ikke åpnet igjen, så det er ingen økt å vente på.
+        void detail.close();
         selected = undefined;
         returnView = undefined;
         delete view.setlistId;

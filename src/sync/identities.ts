@@ -257,31 +257,34 @@ export function syncIdentities(source: SyncSnapshot) {
     }
     return changed;
   }
+  /**
+   * Endringene til enheten med lokale ID-er. Filene og slettingene av dem går gjennom filtypene med den
+   * samme koden; beskrivelsen oversetter ID-ene i innholdet (F1 b).
+   */
   function restore(changes: Changes = {}): Changes {
     const songId = (id: string) => localId('songs', id),
-      bookId = (id: string) => localId('books', id),
-      setlistId = (id: string) => localId('setlists', id);
-    return {
+      bookId = (id: string) => localId('books', id);
+    const result: Changes = {
       ...changes,
       ...(changes.books ? {books: changes.books.map(book => ({...book, id: bookId(book.id)}))} : {}),
-      ...(changes.songs
-        ? {songs: changes.songs.map(song => ({...song, id: songId(song.id), songbookId: bookId(song.songbookId)}))}
-        : {}),
       ...(changes.personal ? {personal: changes.personal.map(value => personal(value, songId))} : {}),
-      ...(changes.setlists
-        ? {
-            setlists: changes.setlists.map(setlist => ({
-              ...setlist,
-              id: setlistId(setlist.id),
-              songbookId: bookId(setlist.songbookId),
-              items: setlist.items.map(item => (item.type === 'song' ? {...item, songId: songId(item.songId)} : item)),
-            })),
-          }
-        : {}),
-      ...(changes.deleteSetlists ? {deleteSetlists: changes.deleteSetlists.map(setlistId)} : {}),
       ...(changes.deleteBooks ? {deleteBooks: changes.deleteBooks.map(bookId)} : {}),
-      ...(changes.deleteSongs ? {deleteSongs: changes.deleteSongs.map(songId)} : {}),
     };
+    const files = result as Record<string, {id: string; songbookId: string}[] | string[] | undefined>;
+    for (const kind of fileKinds) {
+      const items = changes[kind.field] as {id: string; songbookId: string}[] | undefined,
+        removed = changes[kind.removeField];
+      if (items)
+        files[kind.field] = items.map(
+          item =>
+            kind.references(
+              {...item, id: localId(kind.field, item.id), songbookId: bookId(item.songbookId)},
+              (field, id) => localId(field, id),
+            ) as {id: string; songbookId: string},
+        );
+      if (removed) files[kind.removeField] = removed.map(id => localId(kind.field, id));
+    }
+    return result;
   }
   return {project, books, songs, reconcile, restore, emptySeed, wireId, localId};
 }

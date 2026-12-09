@@ -425,17 +425,18 @@ export function setlistPage(
       current = setlist;
       redraw();
     },
-    close() {
-      // Feilen ved lagring av synkpausen er vist da setlisten ble åpnet; økten avsluttes uansett.
-      void options
-        .files()
-        .close('setlist')
-        .catch(() => {});
+    /**
+     * Går ut av setlisten som brukeren går ut av en sang: en pågående lagring fullføres, og utgangen
+     * venter på at økten lukkes (#180).
+     */
+    async close() {
+      await writing?.catch(() => undefined);
       current = undefined;
       setPageTitle('setlist', undefined);
       editing = false;
       mode.hidden = true;
       list.replaceChildren();
+      await options.files().close('setlist');
     },
     dirty: () => Boolean(writing),
     settled: async () => {
