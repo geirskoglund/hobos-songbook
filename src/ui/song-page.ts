@@ -163,7 +163,7 @@ export function startSongPage(
     }
   }
   async function beginNewSong(songbookId: string) {
-    if (creating || leaving) return;
+    if (blocked()) return;
     creating = true;
     nav.close(false);
     try {
@@ -294,38 +294,26 @@ export function startSongPage(
     saver.reset();
     await files.close('song');
   }
+  /** En ny sang opprettes, sangen skifter til Visning, eller brukeren går ut av en fil. */
+  const blocked = () => creating || leaving || files.leaving();
   return {
     editButton: editMenu,
     activeId: () => active?.id ?? null,
     editing: () => editing,
-    /** En ny sang opprettes, eller sangen er i ferd med å lukkes. */
-    blocked: () => creating || leaving,
-    /** Sangen lukkes, eller den skifter mellom Visning og Rediger. */
-    switching: () => leaving || switchingMode,
+    blocked,
+    /** Brukeren går ut av en fil, eller sangen skifter mellom Visning og Rediger. */
+    switching: () => leaving || switchingMode || files.leaving(),
     dirty,
     open: (song: Song) => openSong(song),
     create: beginNewSong,
-    /**
-     * Lukker sangen etter å ha avklart ulagrede endringer, og kjører `then` mens sangsiden fortsatt
-     * regnes som opptatt. `cleared` kjøres straks brukeren har godtatt å gå ut. Gir false hvis brukeren ble.
-     */
-    close(then: () => Promise<void> | void, cleared = () => {}): Promise<boolean> {
-      return files.leave(async () => {
-        leaving = true;
-        try {
-          if (session && !(await saver.leave())) return false;
-          editing = undefined;
-          cleared();
-          await resetSong();
-          await then();
-          return true;
-        } finally {
-          leaving = false;
-        }
-      });
-    },
-    /** Sangsiden i den felles økten: ulagret-vernet og gjenopprettingen etter en oppdatering (#180). */
+    /** Sangsiden i den felles økten: utgangen, ulagret-vernet og gjenopprettingen etter en oppdatering (#180). */
     file: {
+      holder: kind.holder,
+      leave: async () => !session || (await saver.leave()),
+      async close() {
+        editing = undefined;
+        await resetSong();
+      },
       file: view => view.songId,
       dirty,
       /** Avslutter lagring og refrengvalg før appen lastes på nytt. */

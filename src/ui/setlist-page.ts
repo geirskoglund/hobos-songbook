@@ -401,15 +401,6 @@ export function setlistPage(
     await saver.flush();
   }
 
-  /**
-   * Før brukeren går ut av setlisten, som for en sang: lagringen fullføres, og er noe fortsatt
-   * ulagret, spør appen om det skal lagres. Gir false hvis brukeren blir.
-   */
-  async function leave() {
-    if (draft && !(await saver.leave())) return false;
-    draft = undefined;
-    return true;
-  }
   return {
     modeButton: mode,
     /** F02: en tom setliste åpner i Rediger, en med innhold i Visning. */
@@ -456,20 +447,19 @@ export function setlistPage(
       redraw();
     },
     /**
-     * Går ut av setlisten som brukeren går ut av en sang: lagringen fullføres, og er noe fortsatt
-     * ulagret, spør appen om det skal lagres. Utgangen venter på at økten lukkes (#180). Gir false
-     * hvis brukeren blir.
+     * Før brukeren går ut av setlisten, som for en sang: lagringen fullføres, og er noe fortsatt
+     * ulagret, spør appen om det skal lagres. Gir false hvis brukeren blir.
      */
-    leave,
-    async close(): Promise<boolean> {
-      if (!(await leave())) return false;
+    leave: async () => !draft || (await saver.leave()),
+    /** Lukker setlisten; utgangen venter på at økten lukkes (#180). */
+    async close() {
+      draft = undefined;
       saver.reset();
       setPageTitle('setlist', undefined);
       editing = false;
       mode.hidden = true;
       list.replaceChildren();
       await options.files().close('setlist');
-      return true;
     },
     dirty: () => Boolean(draft?.dirty() || saver.pending()),
     settled: () => saver.settle(),

@@ -6,6 +6,15 @@ import type {OpenView, UpdateView} from './update-view.ts';
  * siden: hva som er ulagret der, hvordan visningen beskrives, og hvordan den vises igjen.
  */
 export interface FilePage {
+  /** Navnet siden åpner filen under i økten. */
+  holder: string;
+  /**
+   * Før brukeren går ut av filen: lagringen fullføres, og er noe fortsatt ulagret, spør appen om det
+   * skal lagres. Gir false hvis brukeren blir.
+   */
+  leave(): Promise<boolean>;
+  /** Lukker filen etter at brukeren har godtatt å gå ut. */
+  close(): Promise<void>;
   /** Filen siden hadde åpen i en lagret visning. */
   file(view: UpdateView): string | null | undefined;
   /** Siden har noe som ikke er lagret. */
@@ -98,18 +107,31 @@ export function openFiles(cloud: Pick<ReturnType<typeof syncController>, 'begin'
       await cloud.end(wasEdited);
     },
     /**
-     * Går ut av siden: synken venter mens `work` lukker filen og viser neste side, og fortsetter
-     * når utgangen er ferdig.
+     * Går ut av filene, sang eller setliste, gjennom den samme veien: sidene til `holders` (`all`:
+     * alle sidene) avklarer ulagrede endringer, øverst først, og lukker filene; så viser `work` neste
+     * side. `cleared` kjøres straks brukeren har godtatt å gå ut. Fra første linje venter synken, og
+     * ny navigering avvises (`leaving`), til utgangen er ferdig. Gir false hvis brukeren ble.
      */
-    async leave<T>(work: () => Promise<T>): Promise<T> {
+    async leave(
+      holders: readonly string[] | 'all',
+      work: () => Promise<void> | void,
+      cleared = () => {},
+    ): Promise<boolean> {
       leaving++;
       try {
-        return await work();
+        const exiting = pages.filter(page => holders === 'all' || holders.includes(page.holder)).reverse();
+        for (const page of exiting) if (!(await page.leave())) return false;
+        cleared();
+        for (const page of exiting) await page.close();
+        await work();
+        return true;
       } finally {
         leaving--;
         cloud.resume();
       }
     },
+    /** Brukeren går ut av en fil; navigering avvises til utgangen er ferdig. */
+    leaving: () => leaving > 0,
     /** En fil er åpen, eller brukeren går ut av en side; synken venter da. */
     busy: () => open.size > 0 || leaving > 0,
     /** Filen som vises, sang eller setliste. */

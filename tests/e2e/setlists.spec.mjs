@@ -2217,6 +2217,30 @@ for (const [kind, {edit, changed, mode, leave}] of Object.entries(kinds)) {
     await expect.poll(() => changed(file())).toBe(true);
   });
 
+  test(`#180 1: two navigations straight after each other from an open ${kind} end on the first, and the second page is never shown`, async ({
+    page,
+  }) => {
+    await page.goto(url);
+    if (kind === 'song') await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
+    else {
+      await goSetlists(page);
+      await create(page, 'Øving');
+      await page.locator('#setlist-list .row-choice').first().click();
+      await expect(page.locator('#setlist')).toBeVisible();
+    }
+    // The second choice comes while the first is leaving the file, as when access is lost during Publisering.
+    await page.evaluate(() => {
+      window.shownPages = [];
+      new MutationObserver(() =>
+        window.shownPages.push(...[...document.querySelectorAll('main > section:not([hidden])')].map(page => page.id)),
+      ).observe(document.querySelector('main'), {subtree: true, attributes: true, attributeFilter: ['hidden']});
+      for (const page of ['sync', 'library']) document.querySelector(`#main-menu [data-destination=${page}]`).click();
+    });
+    await expect(page.locator('#sync')).toBeVisible();
+    await expect(page.locator('#library')).toBeHidden();
+    expect(await page.evaluate(() => window.shownPages)).not.toContain('library');
+  });
+
   test(`#180 2: an edit of a ${kind} interrupted by a reload is not uploaded automatically, and waits for Synkroniser`, async ({
     page,
     context,

@@ -106,7 +106,7 @@ export function startSongbook() {
       .then(async () => {
         const next = showingFromSetlist() ? setlists.neighbour(direction) : undefined;
         if (next && !songPage.switching())
-          await slideSetlist(direction, async () => void (await songPage.close(() => setlists.play(next))));
+          await slideSetlist(direction, async () => void (await files.leave(['song'], () => setlists.play(next))));
       })
       .catch(reportError);
   }
@@ -206,10 +206,10 @@ export function startSongbook() {
       if (page === 'publication') void publication.open();
       return;
     }
-    if (!(await setlists.leave())) return;
-    const left = await songPage.close(
+    // Sang og setliste: brukeren går ut av de åpne filene gjennom den felles utgangen (#180).
+    const left = await files.leave(
+      'all',
       async () => {
-        await setlists.reset();
         entryPage.clear();
         showPage(page);
         // Sanger og Setlister leser biblioteket på nytt, sanger og setlister sammen (#180).
@@ -280,13 +280,13 @@ export function startSongbook() {
     if (songPage.switching()) return;
     // #119 F28: fra et element i setlisten går Tilbake til setlisten.
     if (setlists.playing() !== undefined) {
-      await songPage.close(() => {
+      await files.leave(['song'], () => {
         entryPage.clear();
         setlists.returnToList();
       });
       return;
     }
-    await songPage.close(async () => {
+    await files.leave(['song'], async () => {
       showPage('library');
       await library.refresh();
       byId('library-title').focus({preventScroll: true});

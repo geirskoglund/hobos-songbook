@@ -346,23 +346,10 @@ export function startSetlists(
       showPage('setlist');
       if (shown) detail.mark(shown);
     },
-    /** Før brukeren går ut av en åpen setliste, som for en sang; false hvis brukeren blir. */
-    leave: () => detail.leave(),
-    /** Går ut av setlisten uten å vise oversikten; som for en sang venter utgangen på at økten lukkes. */
-    reset: async () => {
-      playing = undefined;
-      setSetlistPlay(false);
-      selected = undefined;
-      returnView = undefined;
-      await detail.close();
-    },
-    /** Tilbake fra setlisten; synken venter til oversikten vises, som når brukeren går ut av en sang. */
-    back: () =>
-      options.files().leave(async () => {
-        const view = returnView;
-        if (!(await detail.close())) return;
-        selected = undefined;
-        returnView = undefined;
+    /** Tilbake fra setlisten: brukeren går ut av den som av en sang, og oversikten vises. */
+    back: async () => {
+      const view = returnView;
+      await options.files().leave(['setlist'], async () => {
         if (view) {
           await restoreUpdateView(view, () => currentPage() === 'setlists');
           focusUpdateView(view);
@@ -370,9 +357,20 @@ export function startSetlists(
           showPage('setlists');
           query('setlists-title').focus({preventScroll: true});
         }
-      }),
-    /** Setlistesiden i den felles økten: ulagret-vernet og gjenopprettingen etter en oppdatering (#180). */
+      });
+    },
+    /** Setlistesiden i den felles økten: utgangen, ulagret-vernet og gjenopprettingen etter en oppdatering (#180). */
     file: {
+      holder: 'setlist',
+      leave: () => detail.leave(),
+      /** Lukker setlisten uten å vise oversikten; som for en sang venter utgangen på at økten lukkes. */
+      async close() {
+        playing = undefined;
+        setSetlistPlay(false);
+        selected = undefined;
+        returnView = undefined;
+        await detail.close();
+      },
       file: view => view.setlistId,
       dirty: () => Boolean(nameEditor?.dirty() || writing || detail.dirty()),
       settle: async () => {
