@@ -398,7 +398,7 @@ export function songStorage(namespace: string) {
    */
   async function changeSetlistItems(id: string, change: (items: SetlistItem[]) => SetlistItem[]): Promise<Setlist> {
     const [saved] = await writeFile<StoredSetlist>('setlists', id, {
-      problem: 'Kunne ikke lagre setlisten. Prøv igjen; setlisten er uendret.',
+      problem: 'Kunne ikke lagre setlisten. Prøv igjen; endringen er beholdt.',
       next(current, {refuse}) {
         if (!current) refuse('Setlisten finnes ikke lenger. Gå tilbake til oversikten.');
         const next = readSetlist(current!);

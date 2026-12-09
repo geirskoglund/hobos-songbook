@@ -2691,7 +2691,9 @@ test('#180 5: a setlist whose save fails keeps the change, and Prøv lagring igj
   await failNextWrite(page, 'setlists');
   await page.locator('#setlist-items .row-menu').first().click();
   await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
-  await expect(page.locator('#setlist-status')).toContainText('Kunne ikke lagre');
+  await expect(page.locator('#setlist-status')).toHaveText(
+    'Kunne ikke lagre setlisten. Prøv igjen; endringen er beholdt.',
+  );
   await expect(rows).toHaveText(['Hold On']);
   expect((await read(page)).setlists[0].items.map(item => item.songId)).toEqual(['ola', 'hold']);
   await page.getByRole('button', {name: 'Prøv lagring igjen', exact: true}).click();
