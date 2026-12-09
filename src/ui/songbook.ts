@@ -70,6 +70,7 @@ export function startSongbook() {
     chooseBook: library.chooseBook,
     saveInBook: library.saveInBook,
     show: item => showEntry(item),
+    entry: item => entryPage.show(item),
     files: () => files,
     setlists: library.setlists,
     readError: library.setlistsError,
@@ -108,8 +109,8 @@ export function startSongbook() {
   }
   setlistSwipe({active: showingFromSetlist, step});
   let pendingUpdateView = takeUpdateView(__APP_ENV__.namespace);
-  /** Filen, sang eller setliste, som var åpen før oppdateringen. */
-  const restoredId = pendingUpdateView?.songId ?? pendingUpdateView?.setlistId ?? null;
+  /** Filen, sang eller setliste, som vises igjen etter oppdateringen. */
+  let restoredId: string | null = null;
   const originalScrollRestoration = history.scrollRestoration;
   const app = byId('app');
   if (pendingUpdateView) {
@@ -146,9 +147,10 @@ export function startSongbook() {
   window.addEventListener('online', cloud.online);
   window.addEventListener('offline', cloud.offline);
   window.addEventListener('storage', event => cloud.storageChanged(event.key));
-  const songPage = startSongPage(storage, library, files, nav, {
-    settingsRestored: view => (settingsReturn = view),
-  });
+  const songPage = startSongPage(storage, library, files, nav);
+  // Setlistesiden før sangsiden: en sang som vises fra setlisten, åpnes over den.
+  files.page(setlists.file);
+  files.page(songPage.file);
   const importer = startSongImport(storage, library, {
     blocked: songPage.blocked,
     create: id => void songPage.create(id),
@@ -190,14 +192,7 @@ export function startSongbook() {
     if (songPage.blocked()) return;
     if (page === 'publication' && !cloud.account()) return;
     if (page === 'settings') {
-      if (currentPage() !== 'settings')
-        settingsReturn = captureView(
-          songPage.activeId(),
-          document.activeElement?.id ?? null,
-          songPage.editing(),
-          undefined,
-          setlists.context(),
-        );
+      if (currentPage() !== 'settings') settingsReturn = captureView(document.activeElement?.id ?? null, files.view());
       showPage(page, Boolean(settingsReturn));
       songPage.editButton.hidden = true;
       byId('settings-heading').focus({preventScroll: true});
@@ -227,7 +222,7 @@ export function startSongbook() {
   }
   startDisplaySettings();
   window.addEventListener('beforeunload', event => {
-    if (songPage.dirty() || setlists.dirty() || bookManager.dirty()) {
+    if (files.dirty() || bookManager.dirty()) {
       event.preventDefault();
       event.returnValue = '';
     }
@@ -238,15 +233,7 @@ export function startSongbook() {
     pendingUpdateView = null;
     try {
       if (!(await library.refresh())) return;
-      if (resume?.songId) {
-        const song = library.find(resume.songId);
-        // #124: en sang som vises fra setlisten, beholder setlisten bak seg.
-        if (song && resume.setlistItemId && (!setlists.restore(resume) || !setlists.playing())) {
-          setlists.reset();
-          delete resume.setlistItemId;
-        }
-        if (song) await songPage.open(song, resume);
-      } else if (resume) {
+      if (resume) {
         if (!cloud.account()) {
           if (resume.page === 'publication') resume.page = 'library';
           if (resume.settingsReturn?.page === 'publication') resume.settingsReturn = undefined;
@@ -258,24 +245,9 @@ export function startSongbook() {
             return;
           }
         }
-        if (
-          ['setlists', 'setlist', 'setlist-entry'].includes(resume.page ?? '') ||
-          resume.setlistId ||
-          resume.settingsReturn?.page === 'setlists'
-        ) {
-          if (!setlists.restore(resume)) {
-            showPage('setlists');
-            return;
-          }
-        }
-        // #124: elementsiden vises igjen med elementet som ble vist før oppdateringen.
-        for (const view of [resume, resume.settingsReturn])
-          if (view?.page === 'setlist-entry') {
-            const item = setlists.playing();
-            if (item) entryPage.show(item);
-            else view.page = resume.setlistId ? 'setlist' : 'setlists';
-          }
-        await restoreUpdateView(resume, () => songPage.activeId() === null);
+        // Filene som var åpne, sang og setliste, åpnes igjen gjennom den felles økten (#180).
+        restoredId = await files.restore(resume);
+        if (restoredId === null) await restoreUpdateView(resume, () => files.activeId() === null);
       }
     } catch (error) {
       library.failed(error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.');
@@ -283,7 +255,7 @@ export function startSongbook() {
       if (resume) {
         app.style.removeProperty('visibility');
         history.scrollRestoration = originalScrollRestoration;
-        focusUpdateView(songPage.activeId() || !resume.songId ? resume : {...resume, songId: null});
+        focusUpdateView(resume);
       }
     }
   }
@@ -325,11 +297,9 @@ export function startSongbook() {
   void load().then(() => cloud.start(files.activeId() === restoredId ? restoredId : null));
   return {
     beforeUpdateReload: async (focusId: string | null) => {
-      await setlists.beforeUpdate();
       await bookManager.beforeUpdate();
       if (importer.importing()) throw new Error('Vent til importen er fullført før oppdatering.');
-      const song = await songPage.beforeUpdate();
-      saveUpdateView(__APP_ENV__.namespace, song.songId, focusId, song.editor, settingsReturn, setlists.context());
+      saveUpdateView(__APP_ENV__.namespace, focusId, await files.beforeUpdate(), settingsReturn);
     },
   };
 }

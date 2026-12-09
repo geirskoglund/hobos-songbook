@@ -10,8 +10,8 @@ import {openDialog} from './dialog.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter, songCount} from './list-controls.ts';
 import {currentPage, setSetlistPlay, showPage} from './layout.ts';
 import {setlistPage} from './setlist-page.ts';
-import {captureView, focusUpdateView, restoreUpdateView, type SetlistView, type UpdateView} from './update-view.ts';
-import type {OpenFiles} from './open-files.ts';
+import {captureView, focusUpdateView, restoreUpdateView, type UpdateView} from './update-view.ts';
+import type {FilePage, OpenFiles} from './open-files.ts';
 
 /**
  * Setlisteoversikten. Sangbokfilteret (D09) deler lagret valg med Sanger og Publisering, og en ny
@@ -41,6 +41,8 @@ export function startSetlists(
     ) => Promise<T | null>;
     /** #119 F25: viser elementet i sangvisningen eller på elementsiden. */
     show: (item: SetlistItem) => Promise<void>;
+    /** #124: viser elementet på elementsiden igjen etter en oppdatering. */
+    entry: (item: SetlistItem) => void;
     /** Den åpne filen og redigeringsøkten, felles med sangene (#180). */
     files: () => OpenFiles;
     /**
@@ -116,7 +118,7 @@ export function startSetlists(
   query('setlists').append(add);
 
   function openSetlist(id: string, newlyCreated = false) {
-    returnView = captureView(null, `setlist-${id}`);
+    returnView = captureView(`setlist-${id}`);
     if (newlyCreated) {
       returnView.scrollY = 0;
       delete returnView.anchor;
@@ -316,13 +318,6 @@ export function startSetlists(
     draw,
     shown,
     songsChanged,
-    dirty: () => Boolean(nameEditor?.dirty() || writing || detail.dirty()),
-    context: (): SetlistView => ({
-      setlistId: selected,
-      setlistsReturn: returnView,
-      ...(selected && detail.editing() ? {setlistEditing: true} : {}),
-      ...(selected && playing ? {setlistItemId: playing} : {}),
-    }),
     /** Elementet som vises fra setlisten, også om det er fjernet fra setlisten i mellomtiden. */
     playing: () => (playing ? (playlist().find(item => item.id === playing) ?? null) : undefined),
     /**
@@ -350,33 +345,6 @@ export function startSetlists(
       selected = undefined;
       returnView = undefined;
     },
-    /** Gjenoppretter setlisten etter en appoppdatering, fra setlistene biblioteket har lest. */
-    restore: (view: UpdateView) => {
-      if (!options.setlists()) return false;
-      selected = view.setlistId;
-      returnView = view.setlistsReturn;
-      if (selected && !items().some(item => item.id === selected)) {
-        selected = undefined;
-        returnView = undefined;
-        view.setlistId = undefined;
-        view.setlistsReturn = undefined;
-        if (view.page === 'setlist') view.page = 'setlists';
-        if (view.settingsReturn?.page === 'setlist')
-          view.settingsReturn = {
-            ...view.settingsReturn,
-            page: 'setlists',
-            setlistId: undefined,
-            setlistsReturn: undefined,
-          };
-      }
-      const open = items().find(item => item.id === selected);
-      if (open) detail.show(open, Boolean(view.setlistEditing));
-      // #124: en appoppdatering beholder elementet som vises fra setlisten, så lenge det finnes.
-      playing = open?.items.some(item => item.id === view.setlistItemId) ? view.setlistItemId : undefined;
-      setSetlistPlay(Boolean(playing));
-      if (!playing) delete view.setlistItemId;
-      return true;
-    },
     /** Tilbake fra setlisten; synken venter til oversikten vises, som når brukeren går ut av en sang. */
     back: () =>
       options.files().leave(async () => {
@@ -392,10 +360,54 @@ export function startSetlists(
           query('setlists-title').focus({preventScroll: true});
         }
       }),
-    beforeUpdate: async () => {
-      if (writing) await writing;
-      await detail.settled();
-      await nameEditor?.beforeUpdate('Du har et ulagret setlistenavn. Lagre eller avbryt før oppdatering.');
-    },
+    /** Setlistesiden i den felles økten: ulagret-vernet og gjenopprettingen etter en oppdatering (#180). */
+    file: {
+      file: view => view.setlistId,
+      dirty: () => Boolean(nameEditor?.dirty() || writing || detail.dirty()),
+      settle: async () => {
+        if (writing) await writing;
+        await detail.settled();
+        await nameEditor?.beforeUpdate('Du har et ulagret setlistenavn. Lagre eller avbryt før oppdatering.');
+      },
+      view: () => ({
+        setlistId: selected,
+        setlistsReturn: returnView,
+        ...(selected && detail.editing() ? {setlistEditing: true} : {}),
+        ...(selected && playing ? {setlistItemId: playing} : {}),
+      }),
+      async reopen(id, view, shown) {
+        const open = items().find(item => item.id === id);
+        // #124: en appoppdatering beholder elementet som vises fra setlisten, så lenge det finnes.
+        const item = open?.items.find(item => item.id === view.setlistItemId);
+        // En sang vises over setlisten bare når den ble vist fra den.
+        if (!open || (!shown && !item)) return false;
+        selected = id;
+        returnView = view.setlistsReturn;
+        detail.show(open, Boolean(view.setlistEditing));
+        playing = item?.id;
+        setSetlistPlay(Boolean(playing));
+        if (!playing) delete view.setlistItemId;
+        if (!shown) return true;
+        for (const page of [view, view.settingsReturn])
+          if (page?.page === 'setlist-entry') {
+            if (item) options.entry(item);
+            else page.page = 'setlist';
+          }
+        await restoreUpdateView(view, () => options.files().activeId() === id);
+        return true;
+      },
+      forget(view) {
+        playing = undefined;
+        setSetlistPlay(false);
+        detail.close();
+        selected = undefined;
+        returnView = undefined;
+        delete view.setlistId;
+        delete view.setlistsReturn;
+        delete view.setlistEditing;
+        delete view.setlistItemId;
+        if (view.page === 'setlist' || view.page === 'setlist-entry') view.page = 'setlists';
+      },
+    } satisfies FilePage,
   };
 }

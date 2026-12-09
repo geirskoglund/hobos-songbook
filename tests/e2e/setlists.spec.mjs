@@ -2257,6 +2257,70 @@ for (const [kind, {edit, changed, mode, leave}] of Object.entries(kinds)) {
   });
 }
 
+// #180 8: the unsaved-change guard and the restore after an app update are the same for a song and a
+// setlist. A change still being saved holds the update back; afterwards the file is open again in Rediger.
+const savedDuringUpdate = {
+  song: {
+    store: 'songs',
+    async open(page) {
+      await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
+      await tool(page, 'Tittel');
+    },
+    change: page => fillValue(page, 'Tittel', 'Lokal'),
+    mode: page => page.locator('#edit-song'),
+    changed: page => expect(page.locator('#song-title')).toHaveText('Lokal'),
+  },
+  setlist: {
+    store: 'setlists',
+    async open(page) {
+      await goSetlists(page);
+      await create(page, 'Øving');
+      await page.locator('#setlist-list .row-choice').first().click();
+      await expect(page.locator('#setlist-mode')).toHaveAttribute('aria-label', 'Visning');
+      await page.locator('#add-setlist-item').click();
+      await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+    },
+    change: page =>
+      page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click(),
+    mode: page => page.locator('#setlist-mode'),
+    changed: page => expect(page.locator('#setlist-items li')).toHaveCount(1),
+  },
+};
+for (const [kind, {store, open, change, mode, changed}] of Object.entries(savedDuringUpdate))
+  test(`#180 8: an app update waits while a change to the open ${kind} is saved, and the ${kind} is open again in Rediger afterwards`, async ({
+    page,
+    request,
+  }) => {
+    await page.goto(url);
+    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+    await open(page);
+    // The next write of the file type finishes only when the test says so.
+    await page.evaluate(store => {
+      const d = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+      Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+        ...d,
+        set(callback) {
+          const hold = this.mode === 'readwrite' && this.objectStoreNames.contains(store) && !window.finishSave;
+          d.set.call(this, hold ? event => void (window.finishSave = () => callback.call(this, event)) : callback);
+        },
+      });
+    }, store);
+    await change(page);
+    await expect.poll(() => page.evaluate(() => typeof window.finishSave)).toBe('function');
+    await request.post('/__test__/update?channel=test');
+    await page.evaluate(async () => {
+      await (await navigator.serviceWorker.getRegistration()).update();
+    });
+    await expect(page.locator('#apply-update')).toBeVisible();
+    await page.evaluate(() => document.getElementById('apply-update').click());
+    await page.waitForTimeout(500);
+    await expect(page.locator('.build')).toContainText('bbbbbbb');
+    await page.evaluate(() => window.finishSave());
+    await expect(page.locator('.build')).toContainText('ccccccc');
+    await expect(mode(page)).toHaveAttribute('aria-label', 'Visning');
+    await changed(page);
+  });
+
 // #180 4: the storage tells the sync about a saved change, for songs and setlists alike. A change made
 // while Synkroniser is under way is taken up by the run that follows.
 const changedDuringRun = {

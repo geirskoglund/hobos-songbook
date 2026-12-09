@@ -34,26 +34,23 @@ const rows = (songId: string | null, page?: Page) => [
           : '#song-list .row-choice',
   ),
 ];
-export type SetlistView = Pick<UpdateView, 'setlistId' | 'setlistsReturn' | 'setlistEditing' | 'setlistItemId'>;
-export function captureView(
-  songId: string | null,
-  focusId: string | null,
-  editor?: UpdateView['editor'],
-  settingsReturn?: UpdateView,
-  setlist?: SetlistView,
-): UpdateView {
+/** Filene som er åpne og sidene som viser dem, slik visningen lagres (#180). */
+export type OpenView = Partial<
+  Pick<UpdateView, 'songId' | 'editor' | 'setlistId' | 'setlistsReturn' | 'setlistEditing' | 'setlistItemId'>
+>;
+export function captureView(focusId: string | null, open: OpenView = {}, settingsReturn?: UpdateView): UpdateView {
+  const songId = open.songId ?? null;
   const panel = document.getElementById('main-menu')!;
   const view: UpdateView = {
     version: 1,
     page: currentPage(),
-    songId,
     scrollY,
     chartReleased: Boolean(songId && document.getElementById('chart-dock')?.dataset.sticky === 'false'),
     menu: {open: !panel.hidden, scrollTop: panel.scrollTop, infoOpen: true},
     focusId,
-    editor,
     settingsReturn,
-    ...setlist,
+    ...open,
+    songId,
   };
   if (scrollY > 0 && ['library', 'reader', 'setlists', 'songbooks'].includes(currentPage())) {
     const content = rows(songId, currentPage()),
@@ -71,19 +68,9 @@ export function captureView(
   }
   return view;
 }
-export function saveUpdateView(
-  namespace: string,
-  songId: string | null,
-  focusId: string | null,
-  editor?: UpdateView['editor'],
-  settingsReturn?: UpdateView,
-  setlist?: SetlistView,
-) {
+export function saveUpdateView(namespace: string, focusId: string | null, open: OpenView, settingsReturn?: UpdateView) {
   try {
-    history.replaceState(
-      {...history.state, [stateKey(namespace)]: captureView(songId, focusId, editor, settingsReturn, setlist)},
-      '',
-    );
+    history.replaceState({...history.state, [stateKey(namespace)]: captureView(focusId, open, settingsReturn)}, '');
   } catch {
     /* Unavailable history must not block an update. */
   }
