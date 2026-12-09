@@ -64,20 +64,24 @@ async function editTitle(page, title, next) {
   await fillValue(page, 'Tittel', next);
   await goSongs(page);
 }
-async function synchronize(page) {
+/** `timeout` gives runs over many files a longer fixed limit than the default, for a slow machine. */
+async function synchronize(page, timeout) {
   await page.locator('#dropbox-sync').click();
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled({timeout});
 }
 /** Waits until automatic sync has taken up every local change; an enabled button alone can precede the run. */
-async function synced(page) {
+async function synced(page, timeout) {
   await expect
-    .poll(async () => {
-      const data = await state(page),
-        journal = data.sync.find(s => s.id === 'private-local-v1');
-      return account(data)?.localGeneration === journal?.generation && !account(data).pending;
-    })
+    .poll(
+      async () => {
+        const data = await state(page),
+          journal = data.sync.find(s => s.id === 'private-local-v1');
+        return account(data)?.localGeneration === journal?.generation && !account(data).pending;
+      },
+      {timeout},
+    )
     .toBe(true);
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled({timeout});
 }
 async function mutate(page, changes, notify = true) {
   await page.evaluate(
@@ -168,26 +172,28 @@ test('F60: actual adapter with 100 songs, delayed responses and bounded parallel
   page,
   context,
 }) => {
-  const mock = await setup(page, context, []);
+  // A run over 100 songs took 3-4 s in CI against Playwright's 5 s default; every wait for a run gets a fixed 30 s.
+  const slow = 30000,
+    mock = await setup(page, context, []);
   await mutate(page, {seed: 100});
   await expect
     .poll(() => Object.keys(JSON.parse(mock.find('/.app/library.json')?.text ?? '{"songs":{}}').songs).length, {
-      timeout: 30000,
+      timeout: slow,
     })
     .toBe(100);
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled({timeout: slow});
   const measured = [];
   mock.latency(150);
   let start = mock.calls.length,
     time = Date.now();
-  await synchronize(page);
+  await synchronize(page, slow);
   let calls = mock.calls.slice(start);
   expect(calls.map(c => c.endpoint)).toEqual(['/2/files/list_folder/continue']);
   measured.push({case: '100 unchanged', calls: calls.length, elapsedMs: Date.now() - time, latencyMs: 150});
   start = mock.calls.length;
   time = Date.now();
   await mutate(page, {personal: {'bulk-37': 4}});
-  await synced(page);
+  await synced(page, slow);
   calls = mock.calls.slice(start);
   expect(
     calls.filter(c => !['/.app/mutation.json', '/.app/library.json'].includes(c.args?.path)).map(c => c.endpoint),
@@ -205,7 +211,7 @@ test('F60: actual adapter with 100 songs, delayed responses and bounded parallel
   start = mock.calls.length;
   time = Date.now();
   await mutate(page, {originals: Array.from({length: 20}, (_, i) => 'bulk-' + i)});
-  await synced(page);
+  await synced(page, slow);
   calls = mock.calls.slice(start);
   expect(
     calls.filter(
