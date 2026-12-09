@@ -8,9 +8,9 @@ import {nameDialog} from './name-dialog.ts';
 import {dialogFooter, dialogFrame} from './controls.ts';
 import {openDialog} from './dialog.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter, songCount} from './list-controls.ts';
-import {currentPage, setSetlistPlay, showPage} from './layout.ts';
+import {setSetlistPlay, showPage} from './layout.ts';
 import {setlistPage} from './setlist-page.ts';
-import {captureView, focusUpdateView, restoreUpdateView, type UpdateView} from './update-view.ts';
+import {listReturn, returnToList, restoreUpdateView, type UpdateView} from './update-view.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
 import type {SongLibrary} from './song-library.ts';
 
@@ -116,7 +116,7 @@ export function startSetlists(
   query('setlists').append(add);
 
   function openSetlist(id: string, newlyCreated = false) {
-    returnView = captureView(`setlist-${id}`);
+    returnView = listReturn(`setlist-${id}`);
     if (newlyCreated) {
       returnView.scrollY = 0;
       delete returnView.anchor;
@@ -349,15 +349,7 @@ export function startSetlists(
     /** Tilbake fra setlisten: brukeren går ut av den som av en sang, og oversikten vises. */
     back: async () => {
       const view = returnView;
-      await options.files().leave(['setlist'], async () => {
-        if (view) {
-          await restoreUpdateView(view, () => currentPage() === 'setlists');
-          focusUpdateView(view);
-        } else {
-          showPage('setlists');
-          query('setlists-title').focus({preventScroll: true});
-        }
-      });
+      await options.files().leave(['setlist'], () => returnToList('setlists', view));
     },
     /** Setlistesiden i den felles økten: utgangen, ulagret-vernet og gjenopprettingen etter en oppdatering (#180). */
     file: {

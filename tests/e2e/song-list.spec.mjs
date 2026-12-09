@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures.mjs';
-import {importAndOpenSong, savedSongs, openMenu, goSongs, setCapo} from './song-helpers.mjs';
+import {importAndOpenSong, savedSongs, openMenu, goSongs, setCapo, tool, fillValue} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const legacy = {
   id: 'stable-song',
@@ -336,6 +336,8 @@ test('a real worker update preserves chosen songbook and active song', async ({p
   await expect(page.locator('#song-title')).toHaveText('Behold meg');
   await page.locator('#back').click();
   await expect(page.locator('#songbook-filter')).toHaveText('Band');
+  // Tilbake går til sangens rad også etter oppdateringen (#180).
+  await expect(page.locator('[data-song-id="stable-song"]')).toBeFocused();
   expect((await snapshot(page)).songs[0].songbookId).toBe('band');
 });
 
@@ -385,3 +387,69 @@ test('header stays centered and long rows, picker and final row fit mobile/table
     await page.keyboard.press('Escape');
   }
 });
+
+/** #180: Tilbake fra en sang og fra en setliste går til raden den ble åpnet fra, i en lang liste. */
+for (const kind of ['sang', 'setliste'])
+  test(`Tilbake fra en ${kind} viser raden i fokus der listen sto`, async ({page}) => {
+    await page.goto(url);
+    await expect(page.locator('#add-song')).toBeEnabled();
+    await page.evaluate(
+      () =>
+        new Promise(resolve => {
+          const request = indexedDB.open('hobos-songbook-test');
+          request.onsuccess = () => {
+            const db = request.result,
+              tx = db.transaction(['songs', 'setlists'], 'readwrite');
+            for (let i = 10; i < 40; i++) {
+              tx.objectStore('songs').put({
+                id: `song-${i}`,
+                songbookId: 'standard',
+                original: `{t: Sang ${i}}\nTekst`,
+                title: `Sang ${i}`,
+                key: null,
+                origin: {kind: 'local', filename: `${i}.txt`, importedAt: '2026-01-01'},
+              });
+              tx.objectStore('setlists').put({
+                id: `liste-${i}`,
+                name: `Liste ${i}`,
+                createdAt: i,
+                songbookId: 'standard',
+                items: [],
+              });
+            }
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+          };
+        }),
+    );
+    await page.reload();
+    await expect(page.locator('#add-song')).toBeEnabled();
+    if (kind === 'setliste') {
+      await openMenu(page);
+      await page.getByRole('button', {name: 'Setlister', exact: true}).click();
+      await expect(page.locator('#add-setlist')).toBeEnabled();
+    }
+    const rows = page.locator(kind === 'sang' ? '#song-list .row-choice' : '#setlist-list .row-choice');
+    await expect(rows).toHaveCount(30);
+    const row = rows.nth(24);
+    const id = await row.getAttribute(kind === 'sang' ? 'data-song-id' : 'data-setlist-id');
+    await row.scrollIntoViewIfNeeded();
+    const before = await page.evaluate(() => scrollY);
+    expect(before).toBeGreaterThan(200);
+    await row.click();
+    if (kind === 'sang') {
+      await expect(page.locator('#song-title')).toHaveText('Sang 34');
+      // En endring i sangen, også et nytt navn, vises i listen.
+      await tool(page, 'Tittel');
+      await fillValue(page, 'Tittel', 'Sang 34 endret');
+      await expect(page.locator('#song-title')).toHaveText('Sang 34 endret');
+    } else await expect(page.locator('#setlist')).toBeVisible();
+    await page.locator('#back').click();
+    const back = page.locator(kind === 'sang' ? `[data-song-id="${id}"]` : `[data-setlist-id="${id}"]`);
+    await expect(back).toBeFocused();
+    await expect(back).toBeInViewport();
+    if (kind === 'sang') await expect(back).toContainText('Sang 34 endret');
+    expect(Math.abs((await page.evaluate(() => scrollY)) - before)).toBeLessThan(2);
+  });

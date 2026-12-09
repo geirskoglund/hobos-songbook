@@ -1,4 +1,5 @@
 import {byId} from './dom.ts';
+import {listReturn, type UpdateView} from './update-view.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
 import {gripKey} from '../domain/personal.ts';
@@ -26,7 +27,8 @@ export function startSongLibrary(
      */
     changed: (files: Partial<LibraryFiles>) => void;
     filterChanged: () => void;
-    open: (song: Song) => void;
+    /** Sangen åpnes fra raden; `from` er listen Tilbake går til. */
+    open: (song: Song, from: UpdateView) => void;
     importing: () => boolean;
     /** Sangsiden er i ferd med å opprette en sang eller gå ut. */
     blocked: () => boolean;
@@ -119,8 +121,9 @@ export function startSongLibrary(
       const {row, main} = listRow({
         title: song.title,
         details: songDetails(song, listPersonal.get(song.id)),
-        choose: () => options.open(song),
+        choose: () => options.open(song, listReturn(main.id)),
       });
+      main.id = `song-row-${song.id}`;
       main.dataset.songId = song.id;
       main.disabled = options.importing();
       list.append(row);

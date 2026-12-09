@@ -8,6 +8,7 @@ import {
   takeUpdateView,
   restoreUpdateView,
   focusUpdateView,
+  returnToList,
   type UpdateView,
 } from './update-view.ts';
 import {songStorage} from '../storage/songs.ts';
@@ -47,7 +48,7 @@ export function startSongbook() {
       publication.render();
       setlists.draw();
     },
-    open: song => void songPage.open(song),
+    open: (song, from) => void songPage.open(song, from),
     importing: () => importer.importing(),
     blocked: () => songPage.blocked(),
     add: action => void importer.choose(action),
@@ -286,11 +287,11 @@ export function startSongbook() {
       });
       return;
     }
+    // Som Tilbake fra en setliste: til sangens rad, med endringene i sangen lest inn i listen (#180).
+    const view = songPage.listReturn();
     await files.leave(['song'], async () => {
-      showPage('library');
       await library.refresh();
-      byId('library-title').focus({preventScroll: true});
-      window.scrollTo(0, 0);
+      await returnToList('library', view);
     });
   }
   // Lytteren har ingen som venter; en feil i back() havner i konsollen som før.

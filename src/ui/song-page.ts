@@ -35,6 +35,8 @@ export function startSongPage(
   /** Personlig tilstand for en sang som vises uten redigeringsøkt. */
   let readerPersonal: SongPersonal | undefined;
   let editing: UpdateView['editor'] | undefined;
+  /** Raden i Sanger sangen ble åpnet fra; Tilbake går dit (#180). */
+  let listView: UpdateView | undefined;
   let editor: ReturnType<typeof createSongEditor> | undefined;
   let originalModal: ReturnType<typeof openRawEditor> | undefined;
   let disposeView = () => {};
@@ -304,7 +306,12 @@ export function startSongPage(
     /** Brukeren går ut av en fil, eller sangen skifter mellom Visning og Rediger. */
     switching: () => leaving || switchingMode || files.leaving(),
     dirty,
-    open: (song: Song) => openSong(song),
+    /** Åpner sangen; `from` er listen sangen ble åpnet fra, som Tilbake går til. */
+    open: (song: Song, from?: UpdateView) => {
+      listView = from;
+      return openSong(song);
+    },
+    listReturn: () => listView,
     create: beginNewSong,
     /** Sangsiden i den felles økten: utgangen, ulagret-vernet og gjenopprettingen etter en oppdatering (#180). */
     file: {
@@ -312,6 +319,7 @@ export function startSongPage(
       leave: async () => !session || (await saver.leave()),
       async close() {
         editing = undefined;
+        listView = undefined;
         await resetSong();
       },
       file: view => view.songId,
@@ -323,16 +331,19 @@ export function startSongPage(
       },
       view: () => ({
         songId: active?.id ?? null,
+        libraryReturn: listView,
         editor: editing ? {...editing, annotation: editor?.selection()} : undefined,
       }),
       async reopen(id, view) {
         const song = library.find(id);
+        listView = view.libraryReturn;
         if (song) await openSong(song, view);
         return active?.id === id;
       },
       forget(view) {
         view.songId = null;
         delete view.editor;
+        delete view.libraryReturn;
         if (view.page === 'reader') view.page = 'library';
       },
     } satisfies FilePage,
