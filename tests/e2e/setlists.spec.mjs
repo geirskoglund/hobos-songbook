@@ -68,6 +68,15 @@ async function read(page) {
   );
 }
 /**
+ * Endre info and Slett close the setlist's edit session after the save has answered, while the overview
+ * already shows the result (#180). Waits until the device has no open session.
+ */
+async function sessionClosed(page) {
+  await expect
+    .poll(async () => (await read(page)).sync?.find(record => record.id === 'private-local-v1')?.sessions ?? {})
+    .toEqual({});
+}
+/**
  * The device's data without the journal's generation, which the edit session around Endre info and
  * Slett counts up as an open song's does (#180).
  */
@@ -117,6 +126,7 @@ test('create, cancel, rename and confirmed deletion preserve IDs, order and unre
   await page.getByLabel('Navn', {exact: true}).fill('Andre');
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   await expect(page.locator('#setlist-list .row-menu').nth(1)).toBeFocused();
+  await sessionClosed(page);
   const renamed = await read(page);
   expect(renamed.setlists.map(x => ({...x, name: 'same'}))).toEqual(baseline.setlists.map(x => ({...x, name: 'same'})));
   await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Andre0 sanger', 'Andre0 sanger']);
@@ -174,6 +184,7 @@ test('aborted create, rename, delete and read keep drafts and committed data; re
   await page.getByLabel('Navn', {exact: true}).fill('Nytt navn');
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   await expect(page.getByRole('alert')).toContainText('Kunne ikke lagre');
+  await sessionClosed(page);
   expect(await stored(page)).toEqual(before);
   await page.getByRole('button', {name: 'Avbryt', exact: true}).click();
   await page.evaluate(() => window.restoreSetlistStorage());
@@ -182,6 +193,7 @@ test('aborted create, rename, delete and read keep drafts and committed data; re
   await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
   await page.getByRole('button', {name: 'Slett', exact: true}).click();
   await expect(page.getByRole('alert')).toContainText('Kunne ikke lagre');
+  await sessionClosed(page);
   expect(await stored(page)).toEqual(before);
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.restoreSetlistStorage());
