@@ -179,6 +179,8 @@ export interface FileKind {
   own(item: object): boolean;
   /** Feltene koblingen har bare for sanger: opprinnelsen. */
   extra(item: object): object;
+  /** Feltene koblingen har bare for sanger, er gyldige i biblioteket: opprinnelsen og originalkopien. */
+  validLink(link: object): boolean;
   /**
    * Filtypen kan importeres (F1 c): et nytt importert element har ingen personfil ennå og regnes ikke
    * som publisert i kjøringen som henter det.
@@ -237,6 +239,18 @@ export const songKind: FileKind = {
   optional: false,
   own: item => ownSong(item as SongLink),
   extra: item => ({origin: (item as SongLink).origin}),
+  validLink(link) {
+    const {origin, originalFile} = link as Partial<SongLink>;
+    // A receipt for the generated source copy survives a later external move.
+    return (
+      Boolean(origin) &&
+      (!originalFile ||
+        (typeof originalFile.fileId === 'string' &&
+          Boolean(originalFile.fileId) &&
+          typeof originalFile.path === 'string' &&
+          /^\/[^\u0000]+$/.test(originalFile.path)))
+    );
+  },
   imported: true,
   async adopt(s, file) {
     const link: SongLink = {
@@ -306,6 +320,7 @@ const setlistKind: FileKind = {
   optional: true,
   own: () => true,
   extra: () => ({}),
+  validLink: () => true,
   imported: false,
   identify: setlistFileId,
   adopt: async (_, link) => link,

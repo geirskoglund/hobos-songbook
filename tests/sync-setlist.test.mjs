@@ -2755,7 +2755,6 @@ for (const [name, setlists] of [
   ['the ID is a reserved name', {constructor: setlistLink({id: 'constructor'})}],
   ['the ID differs from the key', {sl: setlistLink({id: 'other'})}],
   ['the songbook is not in the library', {sl: setlistLink({songbookId: 'band'})}],
-  ['the file ID is missing', {sl: setlistLink({fileId: undefined})}],
   ['the file ID is empty', {sl: setlistLink({fileId: ''})}],
   ['the file ID is not text', {sl: setlistLink({fileId: 7})}],
   ['the file is not a setlist file', {sl: setlistLink({path: '/Songbooks/Standard/Private/Øving.cho'})}],
@@ -2766,6 +2765,58 @@ for (const [name, setlists] of [
   ['the link is not an object', {sl: null}],
 ])
   test(`#164 2c: a setlist link is rejected when ${name}`, () => rejectsLibrary(libraryText({setlists})));
+
+// #180: sangkoblinger og setlistekoblinger kontrolleres av den samme koden, med samme regel og tekst.
+// En kobling uten fil-ID er gyldig: filen finnes ved stien, og planen fører fil-ID-en inn.
+const linksOf = {
+  song: (fields = {}) => ({
+    songs: {
+      ...JSON.parse(libraryText()).songs,
+      two: {
+        id: 'two',
+        songbookId: 'standard',
+        origin: {kind: 'local'},
+        path: '/Songbooks/Standard/Private/To.cho',
+        fileId: 'id:two',
+        ...fields,
+      },
+    },
+  }),
+  setlist: (fields = {}) => ({setlists: {sl: setlistLink(fields)}}),
+};
+const rejection = text => {
+  try {
+    parseManifest(text);
+  } catch (error) {
+    return error.cause?.message;
+  }
+  return undefined;
+};
+for (const [kind, links] of Object.entries(linksOf)) {
+  test(`#180: a ${kind} link without a file ID is accepted`, () => {
+    parseManifest(libraryText(links({fileId: undefined})));
+  });
+  for (const [name, fields] of [
+    ['the file ID is empty', {fileId: ''}],
+    ['the file ID is not text', {fileId: 7}],
+    ['the songbook is a reserved name', {songbookId: 'constructor'}],
+    ['the songbook is not text', {songbookId: 7}],
+    ['the path is missing', {path: undefined}],
+  ])
+    test(`#180: a ${kind} link is rejected when ${name}`, () => rejectsLibrary(libraryText(links(fields))));
+}
+test('#180: a song link and a setlist link are rejected with the same text', () => {
+  for (const fields of [{fileId: ''}, {id: 'other'}]) {
+    const song = rejection(libraryText(linksOf.song(fields))),
+      setlist = rejection(libraryText(linksOf.setlist(fields)));
+    assert.ok(song);
+    assert.equal(song, setlist);
+  }
+  assert.equal(
+    rejection(libraryText(linksOf.song({fileId: 'id:song'}))),
+    rejection(libraryText(linksOf.setlist({fileId: 'id:song'}))),
+  );
+});
 
 test('#164 2d: one file has one identity, across setlists and songs', () => {
   rejectsLibrary(

@@ -3,7 +3,7 @@ import type {Song, SongPersonal} from '../core/song.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
 import type {BookLink, PersonalFile, SetlistLink, SongLink} from '../core/sync-model.ts';
 import type {DeletedSong, Manifest} from './state.ts';
-import {fileKinds} from './kinds.ts';
+import {fileKinds, type FileLink} from './kinds.ts';
 
 export const ownSong = ({origin}: Pick<Song, 'origin'>) =>
   origin.kind === 'local' || (origin.provider === 'dropbox' && !origin.sourceId);
@@ -112,41 +112,29 @@ function readManifest(text: string): Manifest {
         throw new Error('Ugyldig arkivintensjon.');
     }
   }
+  // Every kind's links are checked alike (#180). A link without a file ID is valid: the file is found at
+  // the path, and the plan records its ID.
   const fileIds = new Set<string>();
-  for (const [id, song] of Object.entries(value.songs) as [string, SongLink][]) {
-    if (!validId(id) || song.id !== id || !song.origin || !value.books[song.songbookId] || !songLocation(song.path))
-      throw new Error('Ugyldig sangkobling i Dropbox.');
-    if (song.fileId) {
-      if (fileIds.has(song.fileId)) throw new Error('Dropbox-filen har flere sangidentiteter.');
-      fileIds.add(song.fileId);
-    }
-    // A receipt for the generated source copy survives a later external move.
-    if (
-      song.originalFile &&
-      (typeof song.originalFile.fileId !== 'string' ||
-        !song.originalFile.fileId ||
-        typeof song.originalFile.path !== 'string' ||
-        !/^\/[^\u0000]+$/.test(song.originalFile.path))
-    )
-      throw new Error('Ugyldig originalkopi.');
-  }
-  if (value.setlists !== undefined) {
-    if (!value.setlists || typeof value.setlists !== 'object' || Array.isArray(value.setlists))
-      throw new Error('Ugyldige setlistekoblinger.');
-    for (const [id, setlist] of Object.entries(value.setlists) as [string, SetlistLink][]) {
+  for (const kind of fileKinds) {
+    const links: unknown = value[kind.field];
+    if (links === undefined && kind.optional) continue;
+    if (!links || typeof links !== 'object' || Array.isArray(links)) throw new Error('Ugyldige koblinger.');
+    for (const [id, link] of Object.entries(links) as [string, Partial<FileLink> | null][]) {
       if (
         !validId(id) ||
-        setlist?.id !== id ||
-        typeof setlist.songbookId !== 'string' ||
-        !Object.hasOwn(value.books, setlist.songbookId) ||
-        typeof setlist.fileId !== 'string' ||
-        !setlist.fileId ||
-        typeof setlist.path !== 'string' ||
-        !setlistPath.test(setlist.path)
+        link?.id !== id ||
+        typeof link.songbookId !== 'string' ||
+        !Object.hasOwn(value.books, link.songbookId) ||
+        (link.fileId !== undefined && (typeof link.fileId !== 'string' || !link.fileId)) ||
+        typeof link.path !== 'string' ||
+        !kind.isFile(link.path) ||
+        !kind.validLink(link)
       )
-        throw new Error('Ugyldig setlistekobling i Dropbox.');
-      if (fileIds.has(setlist.fileId)) throw new Error('Dropbox-filen har flere identiteter.');
-      fileIds.add(setlist.fileId);
+        throw new Error('Ugyldig kobling i Dropbox.');
+      if (link.fileId) {
+        if (fileIds.has(link.fileId)) throw new Error('Dropbox-filen har flere identiteter.');
+        fileIds.add(link.fileId);
+      }
     }
   }
   for (const field of ['deletedSongs', 'deletedSetlists'] as const) {
