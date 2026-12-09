@@ -74,15 +74,7 @@ export const validId = (id: string) =>
 export const setlistPath = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;
 function readManifest(text: string): Manifest {
   const value = JSON.parse(text);
-  if (
-    value?.version !== 1 ||
-    !value.books ||
-    !value.songs ||
-    typeof value.books !== 'object' ||
-    typeof value.songs !== 'object' ||
-    Array.isArray(value.books) ||
-    Array.isArray(value.songs)
-  )
+  if (value?.version !== 1 || !value.books || typeof value.books !== 'object' || Array.isArray(value.books))
     throw new Error('Ukjent Dropbox-bibliotekformat.');
   for (const [id, book] of Object.entries(value.books) as [string, BookLink][]) {
     if (
@@ -137,8 +129,8 @@ function readManifest(text: string): Manifest {
       }
     }
   }
-  for (const field of ['deletedSongs', 'deletedSetlists'] as const) {
-    const marks = value[field];
+  for (const {deletedField} of fileKinds) {
+    const marks: unknown = value[deletedField];
     if (marks === undefined) continue;
     if (!marks || typeof marks !== 'object' || Array.isArray(marks)) throw new Error('Ugyldige slettemarkeringer.');
     for (const [id, entry] of Object.entries(marks) as [string, DeletedSong][])

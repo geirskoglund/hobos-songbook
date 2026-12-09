@@ -1,7 +1,7 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {SyncSnapshot, syncStorage} from './store.ts';
 import type {Manifest} from './state.ts';
-import {fileKinds, songKind} from './kinds.ts';
+import {fileKinds, songKind, type FileKind} from './kinds.ts';
 
 const nameKey = (name: string) => name.normalize('NFC').toLocaleLowerCase('nb');
 const filenameKey = (name: string) => name.normalize('NFC');
@@ -95,7 +95,7 @@ export function syncIdentities(source: SyncSnapshot) {
       snapshot.journal.deleted = Object.fromEntries(
         Object.entries(snapshot.journal.deleted).map(([field, ids]) => [
           field,
-          ids.map(id => wireId(field as 'songs' | 'setlists', id)),
+          ids.map(id => wireId(field as FileKind['field'], id)),
         ]),
       );
     return snapshot;

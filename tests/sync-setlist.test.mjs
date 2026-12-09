@@ -2745,6 +2745,10 @@ test('#164 2a: a library without setlist fields is read without them', () => {
   assert.equal('deletedSetlists' in library, false);
 });
 
+test('#180: a library without song links, or with song links that are not an object, is rejected', () => {
+  for (const songs of [undefined, null, [], 'one']) rejectsLibrary(libraryText({songs}));
+});
+
 test('#164 2b: a valid setlist link is accepted', () => {
   assert.deepEqual(parseManifest(libraryText({setlists: {sl: setlistLink()}})).setlists, {sl: setlistLink()});
 });
@@ -2840,6 +2844,13 @@ test('#164 2e: setlist deletion marks are checked as song deletion marks', () =>
     {sl: null},
   ])
     rejectsLibrary(libraryText({deletedSetlists}));
+});
+
+test('#180: song deletion marks are checked by the same code as setlist deletion marks', () => {
+  const marks = {gone: {id: 'gone', fileId: 'id:gone', songbookId: 'standard'}, bare: {id: 'bare'}};
+  assert.deepEqual(parseManifest(libraryText({deletedSongs: marks})).deletedSongs, marks);
+  for (const deletedSongs of [[], null, {gone: {id: 'other'}}, {gone: {id: 'gone', fileId: 7}}, {gone: null}])
+    rejectsLibrary(libraryText({deletedSongs}));
 });
 
 /** Base, local and Dropbox libraries with Standard and Band. */
