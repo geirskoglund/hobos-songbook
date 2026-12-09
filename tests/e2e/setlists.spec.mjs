@@ -2646,7 +2646,11 @@ for (const [kind, {create, leave}] of Object.entries(newFiles)) {
     const mock = await dropboxMock(context);
     await page.goto(url);
     await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-    const uploads = () => mock.calls.filter(call => call.endpoint.includes('/upload')).length,
+    // The sync lock is not counted: the first sync may still be releasing it when the library has
+    // arrived. Every other upload is the file or follows from it.
+    const uploads = () =>
+        mock.calls.filter(call => call.endpoint.includes('/upload') && call.args?.path !== '/.app/mutation.json')
+          .length,
       before = uploads();
     await create(page);
     await otherChange(page);
