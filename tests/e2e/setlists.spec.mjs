@@ -2686,14 +2686,14 @@ test('#180 5: a song whose save fails keeps the change, and Prøv lagring igjen 
   await page.getByRole('button', {name: 'Øk capo', exact: true}).click();
   await page.keyboard.press('Escape');
   await expect(page.locator('#song-status')).toContainText('Kunne ikke lagre');
-  await expect(page.getByText('Capo 1: G#m', {exact: true})).toBeVisible();
+  await expect(page.locator('#song-content').getByText('Capo 1: G#m', {exact: true})).toBeVisible();
   expect((await read(page)).personal.find(state => state.songId === 'hold')?.capo ?? 0).toBe(0);
   await page.getByRole('button', {name: 'Prøv lagring igjen', exact: true}).click();
   await expect.poll(async () => (await read(page)).personal.find(state => state.songId === 'hold')?.capo).toBe(1);
   await expect(page.getByRole('button', {name: 'Prøv lagring igjen', exact: true})).toBeHidden();
   await page.reload();
   await page.locator('#song-list .row-choice').click();
-  await expect(page.getByText('Capo 1: G#m', {exact: true})).toBeVisible();
+  await expect(page.locator('#song-content').getByText('Capo 1: G#m', {exact: true})).toBeVisible();
 });
 test('#180 5: a setlist whose save fails keeps the change, and Prøv lagring igjen saves it', async ({page}) => {
   await seedSongs(
