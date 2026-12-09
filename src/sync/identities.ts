@@ -52,23 +52,24 @@ export function syncIdentities(source: SyncSnapshot) {
         ...(first() && known && nameKey(book.name) === nameKey(known.name) ? {name: known.name} : {}),
       };
     });
-    snapshot.songs = snapshot.songs.map(song => {
-      const id = wireId('songs', song.id),
-        known = id !== song.id && (state.manifest.songs[id] ?? state.reservations[id]);
-      return {
-        ...song,
-        id,
-        songbookId: wireId('books', song.songbookId),
-        ...(known ? {origin: structuredClone(known.origin)} : {}),
-      };
-    });
     snapshot.personal = snapshot.personal.map(value => personal(value, id => wireId('songs', id)));
-    snapshot.setlists = (snapshot.setlists ?? []).map(setlist => ({
-      ...setlist,
-      id: wireId('setlists', setlist.id),
-      songbookId: wireId('books', setlist.songbookId),
-      items: setlist.items.map(item => (item.type === 'song' ? {...item, songId: wireId('songs', item.songId)} : item)),
-    }));
+    // Filene går gjennom filtypene med den samme koden; beskrivelsen gir feltene koblingen i biblioteket
+    // fører for filtypen (sangens opprinnelse, F1 c) og oversetter ID-ene i innholdet (F1 b).
+    const files = snapshot as unknown as Record<string, {id: string; songbookId: string}[]>;
+    for (const kind of fileKinds)
+      files[kind.field] = kind.items(snapshot).map(item => {
+        const id = wireId(kind.field, item.id),
+          known = id !== item.id && (kind.links(state.manifest)[id] ?? kind.reservations(state)[id]);
+        return kind.references(
+          {
+            ...item,
+            id,
+            songbookId: wireId('books', item.songbookId),
+            ...(known ? structuredClone(kind.extra(known)) : {}),
+          },
+          (field, id) => wireId(field, id),
+        ) as {id: string; songbookId: string};
+      });
     snapshot.journal.deletedBooks = Object.fromEntries(
       Object.values(snapshot.journal.deletedBooks).map(book => {
         const id = wireId('books', book.id);

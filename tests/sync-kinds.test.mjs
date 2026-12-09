@@ -467,3 +467,50 @@ for (const field of ['songs', 'setlists'])
     const kind = fileKinds.find(kind => kind.field === field);
     assert.equal(kind.reserved(state).mine.songbookId, 'theirs');
   });
+
+// #180 6: synken ser filene på enheten med sky-ID-ene gjennom den samme koden for begge filtyper: en fil
+// med en annen ID her får bibliotekets ID og sangbok, og det koblingen i biblioteket fører for filtypen.
+// For sanger er det opprinnelsen (F1 c); setlister har ingen opprinnelse, og sangreferansene oversettes (F1 b).
+for (const field of ['songs', 'setlists'])
+  test(`#180 6: a ${field === 'songs' ? 'song' : 'setlist'} with another ID here is seen by the sync with the ID, songbook and link fields the library has for it`, () => {
+    const state = newSyncState('account');
+    state.bindings = {
+      books: {band: 'cloud-band'},
+      songs: {mine: 'theirs', ref: 'cloud-ref'},
+      setlists: {mine: 'theirs'},
+    };
+    const origin = {kind: 'local', filename: 'deres.txt', importedAt: '2025-06-01'};
+    const local =
+      field === 'songs'
+        ? {...song('mine', 'band'), origin: {kind: 'local', filename: 'min.txt', importedAt: '2026-01-01'}}
+        : {id: 'mine', name: 'Øving', createdAt: 1, songbookId: 'band', items: [{type: 'song', songId: 'ref'}]};
+    if (field === 'songs')
+      state.manifest.songs.theirs = {
+        id: 'theirs',
+        songbookId: 'cloud-band',
+        origin,
+        path: '/Songbooks/Band/Private/deres.cho',
+        fileId: 'id:theirs',
+      };
+    else
+      state.manifest.setlists = {
+        theirs: {id: 'theirs', songbookId: 'cloud-band', path: '/Songbooks/Band/Private/Øving.setlist', fileId: 'id:t'},
+      };
+    const source = {
+      songs: field === 'songs' ? [local] : [],
+      songbooks: [{id: 'band', name: 'Band'}],
+      personal: [],
+      setlists: field === 'setlists' ? [local] : [],
+      journal: emptyJournal(),
+      state,
+    };
+    const [projected] = syncIdentities(source).project()[field];
+    assert.deepEqual(
+      projected,
+      field === 'songs'
+        ? {...local, id: 'theirs', songbookId: 'cloud-band', origin}
+        : {...local, id: 'theirs', songbookId: 'cloud-band', items: [{type: 'song', songId: 'cloud-ref'}]},
+    );
+    // The library's origin is a copy: the sync never changes the link through the song.
+    if (field === 'songs') assert.notEqual(projected.origin, origin);
+  });
