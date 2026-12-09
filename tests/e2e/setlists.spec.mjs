@@ -749,8 +749,8 @@ test('a read error stays visible when the book filter changes elsewhere', async 
     const original = IDBObjectStore.prototype.getAll;
     IDBObjectStore.prototype.getAll = function (...args) {
       const request = original.apply(this, args);
-      // #180 6: the overview reads the setlists alone, without writing.
-      if (this.name === 'setlists' && this.transaction.objectStoreNames.length === 1) this.transaction.abort();
+      // #180 8: the setlists are read with the songs in the library's one read, without writing.
+      if (this.name === 'setlists' && this.transaction.mode === 'readonly') this.transaction.abort();
       return request;
     };
   });
@@ -759,10 +759,15 @@ test('a read error stays visible when the book filter changes elsewhere', async 
   await expect(page.locator('#retry-setlists')).toBeVisible();
   await expect(page.locator('#setlist-songbook-filter')).toBeDisabled();
   const message = await page.locator('#setlists-status').textContent();
-  expect(message).toContain('Kunne ikke lese setlistene');
-  // The filter is shared, so Sanger changes it while the error is shown.
-  await page.evaluate(() => document.getElementById('songbook-filter').click());
-  await page.getByRole('option', {name: 'Band', exact: true}).click();
+  expect(message).toContain('Kunne ikke lese sanglisten');
+  // #180 8: Sanger reads the same library, so its filter is closed and it shows the error too, as for
+  // a song; the overview keeps the error when it is drawn again.
+  await expect(page.locator('#songbook-filter')).toBeDisabled();
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Sanger', exact: true}).click();
+  await expect(page.locator('#retry-storage')).toBeVisible();
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Setlister', exact: true}).click();
   await expect(page.locator('#setlists-status')).toHaveText(message);
   await expect(page.locator('#retry-setlists')).toBeVisible();
 });

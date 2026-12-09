@@ -56,7 +56,7 @@ export function createDraftSaver(
               );
           if (!saved) throw new MissingSongbookError();
           submitting.markSaved(snapshot);
-          library.saved(snapshot.song, snapshot.personal);
+          library.saved('songs', snapshot.song, snapshot.personal);
         }
         retry.hidden = true;
         options.saved();

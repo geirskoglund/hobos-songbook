@@ -6,7 +6,7 @@ import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Setlist} from '../domain/setlist.ts';
 import {readSongbookFilter, saveSongbookFilter} from '../storage/songbook-filter.ts';
-import type {LibrarySnapshot, songStorage} from '../storage/songs.ts';
+import {byField, type FileField, type LibraryFiles, type LibrarySnapshot, type songStorage} from '../storage/songs.ts';
 
 export type SongLibrary = ReturnType<typeof startSongLibrary>;
 
@@ -20,10 +20,11 @@ export function startSongLibrary(
   options: {
     cachedPublication: () => Promise<{books: Songbook[]} | undefined>;
     accepted: (snapshot: LibrarySnapshot) => void;
-    /** Sangene som er lest på nytt, eller sangen som er lagret eller lagt til. */
-    songsChanged: (songs: readonly Song[]) => void;
-    /** Setlistene er lest på nytt, eller en setliste er lagret eller slettet. */
-    setlistsChanged: () => void;
+    /**
+     * Biblioteket er endret: filene som er lest på nytt eller lagret, under filtypens felt, eller ingen
+     * når lesingen starter, mislykkes eller en fil er slettet. Felles for sanger og setlister (#180).
+     */
+    changed: (files: Partial<LibraryFiles>) => void;
     filterChanged: () => void;
     open: (song: Song) => void;
     importing: () => boolean;
@@ -43,11 +44,12 @@ export function startSongLibrary(
     status = byId('library-status'),
     filterStatus = byId('filter-status');
   const retry = byId<HTMLButtonElement>('retry-storage');
-  let songs: Song[] = [],
+  /** Filene, hver filtype under sitt felt, slik de sist ble lest eller lagret. */
+  let files: LibraryFiles = byField(() => []) as unknown as LibraryFiles,
     songbooks: Songbook[] = [],
     listPersonal = new Map<string, Pick<SongPersonal, 'songId' | 'capo' | 'tuning'>>();
-  /** Setlistene slik de sist ble lest, og feilen når lesingen av dem mislyktes. */
-  let setlists: Setlist[] | undefined, setlistsError: string | undefined;
+  /** Feilen fra siste lesing av biblioteket. */
+  let readError: string | undefined;
   /** En lesing av biblioteket pågår. */
   let reading = false;
   let selectedBook: string | null = null,
@@ -92,16 +94,17 @@ export function startSongLibrary(
     options.filterChanged();
   }
   function accept(snapshot: LibrarySnapshot) {
-    songs = snapshot.songs;
+    files = byField(field => snapshot[field]) as unknown as LibraryFiles;
     songbooks = snapshot.songbooks;
     listPersonal = new Map(snapshot.personal.map(state => [state.songId, state]));
     if (songbooks.some(book => book.id === selectedBook)) remoteFilterBook = undefined;
     else if (selectedBook && !remoteFilterBook) selectFilter(null);
     options.accepted(snapshot);
-    options.songsChanged(songs);
+    options.changed(files);
     draw();
   }
   function draw() {
+    const songs = files.songs;
     list.replaceChildren();
     status.dataset.error = 'false';
     const bookName = filterBooks().find(book => book.id === selectedBook)?.name ?? 'Alle';
@@ -128,27 +131,18 @@ export function startSongLibrary(
     status.classList.toggle('empty-library', !visible.length);
   }
   /**
-   * Leser biblioteket på nytt, sanger og setlister sammen. Et eldre svar som kommer etter et nyere,
-   * forkastes. Setlistene leses for seg, så en feil i dem lar sanglisten stå, og omvendt.
+   * Leser biblioteket på nytt, sanger og setlister sammen i én lesing (#180 8). Et eldre svar som kommer
+   * etter et nyere, forkastes.
    */
   async function refresh(): Promise<boolean> {
     const generation = ++readGeneration;
     retry.hidden = true;
     reading = true;
-    setlistsError = undefined;
-    options.setlistsChanged();
-    // Setlistene leses når lageret kan åpnes; en blokkert oppgradering venter ellers på dem.
-    const [read] = await Promise.allSettled([storage.library()]),
-      [lists] = read.status === 'fulfilled' ? await Promise.allSettled([storage.setlists()]) : [read];
+    readError = undefined;
+    options.changed({});
+    const [read] = await Promise.allSettled([storage.library()]);
     if (generation !== readGeneration) return false;
     reading = false;
-    setlists = lists.status === 'fulfilled' ? lists.value : undefined;
-    setlistsError =
-      lists.status === 'rejected'
-        ? lists.reason instanceof Error
-          ? lists.reason.message
-          : 'Kunne ikke lese setlistene. Prøv igjen.'
-        : undefined;
     try {
       if (read.status === 'rejected') throw read.reason;
       const snapshot = read.value;
@@ -163,22 +157,21 @@ export function startSongLibrary(
         if (generation !== readGeneration) return false;
         if (bookId === selectedBook) remoteFilterBook = cached?.books.find(book => book.id === bookId);
       }
-      accept(snapshot);
       ready = true;
       filter.disabled = false;
       add.disabled = options.importing();
-      draw();
-      options.setlistsChanged();
+      accept(snapshot);
       return true;
     } catch (error) {
       if (generation !== readGeneration) return false;
-      options.setlistsChanged();
       ready = false;
+      readError = error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.';
       filter.disabled = add.disabled = true;
       list.replaceChildren();
       status.classList.remove('empty-library');
-      status.textContent = error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.';
+      status.textContent = readError;
       retry.hidden = false;
+      options.changed({});
       return false;
     }
   }
@@ -227,42 +220,36 @@ export function startSongLibrary(
     accept,
     draw,
     refresh,
-    find: (id: string) => songs.find(song => song.id === id),
+    find: (id: string) => files.songs.find(song => song.id === id),
     /** Undertekst på sangraden, som i Sanger; brukes også av setlisten (#119 F08). */
     details: (song: Song) => songDetails(song, listPersonal.get(song.id)),
     /** Alle lokale sanger og sangbøker, uansett filter. */
-    songs: () => songs as readonly Song[],
+    songs: () => files.songs as readonly Song[],
     localBooks: () => songbooks as readonly Songbook[],
     chooseBook,
     saveInBook,
     /** Setlistene slik de sist ble lest; ingen når lesingen mislyktes eller ikke er gjort. */
-    setlists: () => setlists as readonly Setlist[] | undefined,
-    /** Feilen fra siste lesing av setlistene. */
-    setlistsError: () => setlistsError,
+    setlists: () => (ready ? (files.setlists as readonly Setlist[]) : undefined),
+    /** Feilen fra siste lesing av biblioteket. */
+    readError: () => readError,
     /** En lesing av biblioteket pågår. */
     reading: () => reading,
-    /** En setliste er lagret, ny eller endret. */
-    setlistSaved(setlist: Setlist) {
-      if (!setlists) return;
-      setlists = [...setlists.filter(known => known.id !== setlist.id), setlist];
-      options.setlistsChanged();
-    },
-    setlistDeleted(id: string) {
-      if (!setlists) return;
-      setlists = setlists.filter(known => known.id !== id);
-      options.setlistsChanged();
-    },
-    saved(song: Song, personal: SongPersonal) {
-      const index = songs.findIndex(known => known.id === song.id);
-      if (index < 0) songs.push(song);
-      else songs[index] = song;
-      listPersonal.set(song.id, personal);
-      options.songsChanged([song]);
+    /**
+     * En fil er lagret, ny eller endret, for sanger og setlister likt (#180). En sang har med det
+     * personlige laget (F1 c).
+     */
+    saved<K extends FileField>(field: K, file: LibraryFiles[K][number], personal?: SongPersonal) {
+      const known = files[field] as {id: string}[];
+      files = {...files, [field]: [...known.filter(item => item.id !== file.id), file]};
+      if (personal) listPersonal.set(file.id, personal);
+      options.changed({[field]: [file]});
       draw();
     },
-    added(song: Song) {
-      songs.push(song);
-      options.songsChanged([song]);
+    /** En fil er slettet. */
+    deleted(field: FileField, id: string) {
+      const known = files[field] as {id: string}[];
+      files = {...files, [field]: known.filter(item => item.id !== id)};
+      options.changed({});
       draw();
     },
     /** Publiseringssiden har lest sangbøkene på nytt. */

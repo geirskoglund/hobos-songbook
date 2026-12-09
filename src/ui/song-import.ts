@@ -70,7 +70,7 @@ export function startSongImport(
         library.message('Importen er avbrutt. Ingen sang er lagret.');
         return;
       }
-      library.added(song);
+      library.saved('songs', song);
       await options.imported();
     } catch (error) {
       library.message(

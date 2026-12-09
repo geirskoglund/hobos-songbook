@@ -38,8 +38,11 @@ export function startSongbook() {
       // Import rows show their songbook's current name.
       cloudPage.drawImports();
     },
-    songsChanged: songs => void setlists.songsChanged(songs),
-    setlistsChanged: () => setlists.shown(),
+    changed: files => {
+      setlists.shown();
+      // #119 F23: setlistene husker tittel og toneart til sangene som er lest eller lagret.
+      if (files.songs) void setlists.songsChanged(files.songs);
+    },
     filterChanged: () => {
       publication.render();
       setlists.draw();
@@ -73,11 +76,11 @@ export function startSongbook() {
     entry: item => entryPage.show(item),
     files: () => files,
     setlists: library.setlists,
-    readError: library.setlistsError,
+    readError: library.readError,
     reading: library.reading,
     refresh: library.refresh,
-    saved: library.setlistSaved,
-    deleted: library.setlistDeleted,
+    saved: setlist => library.saved('setlists', setlist),
+    deleted: id => library.deleted('setlists', id),
   });
   const entryPage = setlistEntryPage();
   /**

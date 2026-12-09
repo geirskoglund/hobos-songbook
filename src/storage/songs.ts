@@ -9,12 +9,14 @@ import {failureCodes, SyncFailure} from '../core/failure.ts';
 import {transferPlan, type TransferFiles, type TransferNames, type TransferPlan} from '../domain/transfer.ts';
 import {syncStateKey} from '../core/paths.ts';
 const schemaVersion = 5;
-export interface LibrarySnapshot {
+/** Filene på enheten, sanger og setlister, hver filtype under sitt felt (F1 d). */
+export interface LibraryFiles {
   songs: Song[];
+  setlists: Setlist[];
+}
+export interface LibrarySnapshot extends LibraryFiles {
   songbooks: Songbook[];
   personal: Pick<SongPersonal, 'songId' | 'capo' | 'tuning'>[];
-  /** Hvilken sangbok hver setliste hører til; en sangbok med setlister er ikke tom. */
-  setlists: Pick<Setlist, 'id' | 'songbookId'>[];
 }
 /** Det sanglageret leser fra synktilstanden i lageret `sync`: filnavnet hver fil har i Dropbox. */
 interface SyncedFileNames {
@@ -26,17 +28,43 @@ interface SyncedFileNames {
 /** En setliste slik den ligger i lageret, også fra før elementene fantes. */
 type StoredSetlist = Omit<Setlist, 'items'> & {items?: SetlistItem[]; songIds?: string[]};
 /**
- * Det lagringen på enheten skiller på mellom filtypene: lagene som hører til elementet og skrives og
- * slettes med det, og hvor synken fører filene enheten har skrevet (F1 d). Bare sanger har et
- * personlig lag (F1 c).
+ * Det lagringen på enheten skiller på mellom filtypene: lageret og feltet for slettingene i synkens
+ * endringer (F1 d), lesingen av formatet (F1 b), lagene som hører til elementet og skrives og slettes
+ * med det, og hvor synken fører filene enheten har skrevet (F1 d). Bare sanger har et personlig lag
+ * (F1 c). Den felles koden for lesing, lagring, synkens lagring og flytting spør beskrivelsen.
  */
-const storedKinds = {
-  songs: {layers: ['personal'], reservations: (state: SyncedFileNames) => state.reservations},
-  setlists: {layers: [], reservations: (state: SyncedFileNames) => state.setlistReservations},
-} as const satisfies Record<
-  'songs' | 'setlists',
-  {layers: readonly string[]; reservations(state: SyncedFileNames): Record<string, {path: string}> | undefined}
->;
+export const storedKinds = {
+  songs: {
+    layers: ['personal'],
+    remove: 'deleteSongs',
+    read: (stored: Song): Song => stored,
+    reservations: (state: SyncedFileNames) => state.reservations,
+  },
+  setlists: {
+    layers: [],
+    remove: 'deleteSetlists',
+    read: (stored: StoredSetlist): Setlist => readSetlist(stored),
+    reservations: (state: SyncedFileNames) => state.setlistReservations,
+  },
+} as const satisfies {
+  [K in keyof LibraryFiles]: {
+    layers: readonly string[];
+    remove: string;
+    read(stored: never): LibraryFiles[K][number];
+    reservations(state: SyncedFileNames): Record<string, {path: string}> | undefined;
+  };
+};
+export type FileField = keyof typeof storedKinds;
+/** Filtypene, i den rekkefølgen den felles koden går gjennom dem. */
+export const fileFields = Object.keys(storedKinds) as FileField[];
+/** Leser filtypens elementer slik de ligger i lageret, med filtypens format (F1 b). */
+export function readFiles<K extends FileField>(field: K, stored: unknown[]): LibraryFiles[K] {
+  return stored.map(item => storedKinds[field].read(item as never)) as LibraryFiles[K];
+}
+/** Hver filtype under sitt felt, laget av `make`. */
+export function byField<T>(make: (field: FileField) => T): Record<FileField, T> {
+  return Object.fromEntries(fileFields.map(field => [field, make(field)])) as Record<FileField, T>;
+}
 /** Én skriving av en fil på enheten, slik den felles lagringen tar den (#180 5). */
 interface FileWrite<T> {
   /** Feilen når lagringen ikke lykkes. */
@@ -97,8 +125,8 @@ export function songStorage(namespace: string) {
           // v5: a song or setlist stored before files belonged to a songbook gets one in the same
           // upgrade transaction, for every file type alike (#119 F38, #180 6). Not journaled.
           if (event.oldVersion < 5)
-            for (const kind of Object.keys(storedKinds) as (keyof typeof storedKinds)[]) {
-              const cursor = request.transaction!.objectStore(kind).openCursor();
+            for (const field of fileFields) {
+              const cursor = request.transaction!.objectStore(field).openCursor();
               cursor.onsuccess = () => {
                 const entry = cursor.result;
                 if (!entry) return;
@@ -256,39 +284,6 @@ export function songStorage(namespace: string) {
         db.close();
         reject(new Error('Kunne ikke lese personlige data. Prøv igjen.'));
       };
-    });
-  }
-  /**
-   * Leser setlistene uten å skrive. En setliste i en sangbok enheten ikke har, står der, som en sang
-   * (#180 6).
-   */
-  async function readSetlists(): Promise<Setlist[]> {
-    const db = await open();
-    return new Promise((resolve, reject) => {
-      const problem = () => new Error('Kunne ikke lese setlistene. Prøv igjen; lagrede data er beholdt.');
-      let result: Setlist[] = [];
-      try {
-        const tx = db.transaction('setlists', 'readonly'),
-          setlists = tx.objectStore('setlists').getAll();
-        setlists.onsuccess = () => {
-          try {
-            result = (setlists.result as StoredSetlist[]).map(readSetlist);
-          } catch {
-            tx.abort();
-          }
-        };
-        tx.oncomplete = () => {
-          db.close();
-          resolve(result);
-        };
-        tx.onabort = tx.onerror = () => {
-          db.close();
-          reject(problem());
-        };
-      } catch {
-        db.close();
-        reject(problem());
-      }
     });
   }
   /**
@@ -483,7 +478,7 @@ export function songStorage(namespace: string) {
   /** Filnavnet hver fil har i Dropbox, for hver filtype, etter ID-en på enheten. */
   function transferNames(files: TransferFiles, state?: SyncedFileNames): TransferNames {
     const names: TransferNames = {};
-    for (const field of Object.keys(storedKinds) as (keyof typeof storedKinds)[]) {
+    for (const field of fileFields) {
       const known: Record<string, string> = (names[field] = {});
       for (const item of files[field] ?? []) {
         const wire = state?.bindings?.[field]?.[item.id] ?? item.id,
@@ -497,13 +492,12 @@ export function songStorage(namespace: string) {
   async function prepareTransfer(sourceId: string, targetId: string | null, accountId?: string): Promise<TransferPlan> {
     const db = await open();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['songs', 'setlists', 'sync']),
-        songs = tx.objectStore('songs').getAll(),
-        setlists = tx.objectStore('setlists').getAll(),
+      const tx = db.transaction([...fileFields, 'sync']),
+        reads = byField(field => tx.objectStore(field).getAll()),
         state = accountId ? tx.objectStore('sync').get(syncStateKey(accountId)) : undefined;
       tx.oncomplete = () => {
         db.close();
-        const files = {songs: songs.result, setlists: setlists.result};
+        const files = byField(field => reads[field].result) as TransferFiles;
         resolve(transferPlan(files, sourceId, targetId, transferNames(files, state?.result)));
       };
       tx.onabort = tx.onerror = () => {
@@ -521,38 +515,37 @@ export function songStorage(namespace: string) {
     return new Promise((resolve, reject) => {
       let problem = new Error('Kunne ikke slette sangboken. Ingen sanger er flyttet; prøv igjen.');
       try {
-        const tx = db.transaction(['songs', 'songbooks', 'setlists', 'sync'], 'readwrite'),
-          books = tx.objectStore('songbooks'),
-          songs = tx.objectStore('songs'),
-          setlists = tx.objectStore('setlists');
+        const tx = db.transaction([...fileFields, 'songbooks', 'sync'], 'readwrite'),
+          books = tx.objectStore('songbooks');
         const readBooks = books.getAll(),
-          readSongs = songs.getAll(),
-          readSetlists = setlists.getAll(),
+          fileReads = byField(field => tx.objectStore(field).getAll()),
           readState = approval?.accountId ? tx.objectStore('sync').get(syncStateKey(approval.accountId)) : undefined;
+        const requests: IDBRequest[] = [readBooks, ...Object.values(fileReads), ...(readState ? [readState] : [])];
         let reads = 0;
         const ready = () => {
-          if (++reads !== (readState ? 4 : 3)) return;
+          if (++reads !== requests.length) return;
           try {
             const currentBooks = readBooks.result as Songbook[];
             if (!currentBooks.some(book => book.id === id)) throw new MissingSongbookError();
             if (currentBooks.length <= 1)
               throw new Error('Den siste sangboken kan ikke slettes. Opprett en annen sangbok først.');
-            const affected = (readSongs.result as Song[]).filter(song => song.songbookId === id),
-              // #119 F37: setlistene følger sangene til målboken, og en bok med setlister er ikke tom.
-              lists = (readSetlists.result as StoredSetlist[]).filter(setlist => setlist.songbookId === id);
+            // #119 F37: filene av hver filtype følger til målboken, og en bok med filer er ikke tom.
+            const affected = byField(field =>
+              (fileReads[field].result as {id: string; songbookId: string}[]).filter(file => file.songbookId === id),
+            );
             if (
-              (affected.length || lists.length) &&
+              fileFields.some(field => affected[field].length) &&
               (targetId === id || !currentBooks.some(book => book.id === targetId))
             )
               throw new Error('Velg en annen sangbok som sangene og setlistene skal overføres til.');
             if (approval) {
-              const files = {songs: readSongs.result, setlists: readSetlists.result};
+              const files = byField(field => fileReads[field].result) as TransferFiles;
               const current = transferPlan(files, id, targetId, transferNames(files, readState?.result));
               if (current.signature !== approval.plan.signature)
                 throw new Error('Sanglisten er endret. Kontroller flyttingen og prøv igjen.');
             }
-            for (const song of affected) songs.put({...song, songbookId: targetId!});
-            for (const setlist of lists) setlists.put({...setlist, songbookId: targetId!});
+            for (const field of fileFields)
+              for (const file of affected[field]) tx.objectStore(field).put({...file, songbookId: targetId!});
             books.delete(id);
             trackLocal(tx, journal => {
               const book = currentBooks.find(book => book.id === id)!;
@@ -565,7 +558,7 @@ export function songStorage(namespace: string) {
                 ...(target
                   ? {
                       target: targetId,
-                      moved: {songs: affected.map(song => song.id), setlists: lists.map(setlist => setlist.id)},
+                      moved: byField(field => affected[field].map(file => file.id)),
                     }
                   : {}),
               };
@@ -579,10 +572,7 @@ export function songStorage(namespace: string) {
             }
           }
         };
-        readBooks.onsuccess = ready;
-        readSongs.onsuccess = ready;
-        readSetlists.onsuccess = ready;
-        if (readState) readState.onsuccess = ready;
+        for (const request of requests) request.onsuccess = ready;
         tx.oncomplete = () => {
           db.close();
           resolve();
@@ -604,7 +594,6 @@ export function songStorage(namespace: string) {
     renameSongbook: (id: string, name: string) => writeSongbook(id, name, false),
     deleteSongbook,
     prepareTransfer,
-    setlists: readSetlists,
     createSetlist: (id: string, name: string, songbookId: string) => writeSetlist(id, name, {songbookId}),
     renameSetlist: (id: string, name: string) => writeSetlist(id, name),
     deleteSetlist: (id: string) => writeSetlist(id),
@@ -614,35 +603,42 @@ export function songStorage(namespace: string) {
     async library(): Promise<LibrarySnapshot> {
       const db = await open();
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(['songs', 'songbooks', 'personal', 'setlists'], 'readonly');
-        const songs = tx.objectStore('songs').getAll(),
-          books = tx.objectStore('songbooks').getAll(),
-          setlists = tx.objectStore('setlists').getAll();
-        const metadata: LibrarySnapshot['personal'] = [];
-        const cursor = tx.objectStore('personal').openCursor();
-        cursor.onsuccess = () => {
-          const entry = cursor.result;
-          if (!entry) return;
-          const {songId, capo, tuning} = entry.value as SongPersonal;
-          metadata.push({songId, capo, tuning});
-          entry.continue();
-        };
-        tx.oncomplete = () => {
+        const problem = () => new Error('Kunne ikke lese sanglisten og metadata. Prøv igjen; lagrede data er beholdt.');
+        try {
+          const tx = db.transaction([...fileFields, 'songbooks', 'personal'], 'readonly');
+          tx.onabort = tx.onerror = () => {
+            db.close();
+            reject(problem());
+          };
+          const files = byField(field => tx.objectStore(field).getAll()),
+            books = tx.objectStore('songbooks').getAll();
+          const metadata: LibrarySnapshot['personal'] = [];
+          const cursor = tx.objectStore('personal').openCursor();
+          cursor.onsuccess = () => {
+            const entry = cursor.result;
+            if (!entry) return;
+            const {songId, capo, tuning} = entry.value as SongPersonal;
+            metadata.push({songId, capo, tuning});
+            entry.continue();
+          };
+          tx.oncomplete = () => {
+            db.close();
+            try {
+              resolve({
+                // Hver filtype leses med sitt format (F1 b), alle i samme lesing (#180 8).
+                ...(byField(field => readFiles(field, files[field].result)) as LibraryFiles),
+                songbooks: books.result,
+                personal: metadata,
+              });
+            } catch {
+              reject(problem());
+            }
+          };
+        } catch {
+          // A transaction ended while it is set up: the abort handler or this rejects, once.
           db.close();
-          resolve({
-            songs: songs.result,
-            songbooks: books.result,
-            personal: metadata,
-            setlists: (setlists.result as StoredSetlist[]).map(({id, songbookId}) => ({
-              id,
-              songbookId,
-            })),
-          });
-        };
-        tx.onabort = tx.onerror = () => {
-          db.close();
-          reject(new Error('Kunne ikke lese sanglisten og metadata. Prøv igjen; lagrede data er beholdt.'));
-        };
+          reject(problem());
+        }
       });
     },
     async saveDraft(
