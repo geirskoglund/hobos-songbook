@@ -37,10 +37,9 @@ export function startSongbook() {
       bookManager.accept(snapshot);
       // Import rows show their songbook's current name.
       cloudPage.drawImports();
-      // A sync may have removed or renamed a book; setlists in a removed book get a new one on reading.
-      if (currentPage() === 'setlists') void setlists.refresh();
     },
     songsChanged: songs => void setlists.songsChanged(songs),
+    setlistsChanged: () => setlists.shown(),
     filterChanged: () => {
       publication.render();
       setlists.draw();
@@ -72,6 +71,12 @@ export function startSongbook() {
     saveInBook: library.saveInBook,
     show: item => showEntry(item),
     files: () => files,
+    setlists: library.setlists,
+    readError: library.setlistsError,
+    reading: library.reading,
+    refresh: library.refresh,
+    saved: library.setlistSaved,
+    deleted: library.setlistDeleted,
   });
   const entryPage = setlistEntryPage();
   /**
@@ -209,8 +214,8 @@ export function startSongbook() {
         setlists.reset();
         entryPage.clear();
         showPage(page);
-        if (page === 'library') void library.refresh();
-        if (page === 'setlists') void setlists.refresh();
+        // Sanger og Setlister leser biblioteket på nytt, sanger og setlister sammen (#180).
+        if (page === 'library' || page === 'setlists') void library.refresh();
         if (page === 'songbooks') await bookManager.refresh();
         if (page === 'sync') void cloudPage.refreshImports(true);
         byId(page === 'library' ? 'library-title' : `${page}-title`).focus({preventScroll: true});
@@ -236,7 +241,7 @@ export function startSongbook() {
       if (resume?.songId) {
         const song = library.find(resume.songId);
         // #124: en sang som vises fra setlisten, beholder setlisten bak seg.
-        if (song && resume.setlistItemId && (!(await setlists.restore(resume)) || !setlists.playing())) {
+        if (song && resume.setlistItemId && (!setlists.restore(resume) || !setlists.playing())) {
           setlists.reset();
           delete resume.setlistItemId;
         }
@@ -258,7 +263,7 @@ export function startSongbook() {
           resume.setlistId ||
           resume.settingsReturn?.page === 'setlists'
         ) {
-          if (!(await setlists.restore(resume))) {
+          if (!setlists.restore(resume)) {
             showPage('setlists');
             return;
           }

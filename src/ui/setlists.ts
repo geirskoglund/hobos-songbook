@@ -43,22 +43,33 @@ export function startSetlists(
     show: (item: SetlistItem) => Promise<void>;
     /** Den åpne filen og redigeringsøkten, felles med sangene (#180). */
     files: () => OpenFiles;
+    /**
+     * Setlistene slik biblioteket sist leste dem, sammen med sangene, også etter en henting (#180).
+     * Ingen når lesingen mislyktes eller ikke er gjort.
+     */
+    setlists: () => readonly Setlist[] | undefined;
+    /** Feilen fra siste lesing av setlistene. */
+    readError: () => string | undefined;
+    /** Biblioteket leses; en ny setliste venter til setlistene er lest. */
+    reading: () => boolean;
+    /** Leser biblioteket på nytt, sanger og setlister. */
+    refresh: () => Promise<boolean>;
+    /** En setliste er lagret, eller slettet; biblioteket viser den. */
+    saved: (setlist: Setlist) => void;
+    deleted: (id: string) => void;
   },
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const list = query('setlist-list'),
     status = query('setlists-status'),
     retry = query<HTMLButtonElement>('retry-setlists');
-  let items: Setlist[] = [],
-    selected: string | undefined,
-    returnView: UpdateView | undefined;
+  let selected: string | undefined, returnView: UpdateView | undefined;
   /** #124: elementet i åpen setliste som vises i sangvisningen eller på elementsiden. */
   let playing: string | undefined;
-  /** False until the setlists are read, and after a failed read, whose error must stay visible. */
-  let loaded = false;
-  let generation = 0,
-    writing: Promise<void> | undefined,
-    nameEditor: ReturnType<typeof nameDialog> | undefined;
+  const items = () => options.setlists() ?? [];
+  /** Det radene i oversikten sist ble tegnet med. */
+  let drawn = '';
+  let writing: Promise<void> | undefined, nameEditor: ReturnType<typeof nameDialog> | undefined;
   const filter = songbookFilter('setlist-songbook-filter', 'setlists', options.books, options.selected, options.select);
   const add = floatingAction('Ny setliste', () =>
     options.chooseBook('Opprett i sangbok', add, id => edit(add, undefined, id)),
@@ -67,10 +78,7 @@ export function startSetlists(
     songs: options.songs,
     details: options.details,
     books: options.localBooks,
-    changed: saved => {
-      items = items.map(item => (item.id === saved.id ? saved : item));
-      draw();
-    },
+    changed: options.saved,
     open: item => void play(item),
     files: options.files,
   });
@@ -101,7 +109,7 @@ export function startSetlists(
     await options.show(item);
   }
   /** Elementene i åpen setliste, i setlistens rekkefølge. */
-  const playlist = () => items.find(item => item.id === selected)?.items ?? [];
+  const playlist = () => items().find(item => item.id === selected)?.items ?? [];
   filter.button.disabled = true;
   add.id = 'add-setlist';
   add.disabled = true;
@@ -115,7 +123,7 @@ export function startSetlists(
     }
     selected = id;
     // #119 F02: en tom setliste åpner i Rediger, også en som finnes fra før.
-    const setlist = items.find(item => item.id === id)!;
+    const setlist = items().find(item => item.id === id)!;
     detail.show(setlist, !setlist.items.length);
     showPage('setlist');
     query('setlist-title').focus({preventScroll: true});
@@ -123,73 +131,86 @@ export function startSetlists(
   }
   function draw() {
     filter.render();
-    if (!loaded) return;
-    list.replaceChildren();
+    const all = options.setlists(),
+      error = options.readError();
+    retry.hidden = !error;
+    filter.button.disabled = !all;
+    add.disabled = !all || options.reading();
+    if (!all) {
+      // En lesing som mislyktes, viser feilen til setlistene er lest.
+      list.replaceChildren();
+      drawn = '';
+      status.classList.remove('empty-library');
+      status.textContent = error ?? '';
+      return;
+    }
     const book = options.selected();
-    items.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-    const visible = items.filter(item => book === null || item.songbookId === book);
-    for (const item of visible) {
-      const {row, main, more} = listRow({
-        title: item.name,
+    const visible = [...all]
+      .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+      .filter(item => book === null || item.songbookId === book)
+      .map(item => ({
+        item,
         // #119 F36: ved Alle viser raden hvilken sangbok setlisten hører til.
         details: [
           ...(book === null ? [options.bookName(item.songbookId) ?? ''] : []),
           songCount(setlistSongCount(item.items)),
         ],
-        choose: () => openSetlist(item.id),
-        menu: opener =>
-          contextMenu(
-            opener,
-            [
-              {name: 'Endre info', icon: 'rediger', run: () => edit(opener, item)},
-              {name: 'Slett', icon: 'slett', run: () => remove(opener, item)},
-            ],
-            'below',
-          ),
-      });
-      main.id = `setlist-${item.id}`;
-      main.dataset.setlistId = item.id;
-      more.id = `setlist-menu-${item.id}`;
-      list.append(row);
+      }));
+    // Radene tegnes bare på nytt når det de viser, er endret, så fokus og åpne menyer beholdes når
+    // biblioteket leses på nytt.
+    const content = JSON.stringify(visible.map(({item, details}) => [item.id, item.name, details]));
+    if (content !== drawn) {
+      drawn = content;
+      list.replaceChildren(...visible.map(({item, details}) => row(item, details)));
     }
     const bookName = options.books().find(known => known.id === book)?.name ?? 'Alle';
     status.textContent = visible.length
       ? ''
-      : items.length
+      : all.length
         ? `Ingen setlister i ${bookName}. Velg en annen sangbok, eller bruk plussknappen for å opprette en setliste.`
         : 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.';
     status.classList.toggle('empty-library', !visible.length);
   }
-  async function refresh() {
-    const reading = ++generation;
-    retry.hidden = true;
-    add.disabled = true;
-    try {
-      const next = await storage.setlists();
-      if (reading !== generation) return false;
-      items = next;
-      loaded = true;
-      draw();
-      add.disabled = filter.button.disabled = false;
-      return true;
-    } catch (error) {
-      if (reading !== generation) return false;
-      loaded = false;
-      filter.button.disabled = true;
-      status.classList.remove('empty-library');
-      status.textContent = error instanceof Error ? error.message : 'Kunne ikke lese setlistene. Prøv igjen.';
-      retry.hidden = false;
-      return false;
-    }
+  /** En rad i oversikten. */
+  function row(item: Setlist, details: string[]) {
+    const {row, main, more} = listRow({
+      title: item.name,
+      details,
+      choose: () => openSetlist(item.id),
+      menu: opener =>
+        contextMenu(
+          opener,
+          [
+            {name: 'Endre info', icon: 'rediger', run: () => edit(opener, item)},
+            {name: 'Slett', icon: 'slett', run: () => remove(opener, item)},
+          ],
+          'below',
+        ),
+    });
+    main.id = `setlist-${item.id}`;
+    main.dataset.setlistId = item.id;
+    more.id = `setlist-menu-${item.id}`;
+    return row;
   }
   retry.addEventListener('click', () => {
-    void refresh();
+    void options.refresh();
   });
+  /** Biblioteket har lest setlistene på nytt, eller en er lagret: oversikten og åpen setliste viser dem. */
+  function shown() {
+    draw();
+    showOpen();
+  }
+  /** Åpen setliste viser lagret innhold og bibliotekets gjeldende sanger. */
+  function showOpen() {
+    const open = items().find(item => item.id === selected);
+    if (open) detail.update(open);
+  }
   let remembering: Promise<unknown> = Promise.resolve();
   /**
    * #119 F23–F24: sangene er lest på nytt, eller én sang er lagret. Setlistene husker sangenes sist
    * kjente tittel og toneart, og åpen setliste viser endringer, så en sang som mangler eller kommer
-   * tilbake vises riktig. Sanger som ikke er gitt, berøres ikke.
+   * tilbake vises riktig. Sanger som ikke er gitt, berøres ikke. Er en setliste endret, leses
+   * biblioteket på nytt, som etter en henting.
    */
   async function songsChanged(songs: readonly Song[]) {
     const known = new Map(
@@ -197,16 +218,8 @@ export function startSetlists(
     );
     const run = remembering.then(() => storage.rememberSetlistSongs(known)).catch(() => false);
     remembering = run;
-    if ((await run) && loaded) {
-      // Leses stille: en feil her lar oversikten og åpen setliste stå som de var.
-      const reading = ++generation;
-      const next = await storage.setlists().catch(() => undefined);
-      if (reading !== generation || !next) return;
-      items = next;
-      draw();
-    }
-    const shown = items.find(item => item.id === selected);
-    if (shown) detail.update(shown);
+    if ((await run) && options.setlists()) await options.refresh();
+    else showOpen();
   }
 
   function edit(opener: HTMLElement, item?: Setlist, songbookId?: string) {
@@ -221,9 +234,8 @@ export function startSetlists(
         const saved = item
           ? await editing(id, () => storage.renameSetlist(id, name))
           : await create(id, name, songbookId!);
-        items = [...items.filter(current => current.id !== id), saved!];
         // Som for sanger viser filteret boken den nye setlisten ble opprettet i (lagringen valgte den).
-        draw();
+        options.saved(saved!);
       },
       saved: () => {
         if (item) query(`setlist-menu-${id}`).focus({preventScroll: true});
@@ -280,8 +292,7 @@ export function startSetlists(
           // The index counts the visible rows, which the book filter may limit.
           const rows = [...list.querySelectorAll<HTMLButtonElement>('.row-choice')],
             index = rows.findIndex(row => row.dataset.setlistId === item.id);
-          items = items.filter(current => current.id !== item.id);
-          draw();
+          options.deleted(item.id);
           lifecycle.close();
           const remaining = list.querySelectorAll<HTMLButtonElement>('.row-choice');
           (remaining[Math.min(index, remaining.length - 1)] ?? add).focus({preventScroll: true});
@@ -303,7 +314,7 @@ export function startSetlists(
     filterButton: filter.button,
     modeButton: detail.modeButton,
     draw,
-    refresh,
+    shown,
     songsChanged,
     dirty: () => Boolean(nameEditor?.dirty() || writing || detail.dirty()),
     context: (): SetlistView => ({
@@ -339,11 +350,12 @@ export function startSetlists(
       selected = undefined;
       returnView = undefined;
     },
-    restore: async (view: UpdateView) => {
-      if (!(await refresh())) return false;
+    /** Gjenoppretter setlisten etter en appoppdatering, fra setlistene biblioteket har lest. */
+    restore: (view: UpdateView) => {
+      if (!options.setlists()) return false;
       selected = view.setlistId;
       returnView = view.setlistsReturn;
-      if (selected && !items.some(item => item.id === selected)) {
+      if (selected && !items().some(item => item.id === selected)) {
         selected = undefined;
         returnView = undefined;
         view.setlistId = undefined;
@@ -357,10 +369,10 @@ export function startSetlists(
             setlistsReturn: undefined,
           };
       }
-      const shown = items.find(item => item.id === selected);
-      if (shown) detail.show(shown, Boolean(view.setlistEditing));
+      const open = items().find(item => item.id === selected);
+      if (open) detail.show(open, Boolean(view.setlistEditing));
       // #124: en appoppdatering beholder elementet som vises fra setlisten, så lenge det finnes.
-      playing = shown?.items.some(item => item.id === view.setlistItemId) ? view.setlistItemId : undefined;
+      playing = open?.items.some(item => item.id === view.setlistItemId) ? view.setlistItemId : undefined;
       setSetlistPlay(Boolean(playing));
       if (!playing) delete view.setlistItemId;
       return true;

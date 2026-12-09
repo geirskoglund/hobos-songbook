@@ -4,14 +4,16 @@ import {parseChordPro} from '../domain/chordpro.ts';
 import {gripKey} from '../domain/personal.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
+import type {Setlist} from '../domain/setlist.ts';
 import {readSongbookFilter, saveSongbookFilter} from '../storage/songbook-filter.ts';
 import type {LibrarySnapshot, songStorage} from '../storage/songs.ts';
 
 export type SongLibrary = ReturnType<typeof startSongLibrary>;
 
 /**
- * Sanglisten med sangbokfilteret (D10) og Legg til sang. Eier sangene, sangbøkene og filtervalget
- * slik de sist ble lest fra lageret, og sangboken brukeren sist lagret i.
+ * Sanglisten med sangbokfilteret (D10) og Legg til sang. Eier filene, sanger og setlister, sangbøkene
+ * og filtervalget slik de sist ble lest fra lageret, og sangboken brukeren sist lagret i. Sanger og
+ * setlister leses på nytt sammen, også etter en henting (#180).
  */
 export function startSongLibrary(
   storage: ReturnType<typeof songStorage>,
@@ -20,6 +22,8 @@ export function startSongLibrary(
     accepted: (snapshot: LibrarySnapshot) => void;
     /** Sangene som er lest på nytt, eller sangen som er lagret eller lagt til. */
     songsChanged: (songs: readonly Song[]) => void;
+    /** Setlistene er lest på nytt, eller en setliste er lagret eller slettet. */
+    setlistsChanged: () => void;
     filterChanged: () => void;
     open: (song: Song) => void;
     importing: () => boolean;
@@ -42,6 +46,10 @@ export function startSongLibrary(
   let songs: Song[] = [],
     songbooks: Songbook[] = [],
     listPersonal = new Map<string, Pick<SongPersonal, 'songId' | 'capo' | 'tuning'>>();
+  /** Setlistene slik de sist ble lest, og feilen når lesingen av dem mislyktes. */
+  let setlists: Setlist[] | undefined, setlistsError: string | undefined;
+  /** En lesing av biblioteket pågår. */
+  let reading = false;
   let selectedBook: string | null = null,
     ready = false,
     readGeneration = 0;
@@ -119,13 +127,31 @@ export function startSongLibrary(
         : 'Ingen sanger ennå. Bruk Legg til sang for å opprette eller importere din første sang.';
     status.classList.toggle('empty-library', !visible.length);
   }
-  /** Leser biblioteket på nytt. Et eldre svar som kommer etter et nyere, forkastes. */
+  /**
+   * Leser biblioteket på nytt, sanger og setlister sammen. Et eldre svar som kommer etter et nyere,
+   * forkastes. Setlistene leses for seg, så en feil i dem lar sanglisten stå, og omvendt.
+   */
   async function refresh(): Promise<boolean> {
     const generation = ++readGeneration;
     retry.hidden = true;
+    reading = true;
+    setlistsError = undefined;
+    options.setlistsChanged();
+    // Setlistene leses når lageret kan åpnes; en blokkert oppgradering venter ellers på dem.
+    const [read] = await Promise.allSettled([storage.library()]),
+      [lists] = read.status === 'fulfilled' ? await Promise.allSettled([storage.setlists()]) : [read];
+    if (generation !== readGeneration) return false;
+    reading = false;
+    setlists = lists.status === 'fulfilled' ? lists.value : undefined;
+    setlistsError =
+      lists.status === 'rejected'
+        ? lists.reason instanceof Error
+          ? lists.reason.message
+          : 'Kunne ikke lese setlistene. Prøv igjen.'
+        : undefined;
     try {
-      const snapshot = await storage.library();
-      if (generation !== readGeneration) return false;
+      if (read.status === 'rejected') throw read.reason;
+      const snapshot = read.value;
       const bookId = selectedBook;
       if (
         bookId &&
@@ -142,9 +168,11 @@ export function startSongLibrary(
       filter.disabled = false;
       add.disabled = options.importing();
       draw();
+      options.setlistsChanged();
       return true;
     } catch (error) {
       if (generation !== readGeneration) return false;
+      options.setlistsChanged();
       ready = false;
       filter.disabled = add.disabled = true;
       list.replaceChildren();
@@ -207,6 +235,23 @@ export function startSongLibrary(
     localBooks: () => songbooks as readonly Songbook[],
     chooseBook,
     saveInBook,
+    /** Setlistene slik de sist ble lest; ingen når lesingen mislyktes eller ikke er gjort. */
+    setlists: () => setlists as readonly Setlist[] | undefined,
+    /** Feilen fra siste lesing av setlistene. */
+    setlistsError: () => setlistsError,
+    /** En lesing av biblioteket pågår. */
+    reading: () => reading,
+    /** En setliste er lagret, ny eller endret. */
+    setlistSaved(setlist: Setlist) {
+      if (!setlists) return;
+      setlists = [...setlists.filter(known => known.id !== setlist.id), setlist];
+      options.setlistsChanged();
+    },
+    setlistDeleted(id: string) {
+      if (!setlists) return;
+      setlists = setlists.filter(known => known.id !== id);
+      options.setlistsChanged();
+    },
     saved(song: Song, personal: SongPersonal) {
       const index = songs.findIndex(known => known.id === song.id);
       if (index < 0) songs.push(song);

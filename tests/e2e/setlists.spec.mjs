@@ -2453,3 +2453,65 @@ for (const [kind, {store, field, item, remote, overview}] of Object.entries(inDe
     await expect.poll(async () => (await stored()).songbookId).toBe('standard');
     await expect.poll(() => library()[field][id].path).toMatch(/^\/Songbooks\/Standard\/Private\//);
   });
+
+// #180 8: after a fetch, the overview and the open file show the new content, also after Tilbake. The
+// same scenario is run for a song and a setlist: Synkroniser is under way when the file is opened, the
+// sync waits while it is open, and Tilbake lets the run fetch the version another device made.
+const fetchedWhileOpen = {
+  async song(page, mock) {
+    const song = await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
+    await goSongs(page);
+    await expect.poll(() => Boolean(songFile(mock, song.id))).toBe(true);
+    const path = JSON.parse(mock.find('/.app/library.json').text).songs[song.id].path;
+    return {
+      change: () => mock.put(path, '{t: Fra Dropbox}\nOrd'),
+      overview: () => goSongs(page),
+      rows: page.locator('#song-list .row-choice'),
+      title: page.locator('#song-title'),
+    };
+  },
+  async setlist(page, mock) {
+    const path = '/Songbooks/Standard/Private/Øving.setlist';
+    await goSetlists(page);
+    await create(page, 'Øving');
+    await expect.poll(() => Boolean(mock.find(path))).toBe(true);
+    return {
+      change: () => mock.put(path, JSON.stringify({...JSON.parse(mock.find(path).text), name: 'Fra Dropbox'})),
+      overview: () => goSetlists(page),
+      rows: page.locator('#setlist-list .row-choice'),
+      title: page.locator('#setlist-title'),
+    };
+  },
+};
+for (const [kind, prepare] of Object.entries(fetchedWhileOpen))
+  test(`#180 8: a ${kind} fetched by Synkroniser is shown with the new content in the overview after Tilbake, and when it is opened again`, async ({
+    page,
+    context,
+  }) => {
+    const mock = await dropboxMock(context);
+    await page.goto(url);
+    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+    const {change, overview, rows, title} = await prepare(page, mock);
+    // Another device changes the file.
+    change();
+    await openMenu(page);
+    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+    await importListChecked(page);
+    await expect(page.locator('#dropbox-sync')).toBeEnabled();
+    const release = mock.hold('/list_folder/continue');
+    try {
+      await page.locator('#dropbox-sync').click();
+      await expect(page.locator('#sync-status')).toHaveText('Synkroniserer…');
+      await overview();
+      await rows.first().click();
+      await expect(title).toHaveText(/^(Alfa|Øving)$/);
+    } finally {
+      release();
+    }
+    await page.waitForTimeout(500);
+    await page.locator('#back').click();
+    await expect(rows).toHaveText([/^Fra Dropbox/]);
+    await expect(page.locator('#header-sync-status')).not.toHaveText('Synkroniserer…');
+    await rows.first().click();
+    await expect(title).toHaveText('Fra Dropbox');
+  });
