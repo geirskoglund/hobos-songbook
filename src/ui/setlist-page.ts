@@ -29,6 +29,36 @@ import {
 import {rowHandle} from './row-drag.ts';
 import {noteDialog} from './setlist-note-dialog.ts';
 import type {OpenFiles} from './open-files.ts';
+import {createDraftSaver, type DraftKind} from './draft-saver.ts';
+import type {SongLibrary} from './song-library.ts';
+
+/**
+ * Utkastet til den åpne setlisten: hver endring vises med en gang og lagres gjennom den felles
+ * lagringen av utkastet, som en sangs redigeringsøkt (#180 5).
+ */
+function setlistDraft(saved: Setlist) {
+  let draft = saved,
+    baseline = saved;
+  return {
+    get setlist() {
+      return draft;
+    },
+    change(change: (items: SetlistItem[]) => SetlistItem[]) {
+      draft = {...draft, items: change(draft.items)};
+    },
+    /** Den lagrede setlisten; utkastet følger den når det ikke har ulagrede endringer. */
+    stored(setlist: Setlist) {
+      if (draft === baseline) draft = setlist;
+      baseline = setlist;
+    },
+    dirty: () => draft !== baseline,
+    snapshot: () => draft,
+    markSaved(snapshot: Setlist) {
+      baseline = snapshot;
+    },
+  };
+}
+type SetlistDraft = ReturnType<typeof setlistDraft>;
 
 /**
  * Setlistens detaljside med Visning og Rediger (#119 F01–F05). Endringer lagres med en gang, og
@@ -36,12 +66,12 @@ import type {OpenFiles} from './open-files.ts';
  */
 export function setlistPage(
   storage: ReturnType<typeof songStorage>,
+  library: Pick<SongLibrary, 'saved' | 'saveInBook'>,
   options: {
     songs: () => readonly Song[];
     /** #119 F08: samme undertekst som sangraden i Sanger. */
     details: (song: Song) => string[];
     books: () => readonly Songbook[];
-    changed: (setlist: Setlist) => void;
     /** #119 F25: radtrykk i Visning åpner elementet. */
     open: (item: SetlistItem) => void;
     /** Den åpne filen og redigeringsøkten, felles med sangene: setlisten lastes opp når brukeren går ut av den (#180). */
@@ -56,9 +86,9 @@ export function setlistPage(
   const list = document.createElement('ul');
   list.id = 'setlist-items';
   list.className = 'song-list';
-  let current: Setlist | undefined,
-    editing = false,
-    writing: Promise<unknown> | undefined;
+  let draft: SetlistDraft | undefined,
+    editing = false;
+  const current = () => draft?.setlist;
   /** Innholdet listen sist ble tegnet med, og om en ny tegning venter på at en rad slippes. */
   let drawn = '',
     waiting = false;
@@ -82,6 +112,19 @@ export function setlistPage(
   add.setAttribute('aria-haspopup', 'menu');
   add.setAttribute('aria-expanded', 'false');
   section.append(status, list, add);
+  /** Setlisten som filtype for den felles lagringen av utkastet (#180 5). */
+  const kind: DraftKind<SetlistDraft, Setlist, 'setlists'> = {
+    field: 'setlists',
+    holder: 'setlist',
+    status,
+    unsaved: 'Kunne ikke lagre. Prøv igjen.',
+    write: async (_draft, snapshot) => ({file: await storage.changeSetlistItems(snapshot.id, () => snapshot.items)}),
+  };
+  const saver = createDraftSaver(kind, library, options.files, {
+    draft: () => draft,
+    dirty: () => Boolean(draft?.dirty()),
+    saved: () => drawStatus(),
+  });
 
   function setEditing(next: boolean) {
     editing = next;
@@ -91,18 +134,19 @@ export function setlistPage(
     draw();
   }
   function draw() {
-    if (!current) return;
-    heading.textContent = current.name;
-    setPageTitle('setlist', current.name);
+    const setlist = current();
+    if (!setlist) return;
+    heading.textContent = setlist.name;
+    setPageTitle('setlist', setlist.name);
     add.hidden = !editing;
     // F03/F04: radtrykk åpner elementet i Visning og gjør ingenting i Rediger. Radmenyen og
     // flyttehåndtaket finnes bare i Rediger.
-    const contents = rowContents(current);
-    drawn = shownContent(current, contents);
+    const contents = rowContents(setlist);
+    drawn = shownContent(setlist, contents);
     waiting = false;
-    const count = current.items.length;
+    const count = setlist.items.length;
     list.replaceChildren(
-      ...current.items.map((item, index) => {
+      ...setlist.items.map((item, index) => {
         const content = contents[index];
         if (!editing) {
           const {row, main} = listRow({...content, choose: () => options.open(item)});
@@ -133,13 +177,20 @@ export function setlistPage(
         return row;
       }),
     );
-    status.textContent = current.items.length
+    drawStatus();
+  }
+  /** Teksten for en tom setliste. En feil fra lagringen står til lagringen lykkes eller setlisten lukkes. */
+  function drawStatus() {
+    const setlist = current();
+    if (!setlist) return;
+    const failed = status.dataset.error === 'true';
+    status.classList.toggle('empty-library', !failed && !setlist.items.length);
+    if (failed) return;
+    status.textContent = setlist.items.length
       ? ''
       : editing
         ? 'Setlisten er tom. Bruk plussknappen for å legge til sanger.'
         : 'Setlisten er tom. Velg Rediger for å legge til sanger.';
-    status.classList.toggle('empty-library', !current.items.length);
-    status.hidden = Boolean(current.items.length);
   }
 
   function rowContents(setlist: Setlist) {
@@ -153,12 +204,13 @@ export function setlistPage(
    * åpne menyer og flyttingen beholdes.
    */
   function redraw() {
-    if (!current) return;
+    const setlist = current();
+    if (!setlist) return;
     if (list.classList.contains('list-dragging')) {
       waiting = true;
       return;
     }
-    if (shownContent(current, rowContents(current)) !== drawn) draw();
+    if (shownContent(setlist, rowContents(setlist)) !== drawn) draw();
     else waiting = false;
   }
   /** F08/F09: sangrader har undertekst; pauser og påminnelser har ikon foran teksten. */
@@ -174,23 +226,21 @@ export function setlistPage(
   }
   /** F18/F19: nye pauser og påminnelser legges nederst. */
   function addNoteRow(type: 'pause' | 'reminder') {
-    const setlist = current;
-    if (!setlist) return;
+    if (!draft) return;
     noteDialog({
       type,
       opener: add,
-      save: note => save(setlist.id, items => addNote(items, note, crypto.randomUUID())),
+      save: note => save(items => addNote(items, note, crypto.randomUUID())),
     });
   }
   /** F20: Endre åpner samme dialog med gjeldende verdier. */
   function editNoteRow(opener: HTMLButtonElement, item: SetlistItem & {type: 'pause' | 'reminder'}) {
-    const setlist = current;
-    if (!setlist) return;
+    if (!draft) return;
     noteDialog({
       type: item.type,
       initial: item,
       opener,
-      save: note => save(setlist.id, items => changeNote(items, item.id, note)),
+      save: note => save(items => changeNote(items, item.id, note)),
       // Raden tegnes på nytt, så fokus går til den nye radmenyen.
       saved: () => document.getElementById(`setlist-item-menu-${item.id}`)?.focus({preventScroll: true}),
     });
@@ -200,7 +250,7 @@ export function setlistPage(
    * øverst, sanglisten fyller resten og E03 står nederst, så dialogen aldri endrer størrelse.
    */
   function chooseSongs() {
-    const setlist = current;
+    const setlist = current();
     if (!setlist) return;
     const books = [...options.books()].sort((a, b) => a.name.localeCompare(b.name, 'nb'));
     // F13: filteret starter på setlistens egen sangbok, og valget lagres ikke.
@@ -234,11 +284,8 @@ export function setlistPage(
     songList.setAttribute('aria-label', 'Sanger');
     songList.setAttribute('aria-multiselectable', 'true');
     arrowNavigation(songList, () => [...songList.querySelectorAll<HTMLButtonElement>('.selectable-row')]);
-    const empty = document.createElement('p'),
-      error = document.createElement('p');
+    const empty = document.createElement('p');
     empty.className = 'add-songs-empty';
-    error.className = 'field-error';
-    error.setAttribute('role', 'alert');
     const cancel = () => {
       if (!saving) lifecycle.close();
     };
@@ -292,25 +339,19 @@ export function setlistPage(
     async function confirm() {
       if (saving || !chosen.length) return;
       setBusy(true);
-      error.textContent = '';
       const songs = chosen.map(id => available.find(song => song.id === id)!);
-      try {
-        await save(setlist!.id, items =>
-          addSongs(
-            items,
-            songs.map(song => ({id: song.id, title: song.title, key: parseChordPro(song.original, song.title).key})),
-            () => crypto.randomUUID(),
-          ),
-        );
-        saving = false;
-        lifecycle.close();
-      } catch (cause) {
-        error.textContent = cause instanceof Error ? cause.message : 'Kunne ikke legge til sangene. Prøv igjen.';
-        setBusy(false);
-      }
+      await save(items =>
+        addSongs(
+          items,
+          songs.map(song => ({id: song.id, title: song.title, key: parseChordPro(song.original, song.title).key})),
+          () => crypto.randomUUID(),
+        ),
+      );
+      saving = false;
+      lifecycle.close();
     }
     drawSongs();
-    box.append(controlHeading('Legg til sanger', 'legg-til'), filterSection, songList, empty, error, actions);
+    box.append(controlHeading('Legg til sanger', 'legg-til'), filterSection, songList, empty, actions);
     document.body.classList.add('original-open');
     const lifecycle = openDialog(box, {
       opener: add,
@@ -333,67 +374,56 @@ export function setlistPage(
   }
   /** F21/F22: den nye rekkefølgen lagres med en gang, og fokus blir på radens håndtak. */
   async function moveRow(item: SetlistItem, to: number) {
-    const setlist = current;
-    if (!setlist) return;
     const focused = document.activeElement?.id === `setlist-item-handle-${item.id}`;
-    try {
-      await save(setlist.id, items => moveItem(items, item.id, to));
-    } catch (cause) {
-      draw();
-      showError(cause instanceof Error ? cause.message : 'Kunne ikke flytte raden. Prøv igjen.');
-      return;
-    }
+    const saved = save(items => moveItem(items, item.id, to));
     if (focused) document.getElementById(`setlist-item-handle-${item.id}`)?.focus({preventScroll: true});
-  }
-  function showError(message: string) {
-    status.hidden = false;
-    status.classList.remove('empty-library');
-    status.textContent = message;
+    await saved;
   }
   async function removeRow(item: SetlistItem) {
-    const setlist = current;
+    const setlist = current();
     if (!setlist) return;
     const index = setlist.items.findIndex(known => known.id === item.id);
-    try {
-      await save(setlist.id, items => removeItem(items, item.id));
-    } catch (cause) {
-      showError(cause instanceof Error ? cause.message : 'Kunne ikke fjerne raden. Prøv igjen.');
-      return;
-    }
+    const saved = save(items => removeItem(items, item.id));
     // Fokus går til menyen på raden som tok plassen, ellers forrige rad, ellers plussknappen.
     const menus = [...list.querySelectorAll<HTMLButtonElement>('.row-menu')];
     (menus[Math.min(index, menus.length - 1)] ?? add).focus();
+    await saved;
   }
-  /** F05: hver endring lagres med en gang. */
-  async function save(id: string, change: Parameters<typeof storage.changeSetlistItems>[1]) {
-    const pending = storage.changeSetlistItems(id, change);
-    writing = pending;
-    try {
-      const saved = await pending;
-      void options
-        .files()
-        .changed('setlist')
-        .catch(error => showError(error instanceof Error ? error.message : 'Synkpausen kunne ikke lagres.'));
-      if (current?.id === saved.id) current = saved;
-      options.changed(saved);
-      draw();
-    } finally {
-      if (writing === pending) writing = undefined;
-    }
+  /**
+   * F05: hver endring vises og lagres med en gang, gjennom den felles lagringen av utkastet som en
+   * sangs endring (#180 5). En mislykket lagring lar endringen stå, med Prøv lagring igjen.
+   */
+  async function save(change: (items: SetlistItem[]) => SetlistItem[]) {
+    if (!draft) return;
+    draft.change(change);
+    draw();
+    saver.edited();
+    await saver.flush();
   }
 
+  /**
+   * Før brukeren går ut av setlisten, som for en sang: lagringen fullføres, og er noe fortsatt
+   * ulagret, spør appen om det skal lagres. Gir false hvis brukeren blir.
+   */
+  async function leave() {
+    if (draft && !(await saver.leave())) return false;
+    draft = undefined;
+    return true;
+  }
   return {
     modeButton: mode,
     /** F02: en tom setliste åpner i Rediger, en med innhold i Visning. */
     show(setlist: Setlist, edit: boolean) {
-      current = setlist;
+      draft = setlistDraft(setlist);
       marked = undefined;
       mode.hidden = false;
       setEditing(edit);
       void options
         .files()
         .open('setlist', setlist.id, edit)
-        .catch(error => showError(error instanceof Error ? error.message : 'Kunne ikke pause synkronisering.'));
+        .catch(error =>
+          saver.notify(error instanceof Error ? error.message : 'Kunne ikke pause synkronisering.', true),
+        );
     },
     editing: () => editing,
     /**
@@ -421,27 +451,28 @@ export function setlistPage(
     },
     /** Viser lagret innhold og bibliotekets gjeldende sanger, bare der noe er endret. */
     update(setlist: Setlist) {
-      if (current?.id !== setlist.id) return;
-      current = setlist;
+      if (current()?.id !== setlist.id) return;
+      draft!.stored(setlist);
       redraw();
     },
     /**
-     * Går ut av setlisten som brukeren går ut av en sang: en pågående lagring fullføres, og utgangen
-     * venter på at økten lukkes (#180).
+     * Går ut av setlisten som brukeren går ut av en sang: lagringen fullføres, og er noe fortsatt
+     * ulagret, spør appen om det skal lagres. Utgangen venter på at økten lukkes (#180). Gir false
+     * hvis brukeren blir.
      */
-    async close() {
-      await writing?.catch(() => undefined);
-      current = undefined;
+    leave,
+    async close(): Promise<boolean> {
+      if (!(await leave())) return false;
+      saver.reset();
       setPageTitle('setlist', undefined);
       editing = false;
       mode.hidden = true;
       list.replaceChildren();
       await options.files().close('setlist');
+      return true;
     },
-    dirty: () => Boolean(writing),
-    settled: async () => {
-      await writing?.catch(() => undefined);
-    },
+    dirty: () => Boolean(draft?.dirty() || saver.pending()),
+    settled: () => saver.settle(),
   };
 }
 

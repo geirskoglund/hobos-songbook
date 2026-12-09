@@ -72,7 +72,7 @@ export function startSongbook() {
     localBooks: library.localBooks,
     bookName: id => bookManager.bookName(id),
     chooseNew: library.chooseNew,
-    saveInBook: library.saveInBook,
+    library,
     show: item => showEntry(item),
     entry: item => entryPage.show(item),
     files: () => files,
@@ -80,7 +80,6 @@ export function startSongbook() {
     readError: library.readError,
     reading: library.reading,
     refresh: library.refresh,
-    saved: setlist => library.saved('setlists', setlist),
     deleted: id => library.deleted('setlists', id),
   });
   const entryPage = setlistEntryPage();
@@ -207,6 +206,7 @@ export function startSongbook() {
       if (page === 'publication') void publication.open();
       return;
     }
+    if (!(await setlists.leave())) return;
     const left = await songPage.close(
       async () => {
         await setlists.reset();

@@ -12,6 +12,7 @@ import {currentPage, setSetlistPlay, showPage} from './layout.ts';
 import {setlistPage} from './setlist-page.ts';
 import {captureView, focusUpdateView, restoreUpdateView, type UpdateView} from './update-view.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
+import type {SongLibrary} from './song-library.ts';
 
 /**
  * Setlisteoversikten. Sangbokfilteret (D09) deler lagret valg med Sanger og Publisering, og en ny
@@ -33,12 +34,11 @@ export function startSetlists(
     bookName: (id: string) => string | undefined;
     /** Bokvalget for en ny setliste, med steget før og forslaget som for en ny sang (D23, #180). */
     chooseNew: (title: string, opener: HTMLElement, accepted: (id: string) => void) => Promise<void>;
-    /** Lagrer en ny setliste i valgt sangbok som en ny sang, med bokvalget igjen hvis boken er slettet. */
-    saveInBook: <T>(
-      songbookId: string,
-      opener: () => HTMLElement,
-      save: (songbookId: string) => Promise<T>,
-    ) => Promise<T | null>;
+    /**
+     * Biblioteket: en ny setliste lagres i valgt sangbok som en ny sang, med bokvalget igjen hvis boken
+     * er slettet, og en lagret setliste vises i biblioteket som en lagret sang (#180).
+     */
+    library: Pick<SongLibrary, 'saved' | 'saveInBook'>;
     /** #119 F25: viser elementet i sangvisningen eller på elementsiden. */
     show: (item: SetlistItem) => Promise<void>;
     /** #124: viser elementet på elementsiden igjen etter en oppdatering. */
@@ -56,8 +56,7 @@ export function startSetlists(
     reading: () => boolean;
     /** Leser biblioteket på nytt, sanger og setlister. */
     refresh: () => Promise<boolean>;
-    /** En setliste er lagret, eller slettet; biblioteket viser den. */
-    saved: (setlist: Setlist) => void;
+    /** En setliste er slettet; biblioteket viser det. */
     deleted: (id: string) => void;
   },
 ) {
@@ -76,11 +75,10 @@ export function startSetlists(
   const add = floatingAction('Ny setliste', () => {
     void options.chooseNew('Opprett i sangbok', add, id => edit(add, undefined, id));
   });
-  const detail = setlistPage(storage, {
+  const detail = setlistPage(storage, options.library, {
     songs: options.songs,
     details: options.details,
     books: options.localBooks,
-    changed: options.saved,
     open: item => void play(item),
     files: options.files,
   });
@@ -237,7 +235,7 @@ export function startSetlists(
           ? await editing(id, () => storage.renameSetlist(id, name))
           : await create(id, name, songbookId!);
         // Som for sanger viser filteret boken den nye setlisten ble opprettet i (lagringen valgte den).
-        options.saved(saved!);
+        options.library.saved('setlists', saved!);
       },
       saved: () => {
         if (item) query(`setlist-menu-${id}`).focus({preventScroll: true});
@@ -255,7 +253,7 @@ export function startSetlists(
     const files = options.files();
     await files.open('setlist', id, true);
     try {
-      const saved = await options.saveInBook(
+      const saved = await options.library.saveInBook(
         songbookId,
         () => query('setlist-name'),
         book => storage.createSetlist(id, name, book),
@@ -348,6 +346,8 @@ export function startSetlists(
       showPage('setlist');
       if (shown) detail.mark(shown);
     },
+    /** Før brukeren går ut av en åpen setliste, som for en sang; false hvis brukeren blir. */
+    leave: () => detail.leave(),
     /** Går ut av setlisten uten å vise oversikten; som for en sang venter utgangen på at økten lukkes. */
     reset: async () => {
       playing = undefined;
@@ -360,9 +360,9 @@ export function startSetlists(
     back: () =>
       options.files().leave(async () => {
         const view = returnView;
+        if (!(await detail.close())) return;
         selected = undefined;
         returnView = undefined;
-        await detail.close();
         if (view) {
           await restoreUpdateView(view, () => currentPage() === 'setlists');
           focusUpdateView(view);

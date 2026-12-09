@@ -1,11 +1,10 @@
 import {actionButton, icon} from './controls.ts';
 import {byId, element} from './dom.ts';
 import {showPage} from './layout.ts';
-import {confirmLeave} from './leave-dialog.ts';
 import {openRawEditor} from './original-editor.ts';
 import {createSongEditor} from './song-editor.ts';
 import {renderSongView} from './song-view.ts';
-import {createDraftSaver} from './draft-saver.ts';
+import {createDraftSaver, type DraftKind} from './draft-saver.ts';
 import {attachAnnotationGeometry} from './annotations.ts';
 import {attachSongSpacing} from './song-spacing.ts';
 import {attachDynamicsProfile} from './dynamics-profile.ts';
@@ -30,7 +29,6 @@ export function startSongPage(
   nav: ReturnType<typeof navigation>,
 ) {
   const reader = byId('reader'),
-    status = byId('song-status'),
     article = byId('song-content');
   let active: Song | null = null;
   let session: EditSession | undefined;
@@ -50,17 +48,29 @@ export function startSongPage(
     switchingMode = false;
   const personalState = () => session?.personal ?? readerPersonal!;
   const dirty = () => Boolean(session?.dirty() || editor?.dirty() || originalModal?.dirty());
-  const notify = (message: string, error = false) => {
-    status.textContent = message;
-    status.dataset.error = String(error);
+  /** Sangen som filtype for den felles lagringen av utkastet (#180 5). */
+  const kind: DraftKind<EditSession, ReturnType<EditSession['snapshot']>, 'songs'> = {
+    field: 'songs',
+    holder: 'song',
+    status: byId('song-status'),
+    unsaved: 'Fullfør Råtekst eller den åpne kontrollen, og kontroller lokal lagring før oppdatering.',
+    async write(draft, snapshot) {
+      await storage.saveDraft(snapshot.song, draft.baselineSong, draft.pendingChange());
+      return {file: snapshot.song, personal: snapshot.personal};
+    },
+    created: {
+      book: (draft, snapshot) => (draft.baselineSong ? null : snapshot.song.songbookId),
+      assign: (draft, id) => draft.assignNewSongbook(id),
+    },
   };
-  const saver = createDraftSaver(storage, library, {
-    session: () => (active ? session : undefined),
+  const saver = createDraftSaver(kind, library, () => files, {
+    draft: () => (active ? session : undefined),
+    dirty,
+    holding: () => Boolean(editor?.dirty()),
     rawOpen: () => Boolean(originalModal?.isOpen()),
     saved: () => editor?.markSaved(),
-    notify,
   });
-  const flush = saver.flush;
+  const {flush, notify} = saver;
   const editMenu = actionButton(
     'Rediger',
     () => {
@@ -90,10 +100,7 @@ export function startSongPage(
   /** Editoren har endret økten. `source` betyr at originalteksten er endret. */
   function changed(source = false) {
     sessionEdited = true;
-    if (active)
-      void files
-        .changed('song')
-        .catch(error => notify(error instanceof Error ? error.message : 'Synkpausen kunne ikke lagres.', true));
+    if (active) saver.edited();
     const state = session!.personal,
       key = JSON.stringify([state.capo, state.chordGrid]);
     const tuning = reader.querySelector('.song-tuning');
@@ -141,14 +148,6 @@ export function startSongPage(
     await openSong(song, from === 'reader' ? returnView : undefined, true);
     if (!document.body.classList.contains('editing-active')) editing = undefined;
   }
-  async function settleDraft(): Promise<boolean> {
-    const saving = saver.pending();
-    if (saving) await saving;
-    if (session?.dirty() && !originalModal?.isOpen() && !editor?.dirty()) await flush();
-    if (!dirty()) return true;
-    const choice = await confirmLeave();
-    return choice === 'discard' || (choice === 'save' && (await flush()));
-  }
   async function finishEdit() {
     if (!active || leaving) return;
     leaving = true;
@@ -168,7 +167,7 @@ export function startSongPage(
     creating = true;
     nav.close(false);
     try {
-      if (session && !(await settleDraft())) return;
+      if (session && !(await saver.leave())) return;
       const song = newSong(songbookId);
       session = createEditSession(song, {songId: song.id, chorus: {}, version: 3}, null);
       editing = {from: 'library'};
@@ -292,8 +291,7 @@ export function startSongPage(
     session = undefined;
     readerPersonal = undefined;
     active = null;
-    notify('');
-    saver.hideRetry();
+    saver.reset();
     await files.close('song');
   }
   return {
@@ -315,7 +313,7 @@ export function startSongPage(
       return files.leave(async () => {
         leaving = true;
         try {
-          if (session && !(await settleDraft())) return false;
+          if (session && !(await saver.leave())) return false;
           editing = undefined;
           cleared();
           await resetSong();
@@ -332,11 +330,7 @@ export function startSongPage(
       dirty,
       /** Avslutter lagring og refrengvalg før appen lastes på nytt. */
       async settle() {
-        const saving = saver.pending();
-        if (saving) await saving;
-        if (session?.dirty() && !originalModal?.isOpen()) await flush();
-        if (dirty())
-          throw new Error('Fullfør Råtekst eller den åpne kontrollen, og kontroller lokal lagring før oppdatering.');
+        await saver.settle();
         await Promise.all(chorusWrites);
       },
       view: () => ({

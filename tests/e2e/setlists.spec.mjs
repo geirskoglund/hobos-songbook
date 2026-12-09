@@ -2632,3 +2632,121 @@ for (const [kind, {create, leave}] of Object.entries(newFiles)) {
     await expect.poll(uploads).toBeGreaterThan(before);
   });
 }
+
+// #180 5: a failed save leaves the change on the page, with the same message and Prøv lagring igjen,
+// for a song and a setlist alike, because both pages save through the same saver.
+/** The next write to `store` is aborted, once, or every write until `restoreWrites` is called. */
+async function failNextWrite(page, store, always = false) {
+  await page.evaluate(
+    ({store, always}) => {
+      const put = IDBObjectStore.prototype.put;
+      window.restoreWrites = () => (IDBObjectStore.prototype.put = put);
+      IDBObjectStore.prototype.put = function (...args) {
+        const result = put.apply(this, args);
+        if (this.name === store) {
+          this.transaction.abort();
+          if (!always) window.restoreWrites();
+        }
+        return result;
+      };
+    },
+    {store, always},
+  );
+}
+test('#180 5: a song whose save fails keeps the change, and Prøv lagring igjen saves it', async ({page}) => {
+  await seedSongs(page, [seededSong('hold', 'Hold On', 'standard', 'Am')], []);
+  await page.locator('#song-list .row-choice').click();
+  await page.getByRole('button', {name: 'Rediger', exact: true}).click();
+  await failNextWrite(page, 'personal');
+  await tool(page, 'Capo', true);
+  await page.getByRole('button', {name: 'Øk capo', exact: true}).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#song-status')).toContainText('Kunne ikke lagre');
+  await expect(page.getByText('Capo 1: G#m', {exact: true})).toBeVisible();
+  expect((await read(page)).personal.find(state => state.songId === 'hold')?.capo ?? 0).toBe(0);
+  await page.getByRole('button', {name: 'Prøv lagring igjen', exact: true}).click();
+  await expect.poll(async () => (await read(page)).personal.find(state => state.songId === 'hold')?.capo).toBe(1);
+  await expect(page.getByRole('button', {name: 'Prøv lagring igjen', exact: true})).toBeHidden();
+  await page.reload();
+  await page.locator('#song-list .row-choice').click();
+  await expect(page.getByText('Capo 1: G#m', {exact: true})).toBeVisible();
+});
+test('#180 5: a setlist whose save fails keeps the change, and Prøv lagring igjen saves it', async ({page}) => {
+  await seedSongs(
+    page,
+    [seededSong('ola', 'Ola', 'standard', 'G'), seededSong('hold', 'Hold On', 'standard', 'Am')],
+    [],
+  );
+  await goSetlists(page);
+  await chooseBook(page, 'Standard');
+  await page.getByLabel('Navn', {exact: true}).fill('Øving');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const dialog = await openAddSongs(page);
+  const choices = dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option');
+  for (const title of ['Ola', 'Hold On']) await choices.filter({hasText: title}).click();
+  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  const rows = page.locator('#setlist-items .row-title');
+  await expect(rows).toHaveText(['Ola', 'Hold On']);
+  await failNextWrite(page, 'setlists');
+  await page.locator('#setlist-items .row-menu').first().click();
+  await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
+  await expect(page.locator('#setlist-status')).toContainText('Kunne ikke lagre');
+  await expect(rows).toHaveText(['Hold On']);
+  expect((await read(page)).setlists[0].items.map(item => item.songId)).toEqual(['ola', 'hold']);
+  await page.getByRole('button', {name: 'Prøv lagring igjen', exact: true}).click();
+  await expect.poll(async () => (await read(page)).setlists[0].items.map(item => item.songId)).toEqual(['hold']);
+  await expect(page.getByRole('button', {name: 'Prøv lagring igjen', exact: true})).toBeHidden();
+  await page.reload();
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').click();
+  await expect(rows).toHaveText(['Hold On']);
+});
+test('#180 5: Tilbake from a song whose save keeps failing asks before leaving, and Lagre og gå ut saves it', async ({
+  page,
+}) => {
+  await seedSongs(page, [seededSong('hold', 'Hold On', 'standard', 'Am')], []);
+  await page.locator('#song-list .row-choice').click();
+  await page.getByRole('button', {name: 'Rediger', exact: true}).click();
+  await failNextWrite(page, 'personal', true);
+  await tool(page, 'Capo', true);
+  await page.getByRole('button', {name: 'Øk capo', exact: true}).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#song-status')).toContainText('Kunne ikke lagre');
+  await page.locator('#back').click();
+  const leave = page.getByRole('dialog', {name: 'Ulagrede endringer', exact: true});
+  await expect(leave).toBeVisible();
+  await page.evaluate(() => window.restoreWrites());
+  await leave.getByRole('button', {name: 'Lagre og gå ut', exact: true}).click();
+  await expect(page.locator('#library')).toBeVisible();
+  expect((await read(page)).personal.find(state => state.songId === 'hold')?.capo).toBe(1);
+});
+test('#180 5: Tilbake from a setlist whose save keeps failing asks before leaving, and Lagre og gå ut saves it', async ({
+  page,
+}) => {
+  await seedSongs(
+    page,
+    [seededSong('ola', 'Ola', 'standard', 'G'), seededSong('hold', 'Hold On', 'standard', 'Am')],
+    [],
+  );
+  await goSetlists(page);
+  await chooseBook(page, 'Standard');
+  await page.getByLabel('Navn', {exact: true}).fill('Øving');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const dialog = await openAddSongs(page);
+  const choices = dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option');
+  for (const title of ['Ola', 'Hold On']) await choices.filter({hasText: title}).click();
+  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await failNextWrite(page, 'setlists', true);
+  await page.locator('#setlist-items .row-menu').first().click();
+  await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
+  await expect(page.locator('#setlist-status')).toContainText('Kunne ikke lagre');
+  await page.locator('#back').click();
+  const leave = page.getByRole('dialog', {name: 'Ulagrede endringer', exact: true});
+  await expect(leave).toBeVisible();
+  await page.evaluate(() => window.restoreWrites());
+  await leave.getByRole('button', {name: 'Lagre og gå ut', exact: true}).click();
+  await expect(page.locator('#setlists')).toBeVisible();
+  expect((await read(page)).setlists[0].items.map(item => item.songId)).toEqual(['hold']);
+});
