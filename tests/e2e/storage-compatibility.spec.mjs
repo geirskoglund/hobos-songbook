@@ -95,14 +95,16 @@ async function goBooks(page) {
   await expect(page.locator('#add-songbook')).toBeEnabled();
 }
 
-test('the previously published v4 database reopens without downgrade, replacement or lost records', async ({
+test('the previously published v4 database upgrades without downgrade, replacement or lost records', async ({
   page,
   context,
 }) => {
-  const before = await seed(page);
+  const seeded = await seed(page);
   await page.goto(url);
   await expect(page.locator('#song-list .row-choice')).toHaveText('Behold sangenD4/4Capo 2: CStemming: DADGAD');
   await expect(page.locator('#retry-storage')).toBeHidden();
+  // v5 (#180 6): a setlist stored before setlists belonged to a songbook is in Standard, as a song.
+  const before = {...seeded, version: 5, setlists: [{...setlist, songbookId: 'standard'}]};
   expect(await snapshot(page)).toEqual(before);
   await goBooks(page);
   await expect(page.locator('#songbook-list .row-choice')).toHaveText(['Min bok1 sang']);
@@ -121,8 +123,9 @@ test('the previously published v4 database reopens without downgrade, replacemen
 test('local book and song writes preserve v4 metadata, extra stores, identities and setlist references', async ({
   page,
 }) => {
-  const before = await seed(page);
+  await seed(page);
   await page.goto(url);
+  const before = await snapshot(page);
   await goBooks(page);
   await page.locator('#songbook-menu-my-book').click();
   await page.getByRole('menuitem', {name: 'Endre navn', exact: true}).click();
@@ -149,7 +152,7 @@ test('local book and song writes preserve v4 metadata, extra stores, identities 
   await goSongs(page);
   await importAndOpenSong(page, 'ny.txt', '{t: Ny lokal sang}\nOrd');
   const imported = await snapshot(page);
-  expect(imported.version).toBe(4);
+  expect(imported.version).toBe(5);
   expect(imported.songs).toHaveLength(2);
   expect(imported.songs.find(s => s.id !== song.id).songbookId).toBe(book.id);
   expect(imported.sync).toContainEqual(sync);
@@ -157,8 +160,8 @@ test('local book and song writes preserve v4 metadata, extra stores, identities 
 });
 
 for (const [version, incompatible] of [
-  [5, false],
-  [4, true],
+  [6, false],
+  [5, true],
 ])
   test(`unsupported database v${version}, invalid keys ${incompatible}, stays unchanged with an accurate error`, async ({
     page,

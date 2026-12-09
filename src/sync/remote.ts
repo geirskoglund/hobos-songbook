@@ -13,6 +13,7 @@ import type {SyncState} from './state.ts';
 import {checkSize, textBytes} from '../core/limits.ts';
 import {parseUploadIndex} from './bridge.ts';
 import {libraryPath, uploadIndexPath} from '../core/paths.ts';
+import {fileKinds} from './kinds.ts';
 
 export const pathKey = (path: string) => path.normalize('NFC').toLowerCase();
 /** A phase uses one immutable, complete view for IDs, paths and all children. */
@@ -165,12 +166,14 @@ export function indexedFiles(raw: RemoteFiles, state: SyncState) {
         const personal = /^\/\.app\/songs\/([^/]+)\.json$/i.exec(entry.path),
           base = personal && state.bases[personal[1]];
         if (base && base.personalRev === entry.rev) text = JSON.stringify(base.personal);
-        if (text === undefined) {
+        // A file at the revision of its base has the base's content, for every kind (#176).
+        for (const kind of fileKinds) {
+          if (text !== undefined) break;
           const link =
-            Object.values(state.manifest.songs).find(s => s.fileId === entry.id) ??
-            Object.values(state.reservations).find(s => s.fileId === entry.id);
-          const basis = link && state.bases[link.id];
-          if (basis?.contentRev === entry.rev) text = basis.original;
+            Object.values(kind.links(state.manifest)).find(s => s.fileId === entry.id) ??
+            Object.values(kind.reservations(state)).find(s => s.fileId === entry.id);
+          const basis = link && (kind.bases(state)[link.id] as never);
+          if (basis && kind.plan.rev(basis) === entry.rev) text = kind.plan.baseText(basis, link.id);
         }
         if (text === undefined && confirmed.get(entry.id)?.rev === entry.rev) text = confirmed.get(entry.id)!.text;
         if (text !== undefined) return {text, id: entry.id, rev: entry.rev, path: entry.path};

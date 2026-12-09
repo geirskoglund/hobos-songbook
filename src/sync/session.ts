@@ -1,13 +1,12 @@
 import type {syncStorage, SyncSnapshot} from './store.ts';
 import {parseManifest, same} from './model.ts';
-import type {
-  BookLink,
-  FileValue,
-  FolderEntry,
-  RemoteFiles,
-  SharedListing,
-  SongLink,
-  UploadJob,
+import {
+  type BookLink,
+  type FileValue,
+  type FolderEntry,
+  type RemoteFiles,
+  type SharedListing,
+  type UploadJob,
 } from '../core/sync-model.ts';
 import {emptyManifest, type NamespaceJob, type SyncState, type UploadClaim} from './state.ts';
 import {DeferredSync, failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
@@ -17,6 +16,7 @@ import {syncIdentities} from './identities.ts';
 import {uploadQueue} from './uploads.ts';
 import {namespaceQueue} from './namespace.ts';
 import {mutationFence} from './mutation.ts';
+import {fileKind, fileKinds, type FileKind, type FileLink} from './kinds.ts';
 
 export class PausedSync extends DeferredSync {
   constructor() {
@@ -46,13 +46,18 @@ export class SyncSession {
   fence!: ReturnType<typeof mutationFence>;
   interruption: unknown;
   removedIds = new Set<string>();
-  confirmedLinks: Record<string, SongLink> = {};
+  /** Koblingene køen har bekreftet i denne kjøringen, etter filtype. */
+  confirmedLinks: Partial<Record<FileKind['field'], Record<string, FileLink>>> = {};
   publicationMoves: Set<string> | undefined;
   claims: UploadClaim[] = [];
   /** Shared-folder listings already received in this run, so a probe is not listed twice. */
   importListings = new Map<string, SharedListing>();
   /** The index was refreshed in this run, before the lock was taken. */
   indexFresh = false;
+  /** Files read when they were found in this run, by file ID, so the plan reads each file once (#176). */
+  found = new Map<string, FileValue>();
+  /** The rev Dropbox's own answer to a move gave each file this run, by file ID (#178). */
+  movedRevs = new Map<string, string>();
   snapshot!: SyncSnapshot;
   state!: SyncState;
   generation = 0;
@@ -133,6 +138,8 @@ export class SyncSession {
     this.confirmedLinks = {};
     this.importListings = new Map();
     this.indexFresh = false;
+    this.found = new Map();
+    this.movedRevs = new Map();
     this.interruption = undefined;
     this.snapshot = await storage.snapshot(accountId);
     this.state = this.snapshot.state;
@@ -157,11 +164,17 @@ export class SyncSession {
       },
       moved: (entry, value) => {
         const {state} = this;
-        if (entry.link) {
-          const link = {...entry.link, fileId: value.id, path: value.path};
-          state.reservations[link.id] = link;
-          const receipts = entry.publication ? (state.movedPublications ??= {}) : (state.movedSongs ??= {});
-          receipts[link.id] = link;
+        // The moved file's link is the receipt of its own kind, for every file kind (#178), and updates
+        // the reservation the device has; it never makes a new one, so a file the device does not have
+        // is not taken for one deleted here. The kind is the one of the target.
+        const kind = entry.link && fileKinds.find(kind => kind.locate(entry.to));
+        if (entry.link && kind) {
+          const link = {...entry.link, fileId: value.id, path: value.path},
+            reservations = kind.reservations(state);
+          if (value.rev) this.movedRevs.set(value.id, value.rev);
+          if (reservations[link.id]) reservations[link.id] = kind.plan.reserve(link);
+          const receipts = entry.publication ? (state.movedPublications ??= {}) : (state[kind.movedField] ??= {});
+          (receipts as Record<string, FileLink>)[link.id] = link;
           if (entry.publication) this.publicationMoves?.add(this.identities.localId('songs', link.id));
         }
         if (entry.book) {
@@ -240,26 +253,26 @@ export class SyncSession {
         state.reservations[job.songId] = {...link, originalFile: {fileId: value.id, path: value.path}};
       return;
     }
-    const old = state.bases[job.songId];
-    if (job.kind === 'content') {
-      const link = state.reservations[job.songId] ?? state.manifest.songs[job.songId];
-      if (link) {
-        const confirmed = {...link, ...job.base.link, fileId: value.id, path: value.path};
-        state.reservations[job.songId] = confirmed;
-        this.confirmedLinks[job.songId] = confirmed;
-      }
+    if (job.kind === 'personal') {
       state.bases[job.songId] = {
-        original: job.text,
-        contentRev: value.rev,
-        personal: old?.personal ?? job.base.personal,
-        personalRev: old?.personalRev ?? '',
-      };
-    } else
-      state.bases[job.songId] = {
-        original: job.base.original,
-        contentRev: job.base.personal.original.rev,
-        personal: job.base.personal,
+        original: job.base!.original,
+        contentRev: job.base!.personal.original.rev,
+        personal: job.base!.personal,
         personalRev: value.rev,
       };
+      return;
+    }
+    // The file's own kind keeps its reservation and its base (#177).
+    const kind = fileKind(job.field),
+      reservations = kind.reservations(state),
+      reservation = reservations[job.songId],
+      known = kind.links(state.manifest)[job.songId],
+      link = reservation ? kind.linkOf(reservation, known?.songbookId ?? '') : known;
+    if (link) {
+      const confirmed = {...link, ...job.link, fileId: value.id, path: value.path};
+      reservations[job.songId] = kind.plan.reserve(confirmed);
+      if (confirmed.songbookId) (this.confirmedLinks[kind.field] ??= {})[job.songId] = confirmed;
+    }
+    kind.plan.uploaded(state, job, value);
   }
 }

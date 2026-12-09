@@ -8,7 +8,8 @@ import {maxBatchAppendBytes, maxFileBytes, SkippedFile, textBytes} from '../core
 import {DropboxError} from '../adapters/dropbox.ts';
 import {pathKey} from './remote.ts';
 import {clearRemovals, readImports, type ImportList} from './imports.ts';
-import {deleteSong} from './removals.ts';
+import {markDeleted} from './removals.ts';
+import {songKind} from './kinds.ts';
 import {same} from './model.ts';
 
 /**
@@ -570,7 +571,7 @@ export async function removeImports(s: SyncSession, remote: Manifest) {
       (link.origin.kind === 'external' && link.origin.sourceId && removing.has(link.origin.sourceId)) ||
       inside(link.fileId)
     )
-      deleteSong(remote, link);
+      markDeleted(songKind, remote, link);
   await s.namespace.remove(folders);
 }
 

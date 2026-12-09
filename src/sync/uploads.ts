@@ -5,6 +5,7 @@ import type {FileValue, RemoteFiles, UploadIntent, UploadJob, UploadResult} from
 import {type SyncState, emptyManifest, type Manifest} from './state.ts';
 import {creationQueue} from './creations.ts';
 import {uploadBridge, claimReady} from './bridge.ts';
+import {fileKind, namedKind, songKind, type FileKind} from './kinds.ts';
 
 const batchSize = 100,
   sessionLifetime = 7 * 24 * 60 * 60 * 1000;
@@ -21,6 +22,22 @@ export function uploadQueue(
   },
 ) {
   const journal = (state.uploads ??= {});
+  // A job stored without a file kind, as older code stored it, is of the kind the descriptions name for
+  // it, with the link older code kept in its base (avgjørelse 7 i #152). A job stored under another key
+  // than its kind gives it is moved to that key, with the placement that names it (#177).
+  for (const [key, job] of Object.entries(journal) as [string, UploadJob & {base?: {link?: UploadJob['link']}}][]) {
+    job.field ??= namedKind(undefined)!.field;
+    if (job.base?.link) {
+      job.link ??= job.base.link;
+      delete job.base.link;
+    }
+    const kindKey = fileKind(job.field).jobKey(job.kind, job.songId);
+    if (key === kindKey || journal[kindKey]) continue;
+    delete journal[key];
+    journal[kindKey] = job;
+    job.key = kindKey;
+    for (const entry of state.placement?.entries ?? []) if (entry.key === key) entry.key = kindKey;
+  }
   let published = emptyManifest();
   const bridge = uploadBridge(files, state, hooks);
   const creations = creationQueue(files, state, {...hooks, beforePlace: jobs => bridge.publish(jobs, published)});
@@ -42,12 +59,13 @@ export function uploadQueue(
       }
       // Paths can be reused after a remote move. Equal bytes at the old name
       // are not proof that this request wrote the file. Older journals can
-      // recover their known content ID from the persisted song link.
-      const expectedId =
-        job.fileId ??
-        (job.rev && job.kind === 'content'
-          ? (state.reservations[job.songId] ?? state.manifest.songs[job.songId])?.fileId
-          : undefined);
+      // recover their known content ID from the persisted link of the file's kind.
+      const kind = fileKind(job.field),
+        expectedId =
+          job.fileId ??
+          (job.rev && job.kind === 'content'
+            ? (kind.reservations(state)[job.songId] ?? kind.links(state.manifest)[job.songId])?.fileId
+            : undefined);
       if (job.rev && !expectedId) {
         job.status = 'planned';
         continue;
@@ -248,7 +266,7 @@ export function uploadQueue(
       if (job.status === 'done' || (!used.has(key) && !job.creation)) delete journal[key];
   }
   function originalPending(id: string) {
-    const own = journal[`original:${id}`]?.creation?.file?.id;
+    const own = journal[songKind.jobKey('original', id)]?.creation?.file?.id;
     return Object.values(state.uploadIndex?.value.entries ?? {}).some(
       claim =>
         claim.role === 'original' && claim.song.id === id && claim.fileId !== own && !claimReady(claim, published),
@@ -258,18 +276,19 @@ export function uploadQueue(
     published = manifest;
     await bridge.clearReady(manifest);
   }
-  async function discardMany(ids: string[]) {
-    const released = await creations.discardMany(ids);
-    await bridge.release(Object.values(journal).filter(job => released.has(job.songId)));
+  /** Forkaster de uferdige første opplastingene for elementene `ids` av filtypen `field` (#177). */
+  async function discardMany(field: FileKind['field'], ids: string[]) {
+    const released = await creations.discardMany(field, ids);
+    await bridge.release(Object.values(journal).filter(job => job.field === field && released.has(job.songId)));
     return released;
   }
-  async function discard(id: string) {
-    return (await discardMany([id])).has(id);
+  async function discard(field: FileKind['field'], id: string) {
+    return (await discardMany(field, [id])).has(id);
   }
   async function discardOriginal(id: string) {
-    const job = journal[`original:${id}`];
+    const job = journal[songKind.jobKey('original', id)];
     if (!job) return;
-    await creations.discard(id, 'original');
+    await creations.discard('songs', id, 'original');
     await bridge.release([job]);
     delete journal[job.key];
     await hooks.save();

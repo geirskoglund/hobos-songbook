@@ -13,7 +13,7 @@ test('paths: fixed Dropbox paths keep their stored values', () => {
   assert.equal(paths.stagingFolder, '/.app/uploads');
   assert.equal(paths.songbooksFolder, '/Songbooks');
   assert.equal(paths.deletedFolder, '/Deleted');
-  assert.deepEqual(paths.bookAreas, ['Private', 'Shared', 'Import', 'Originals']);
+  assert.deepEqual(paths.bookAreas, ['Private', 'Shared', 'Import', 'Originals', 'Deleted']);
 });
 test('paths: derived paths keep their stored shape', () => {
   assert.equal(paths.personalPath('song-1'), '/.app/songs/song-1.json');

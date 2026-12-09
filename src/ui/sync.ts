@@ -1,12 +1,13 @@
 import {actionButton, controlHeading, dialogFooter, dialogFrame, type DialogAction} from './controls.ts';
 import {openDialog} from './dialog.ts';
 import type {syncController} from '../sync/controller.ts';
-import type {Conflict} from '../sync/state.ts';
+import type {DeletedBookConflict} from '../sync/state.ts';
 import {copyText} from './clipboard.ts';
 import {contextMenu, floatingAction, listRow} from './list-controls.ts';
 import {importDialog} from './import-dialog.ts';
 import type {startSongbooks} from './songbooks.ts';
 import {importStatusText, type SharedImport} from '../domain/shared-import.ts';
+import {deletedBookQuestion} from '../domain/songbook.ts';
 export function syncPage(controller: ReturnType<typeof syncController>, books: ReturnType<typeof startSongbooks>) {
   const root = document.getElementById('sync')!;
   const disconnected = document.createElement('div');
@@ -272,32 +273,81 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
     box.append(controlHeading('Koble fra Dropbox'), text, footer);
     const lifecycle = openDialog(box, {opener: disconnect, focus: footer.querySelector('button')!, outside: true});
   }
-  controller.conflictHandler(
-    (conflict: Conflict) =>
-      new Promise(resolve => {
-        const opener = document.activeElement instanceof HTMLElement ? document.activeElement : sync;
-        const box = dialogFrame('Synkroniseringskonflikt', 'name-dialog sync-dialog');
-        const heading = controlHeading('Synkroniseringskonflikt', 'synkroniser');
-        heading.tabIndex = -1;
-        const text = document.createElement('p');
-        text.textContent =
-          conflict.kind === 'content'
-            ? `Sangen "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
-            : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`;
-        const finish = (choice: 'local' | 'dropbox' | 'copy' | null) => {
-          lifecycle.close();
-          resolve(choice);
-        };
-        const actions: DialogAction[] = [
-          {id: 'local', label: 'Lokal versjon', run: () => finish('local')},
-          {id: 'dropbox', label: 'Dropbox', primary: conflict.kind === 'personal', run: () => finish('dropbox')},
-        ];
-        if (conflict.kind === 'content')
-          actions.push({id: 'copy', label: 'Opprett ny fil', primary: true, run: () => finish('copy')});
-        box.append(heading, text, dialogFooter(actions));
-        const lifecycle = openDialog(box, {opener, focus: heading, outside: true, cancel: () => finish(null)});
-      }),
+  controller.conflictHandler(conflict =>
+    conflict.kind === 'deleted-book'
+      ? deletedBookDialog(conflict)
+      : new Promise(resolve => {
+          const opener = document.activeElement instanceof HTMLElement ? document.activeElement : sync;
+          const box = dialogFrame('Synkroniseringskonflikt', 'name-dialog sync-dialog');
+          const heading = controlHeading('Synkroniseringskonflikt', 'synkroniser');
+          heading.tabIndex = -1;
+          const text = document.createElement('p');
+          text.textContent =
+            conflict.kind === 'content'
+              ? `Sangen "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
+              : conflict.kind === 'setlist'
+                ? `Setlisten "${conflict.name}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
+                : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`;
+          const finish = (choice: 'local' | 'dropbox' | 'copy' | null) => {
+            lifecycle.close();
+            resolve(choice);
+          };
+          const actions: DialogAction[] = [
+            {id: 'local', label: 'Lokal versjon', run: () => finish('local')},
+            // A setlist conflict is built as the personal one: two buttons, Dropbox the primary.
+            {id: 'dropbox', label: 'Dropbox', primary: conflict.kind !== 'content', run: () => finish('dropbox')},
+          ];
+          if (conflict.kind === 'content')
+            actions.push({id: 'copy', label: 'Opprett ny fil', primary: true, run: () => finish('copy')});
+          box.append(heading, text, dialogFooter(actions));
+          const lifecycle = openDialog(box, {opener, focus: heading, outside: true, cancel: () => finish(null)});
+        }),
   );
+  /**
+   * #170: innhold i en slettet sangbok. E04-rammen fra konfliktdialogen med målbokfeltet fra «Slett
+   * sangbok», uten den slettede boken, og Slett/Flytt. Flytt krever en valgt sangbok. Escape eller trykk
+   * utenfor utsetter.
+   */
+  function deletedBookDialog(conflict: DeletedBookConflict) {
+    return new Promise<'delete' | {songbookId: string} | null>(resolve => {
+      const opener = document.activeElement instanceof HTMLElement ? document.activeElement : sync;
+      const box = dialogFrame('Synkroniseringskonflikt', 'name-dialog sync-dialog');
+      const heading = controlHeading('Synkroniseringskonflikt', 'synkroniser');
+      heading.tabIndex = -1;
+      const content = document.createElement('div'),
+        text = document.createElement('p');
+      content.className = 'choice-picker-body';
+      text.textContent = deletedBookQuestion(conflict.name, conflict.songs.length, conflict.setlists.length);
+      const finish = (choice: 'delete' | {songbookId: string} | null) => {
+        lifecycle.close();
+        resolve(choice);
+      };
+      const target = books.targetControl(
+        null,
+        () => {
+          move.disabled = !target.valid();
+        },
+        conflict.songbookId,
+      );
+      const footer = dialogFooter([
+        {id: 'delete', label: 'Slett', run: () => finish('delete')},
+        {
+          id: 'move',
+          label: 'Flytt',
+          primary: true,
+          run: () => {
+            const songbookId = target.selected();
+            if (songbookId) finish({songbookId});
+          },
+        },
+      ]);
+      const move = footer.querySelector<HTMLButtonElement>('[data-action=move]')!;
+      target.update();
+      content.append(text, target.element);
+      box.append(heading, content, footer);
+      const lifecycle = openDialog(box, {opener, focus: heading, outside: true, cancel: () => finish(null)});
+    });
+  }
   render();
   void refreshImports();
   return {render, refreshImports, drawImports};

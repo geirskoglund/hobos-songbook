@@ -5,6 +5,13 @@ export interface Songbook {
 }
 export const standardSongbook: Readonly<Songbook> = {id: 'standard', name: 'Standard'};
 
+/**
+ * En sang eller setliste lagret fra før filene hørte til en sangbok, hører til Standard (#119 F38). En
+ * ukjent sangbok beholdes, for sanger og setlister likt.
+ */
+export const withSongbook = <T extends {songbookId?: string}>(item: T): T & {songbookId: string} =>
+  item.songbookId ? (item as T & {songbookId: string}) : {...item, songbookId: standardSongbook.id};
+
 /** Folder-safe, unique names; shared by songbooks and imports, which both become Dropbox folder names. */
 export function folderName(
   value: string,
@@ -45,4 +52,16 @@ export class MissingSongbookError extends Error {
   constructor() {
     super('Sangboken finnes ikke lenger. Velg en sangbok før du prøver å lagre igjen.');
   }
+}
+
+/**
+ * Spørsmålet om innhold i en slettet sangbok (#170), med samme entall og flertall som slettedialogen
+ * for sangbok. Et slag uten innhold utelates.
+ */
+export function deletedBookQuestion(name: string, songs: number, setlists: number) {
+  const contents = [
+    ...(songs ? [`${songs} ${songs === 1 ? 'sang' : 'sanger'}`] : []),
+    ...(setlists ? [`${setlists} ${setlists === 1 ? 'setliste' : 'setlister'}`] : []),
+  ];
+  return `${contents.join(' og ')} er lagt til sangboken "${name}", som er slettet. Skal ${songs + setlists === 1 ? 'den' : 'de'} slettes eller legges i en annen sangbok?`;
 }

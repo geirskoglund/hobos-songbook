@@ -1,6 +1,6 @@
-import type {Song, SongPersonal} from '../core/song.ts';
+import type {SongPersonal} from '../core/song.ts';
 import type {Songbook} from '../domain/songbook.ts';
-import {placeSetlists, readSetlist, type Setlist} from '../domain/setlist.ts';
+import {byField, fileFields, readFiles, storedKinds, type LibraryFiles} from '../storage/songs.ts';
 import {emptyJournal, type LocalJournal} from '../core/sync-model.ts';
 import {newSyncState, type SyncState, type NamespaceJob, type PlacementJob} from './state.ts';
 import {DeferredSync, failureCodes, SyncFailure} from '../core/failure.ts';
@@ -10,17 +10,15 @@ import type {ImportList} from './imports.ts';
 // Synkens poster i IndexedDB-lageret `sync`: synktilstanden per konto, journalens
 // generasjon og åpne sangøkter, og kvitteringer for Dropbox-jobber. Sanglageret i
 // storage/ teller bare opp journalen ved lokale endringer (storage/journal.ts).
-export interface SyncSnapshot {
-  songs: Song[];
+/** Filene på enheten, hver filtype under sitt felt, hver i en sangbok som finnes (#119 F38). */
+export interface SyncSnapshot extends LibraryFiles {
   songbooks: Songbook[];
   personal: SongPersonal[];
-  /** Setlistene, hver i en sangbok som finnes (#119 F38). */
-  setlists: Setlist[];
   journal: LocalJournal;
   state: SyncState;
 }
-/** En setliste slik den ligger i lageret, også fra før elementene fantes. */
-type StoredSetlist = Omit<Setlist, 'items'> & {items?: Setlist['items']; songIds?: string[]};
+/** Feltet i synkens endringer som fjerner filtypens elementer fra enheten. */
+type RemoveField = (typeof storedKinds)[keyof typeof storedKinds]['remove'];
 interface ImportsRecord {
   id: string;
   version: 1;
@@ -30,6 +28,8 @@ interface ImportsRecord {
   removals?: ImportRemoval[];
 }
 export function syncStorage(open: () => Promise<IDBDatabase>) {
+  /** Lagringene som har tatt inn noe fra Dropbox på enheten; visningen leses på nytt når tallet øker. */
+  let received = 0;
   async function database() {
     try {
       return await open();
@@ -45,11 +45,10 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
   async function snapshot(accountId: string): Promise<SyncSnapshot> {
     const db = await database();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['songs', 'songbooks', 'personal', 'setlists', 'sync']);
-      const songs = tx.objectStore('songs').getAll(),
+      const tx = db.transaction([...fileFields, 'songbooks', 'personal', 'sync']);
+      const files = byField(field => tx.objectStore(field).getAll()),
         books = tx.objectStore('songbooks').getAll(),
-        personal = tx.objectStore('personal').getAll(),
-        setlists = tx.objectStore('setlists').getAll();
+        personal = tx.objectStore('personal').getAll();
       const journal = tx.objectStore('sync').get(journalKey),
         state = tx.objectStore('sync').get(syncStateKey(accountId));
       tx.oncomplete = () => {
@@ -64,12 +63,9 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
           return;
         }
         resolve({
-          songs: songs.result,
+          ...(byField(field => readFiles(field, files[field].result)) as LibraryFiles),
           songbooks: books.result,
           personal: personal.result,
-          setlists: placeSetlists(setlists.result as StoredSetlist[], books.result as Songbook[]).placed.map(
-            setlist => readSetlist(setlist) as Setlist,
-          ),
           journal: journal.result ?? emptyJournal(),
           state: state.result ?? newSyncState(accountId),
         });
@@ -107,21 +103,23 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
   async function commit(
     generation: number,
     state: SyncState,
-    changes: {
-      songs?: Song[];
-      personal?: SongPersonal[];
-      books?: Songbook[];
-      /** Setlister hentet fra Dropbox (#147). */
-      setlists?: Setlist[];
-      deleteBooks?: string[];
-      deleteSongs?: string[];
-      recoveryComplete?: boolean;
-    } = {},
+    /**
+     * Filene hentet fra Dropbox under filtypens felt, og ID-ene til filer slettet på en annen enhet
+     * under filtypens slettefelt (#147, #148).
+     */
+    changes: Partial<LibraryFiles> &
+      Partial<Record<RemoveField, string[]>> & {
+        personal?: SongPersonal[];
+        books?: Songbook[];
+        deleteBooks?: string[];
+        recoveryComplete?: boolean;
+      } = {},
     guard: () => boolean = () => true,
   ) {
-    const db = await database();
+    const db = await database(),
+      receives = Object.values(changes).some(value => Array.isArray(value) && value.length);
     return new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(['songs', 'songbooks', 'personal', 'setlists', 'sync'], 'readwrite'),
+      const tx = db.transaction([...fileFields, 'songbooks', 'personal', 'sync'], 'readwrite'),
         store = tx.objectStore('sync'),
         read = store.get(journalKey);
       let deferred = false;
@@ -137,18 +135,20 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
           journal.recoveryRequired = false;
           store.put(journal);
         }
-        for (const song of changes.songs ?? []) tx.objectStore('songs').put(song);
+        // Hver filtype lagres og slettes likt; beskrivelsen gir lageret, slettefeltet og lagene (#180).
+        for (const field of fileFields) for (const file of changes[field] ?? []) tx.objectStore(field).put(file);
         for (const personal of changes.personal ?? []) tx.objectStore('personal').put(personal);
         for (const book of changes.books ?? []) tx.objectStore('songbooks').put(book);
-        for (const setlist of changes.setlists ?? []) tx.objectStore('setlists').put(setlist);
         for (const id of changes.deleteBooks ?? []) tx.objectStore('songbooks').delete(id);
-        for (const id of changes.deleteSongs ?? []) {
-          tx.objectStore('songs').delete(id);
-          tx.objectStore('personal').delete(id);
-        }
+        for (const [field, kind] of Object.entries(storedKinds))
+          for (const id of changes[kind.remove] ?? []) {
+            tx.objectStore(field).delete(id);
+            for (const layer of kind.layers) tx.objectStore(layer).delete(id);
+          }
       };
       tx.oncomplete = () => {
         db.close();
+        if (receives) received++;
         resolve();
       };
       tx.onabort = tx.onerror = () => {
@@ -321,5 +321,16 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
       };
     });
   }
-  return {snapshot, status, commit, session, recoverSessions, transport, placementReceipt, imports, saveImports};
+  return {
+    snapshot,
+    status,
+    commit,
+    received: () => received,
+    session,
+    recoverSessions,
+    transport,
+    placementReceipt,
+    imports,
+    saveImports,
+  };
 }

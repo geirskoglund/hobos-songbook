@@ -1,8 +1,9 @@
 import {cleanPersonal} from '../domain/annotations.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
-import type {BookLink, PersonalFile, SongLink} from '../core/sync-model.ts';
+import type {BookLink, PersonalFile, SetlistLink, SongLink} from '../core/sync-model.ts';
 import type {DeletedSong, Manifest} from './state.ts';
+import {fileKinds, type FileLink} from './kinds.ts';
 
 export const ownSong = ({origin}: Pick<Song, 'origin'>) =>
   origin.kind === 'local' || (origin.provider === 'dropbox' && !origin.sourceId);
@@ -66,22 +67,18 @@ export async function hash(text: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(bytes)].map(n => n.toString(16).padStart(2, '0')).join('');
 }
+/** Samme form for sang-, setliste- og bok-ID-er. */
+export const validId = (id: string) =>
+  /^[a-zA-Z0-9_-]{1,128}$/.test(id) && !['__proto__', 'constructor', 'prototype'].includes(id);
+/** En `.setlist`-fil direkte i en sangboks Private. */
+export const setlistPath = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;
 function readManifest(text: string): Manifest {
   const value = JSON.parse(text);
-  if (
-    value?.version !== 1 ||
-    !value.books ||
-    !value.songs ||
-    typeof value.books !== 'object' ||
-    typeof value.songs !== 'object' ||
-    Array.isArray(value.books) ||
-    Array.isArray(value.songs)
-  )
+  if (value?.version !== 1 || !value.books || typeof value.books !== 'object' || Array.isArray(value.books))
     throw new Error('Ukjent Dropbox-bibliotekformat.');
   for (const [id, book] of Object.entries(value.books) as [string, BookLink][]) {
     if (
-      !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
-      ['__proto__', 'constructor', 'prototype'].includes(id) ||
+      !validId(id) ||
       book.id !== id ||
       !book.name ||
       /[\\/]/.test(book.name) ||
@@ -107,41 +104,42 @@ function readManifest(text: string): Manifest {
         throw new Error('Ugyldig arkivintensjon.');
     }
   }
+  // Every kind's links are checked alike (#180). A link without a file ID is valid: the file is found at
+  // the path, and the plan records its ID.
   const fileIds = new Set<string>();
-  for (const [id, song] of Object.entries(value.songs) as [string, SongLink][]) {
-    if (
-      !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
-      ['__proto__', 'constructor', 'prototype'].includes(id) ||
-      song.id !== id ||
-      !song.origin ||
-      !value.books[song.songbookId] ||
-      !songLocation(song.path)
-    )
-      throw new Error('Ugyldig sangkobling i Dropbox.');
-    if (song.fileId) {
-      if (fileIds.has(song.fileId)) throw new Error('Dropbox-filen har flere sangidentiteter.');
-      fileIds.add(song.fileId);
-    }
-    // A receipt for the generated source copy survives a later external move.
-    if (
-      song.originalFile &&
-      (typeof song.originalFile.fileId !== 'string' ||
-        !song.originalFile.fileId ||
-        typeof song.originalFile.path !== 'string' ||
-        !/^\/[^\u0000]+$/.test(song.originalFile.path))
-    )
-      throw new Error('Ugyldig originalkopi.');
-  }
-  if (value.deletedSongs !== undefined) {
-    if (!value.deletedSongs || typeof value.deletedSongs !== 'object' || Array.isArray(value.deletedSongs))
-      throw new Error('Ugyldige slettemarkeringer.');
-    for (const [id, entry] of Object.entries(value.deletedSongs) as [string, DeletedSong][])
+  for (const kind of fileKinds) {
+    const links: unknown = value[kind.field];
+    if (links === undefined && kind.optional) continue;
+    if (!links || typeof links !== 'object' || Array.isArray(links)) throw new Error('Ugyldige koblinger.');
+    for (const [id, link] of Object.entries(links) as [string, Partial<FileLink> | null][]) {
       if (
-        !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
-        ['__proto__', 'constructor', 'prototype'].includes(id) ||
+        !validId(id) ||
+        link?.id !== id ||
+        typeof link.songbookId !== 'string' ||
+        !Object.hasOwn(value.books, link.songbookId) ||
+        (link.fileId !== undefined && (typeof link.fileId !== 'string' || !link.fileId)) ||
+        typeof link.path !== 'string' ||
+        !kind.isFile(link.path) ||
+        !kind.validLink(link)
+      )
+        throw new Error('Ugyldig kobling i Dropbox.');
+      if (link.fileId) {
+        if (fileIds.has(link.fileId)) throw new Error('Dropbox-filen har flere identiteter.');
+        fileIds.add(link.fileId);
+      }
+    }
+  }
+  for (const {deletedField} of fileKinds) {
+    const marks: unknown = value[deletedField];
+    if (marks === undefined) continue;
+    if (!marks || typeof marks !== 'object' || Array.isArray(marks)) throw new Error('Ugyldige slettemarkeringer.');
+    for (const [id, entry] of Object.entries(marks) as [string, DeletedSong][])
+      if (
+        !validId(id) ||
         entry?.id !== id ||
         (entry.fileId !== undefined && typeof entry.fileId !== 'string') ||
-        (entry.songbookId !== undefined && typeof entry.songbookId !== 'string')
+        (entry.songbookId !== undefined && typeof entry.songbookId !== 'string') ||
+        (entry.trashed !== undefined && entry.trashed !== true)
       )
         throw new Error('Ugyldig slettemarkering.');
   }
@@ -188,38 +186,93 @@ export function parsePersonal(text: string, songId: string): PersonalFile {
 function logicalBook(book: BookLink | undefined) {
   return book && {id: book.id, name: book.name, deleted: Boolean(book.deleted)};
 }
-function logicalSong(song: SongLink | undefined) {
-  return song && {id: song.id, songbookId: song.songbookId, origin: song.origin};
+/** Koblingen slik flettingen sammenligner den: sangbok, og opprinnelsen sanger har. */
+function logicalFile(link: (SongLink | SetlistLink) | undefined) {
+  return link && {id: link.id, songbookId: link.songbookId, origin: 'origin' in link ? link.origin : undefined};
+}
+/**
+ * Gjeldende målbok for en slettet sangbok: målboken som er lagret med slettingen i biblioteket
+ * (#161). Er den også slettet, følges dens lagrede mål videre. Svarer undefined når kjeden ikke ender
+ * i en aktiv bok; da har boken ingen gjeldende målbok.
+ */
+function storedTarget(library: Manifest, id: string) {
+  const seen = new Set<string>();
+  let book = library.books[id];
+  while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
+    seen.add(book.id);
+    const next = library.books[book.target];
+    if (next && !next.deleted) return book.target;
+    book = next;
+  }
+  return undefined;
+}
+/** Sangboken er slettet uten gjeldende målbok: innholdet i den venter på brukerens valg (#173). */
+export const awaitsChoice = (library: Manifest, id: string) =>
+  Boolean(library.books[id]?.deleted) && !storedTarget(library, id);
+/**
+ * En lokal kobling i en sangbok som er slettet i Dropbox, følger gjeldende målbok når Dropbox ikke
+ * har koblingen (#169), og står i den slettede boken uten målbok: innholdet venter på brukerens valg
+ * (#173). Har Dropbox koblingen, svarer den undefined, og Dropbox-koblingen gjelder; står den selv i
+ * den slettede boken, gir kontrollen etter flettingen målboken. Gjelder sanger og setlister likt.
+ */
+function followTarget<T extends {id: string; songbookId: string}>(remote: Manifest, link: T, remoteLinks: object) {
+  if (!remote.books[link.songbookId]?.deleted) return link;
+  if (Object.hasOwn(remoteLinks, link.id)) return undefined;
+  const target = storedTarget(remote, link.songbookId);
+  return target ? {...link, songbookId: target} : link;
 }
 /** Per-identity three-way merge; absence in a local snapshot never deletes remote identities. */
 export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest): Manifest {
   const result: Manifest = structuredClone(remote);
-  const deleted = {...base.deletedSongs, ...local.deletedSongs, ...remote.deletedSongs};
-  if (Object.keys(deleted).length) result.deletedSongs = deleted;
-  for (const [kind, logical] of [
-    ['books', logicalBook],
-    ['songs', logicalSong],
-  ] as const) {
-    for (const [id, entry] of Object.entries(local[kind])) {
-      if (kind === 'songs' && (deleted[id] || remote.books[(entry as SongLink).songbookId]?.deleted)) continue;
-      if (kind === 'books' && remote.books[id]?.deleted) continue;
-      const previous = base[kind][id],
-        other = remote[kind][id];
+  const merge = (
+    entries: Record<string, unknown>,
+    locals: Record<string, unknown>,
+    bases: Record<string, unknown>,
+    remotes: Record<string, unknown>,
+    logical: (value: never) => unknown,
+    skip: (id: string, value: never) => unknown,
+  ) => {
+    for (const [id, value] of Object.entries(locals)) {
+      const entry = skip(id, value as never);
+      if (!entry) continue;
+      const previous = bases[id],
+        other = remotes[id];
       const a = logical(entry as never),
         b = logical(other as never),
         p = logical(previous as never);
       if (same(a, b) || same(a, p)) {
-        if (other) (result[kind] as Record<string, unknown>)[id] = {...entry, ...other};
-      } else if ((other === undefined && previous === undefined) || same(b, p))
-        (result[kind] as Record<string, unknown>)[id] = entry;
+        if (other) entries[id] = {...(entry as object), ...(other as object)};
+      } else if ((other === undefined && previous === undefined) || same(b, p)) entries[id] = entry;
       else
         throw new SyncFailure(
           {code: failureCodes.bookChanges, stage: 'sync.book-state'},
           'Bibliotekendringer kan ikke samordnes trygt.',
         );
     }
+  };
+  merge(result.books, local.books, base.books, remote.books, logicalBook, (id, value) =>
+    remote.books[id]?.deleted ? undefined : value,
+  );
+  for (const kind of fileKinds) {
+    const deleted = {...base[kind.deletedField], ...local[kind.deletedField], ...remote[kind.deletedField]};
+    if (Object.keys(deleted).length) result[kind.deletedField] = deleted;
+    const entries: Record<string, unknown> = (result[kind.field] ??= {});
+    merge(
+      entries,
+      kind.links(local),
+      kind.links(base),
+      kind.links(remote),
+      logicalFile,
+      // A link without a file is no change to a link the library has: the linked file is the item's
+      // file, and the plan takes it in (#177).
+      (id, value: {id: string; songbookId: string; fileId?: string}) =>
+        deleted[id] || (!value.fileId && kind.links(remote)[id])
+          ? undefined
+          : followTarget(remote, value, kind.links(remote)),
+    );
+    for (const id of Object.keys(deleted)) delete entries[id];
+    if (kind.optional && !Object.keys(entries).length) delete result[kind.field];
   }
-  for (const id of Object.keys(deleted)) delete result.songs[id];
   const names = new Map<string, string>();
   for (const book of Object.values(result.books).filter(b => !b.deleted)) {
     const key = book.name.normalize('NFC').toLocaleLowerCase('nb');
@@ -230,21 +283,20 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
       );
     names.set(key, book.id);
   }
-  for (const song of Object.values(result.songs))
-    if (result.books[song.songbookId]?.deleted)
-      throw new SyncFailure(
-        {code: failureCodes.bookChanges, stage: 'sync.book-state'},
-        'En sangkobling peker på en slettet bok.',
-      );
+  // Content of a deleted songbook follows its current target (#169). Without one, it waits (#173).
+  for (const link of fileKinds.flatMap(kind => Object.values(kind.links(result)))) {
+    const target = result.books[link.songbookId]?.deleted && storedTarget(result, link.songbookId);
+    if (target) link.songbookId = target;
+  }
   const fileIds = new Set<string>();
-  for (const song of Object.values(result.songs))
-    if (song.fileId) {
-      if (fileIds.has(song.fileId))
+  for (const link of fileKinds.flatMap(kind => Object.values(kind.links(result))))
+    if (link.fileId) {
+      if (fileIds.has(link.fileId))
         throw new SyncFailure(
           {code: failureCodes.manifest, stage: 'sync.manifest'},
-          'Dropbox-filen har flere sangidentiteter.',
+          'Dropbox-filen har flere identiteter.',
         );
-      fileIds.add(song.fileId);
+      fileIds.add(link.fileId);
     }
   return result;
 }

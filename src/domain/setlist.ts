@@ -1,5 +1,3 @@
-import type {Songbook} from './songbook.ts';
-
 /**
  * En sang i setlisten. Tittel og toneart huskes, slik at raden kan vises også om sangen senere
  * forsvinner fra biblioteket (#119 F23).
@@ -163,29 +161,4 @@ export function moveItem(items: readonly SetlistItem[], id: string, to: number):
   const rest = items.filter(item => item.id !== id);
   const place = Math.max(0, Math.min(rest.length, Math.trunc(to)));
   return [...rest.slice(0, place), items[from], ...rest.slice(place)];
-}
-
-/**
- * #119 F38: en setliste uten gyldig sangbok får første bok alfabetisk. Svarer undefined når det
- * ikke finnes noen sangbok.
- */
-export function fallbackSongbook(books: readonly Songbook[]): string | undefined {
-  return [...books].sort((a, b) => a.name.localeCompare(b.name, 'nb'))[0]?.id;
-}
-
-/** Setlistene med gyldig sangbok, og de som måtte få en ny. */
-export function placeSetlists<T extends {songbookId?: string}>(setlists: readonly T[], books: readonly Songbook[]) {
-  const fallback = fallbackSongbook(books);
-  const placed: (T & {songbookId: string})[] = [],
-    changed: (T & {songbookId: string})[] = [];
-  for (const setlist of setlists) {
-    if (setlist.songbookId && books.some(book => book.id === setlist.songbookId)) {
-      placed.push(setlist as T & {songbookId: string});
-    } else if (fallback) {
-      const moved = {...setlist, songbookId: fallback};
-      placed.push(moved);
-      changed.push(moved);
-    } else placed.push(setlist as T & {songbookId: string});
-  }
-  return {placed, changed};
 }

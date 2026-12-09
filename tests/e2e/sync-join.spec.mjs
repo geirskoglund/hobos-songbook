@@ -156,7 +156,13 @@ async function prepare(page, context, {text = original, capo = 2} = {}) {
             deletedBooks: {},
             sessions: {},
           });
-          tx.objectStore('setlists').put({id: 'local-setlist', name: 'Sett', createdAt: 1, songIds: ['local-song']});
+          tx.objectStore('setlists').put({
+            id: 'local-setlist',
+            name: 'Sett',
+            createdAt: 1,
+            songIds: ['local-song'],
+            songbookId: 'standard',
+          });
           tx.oncomplete = () => {
             db.close();
             resolve();

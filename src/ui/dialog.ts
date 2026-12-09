@@ -117,7 +117,10 @@ export function confirmImportCopy(filename: string, opener: HTMLElement): Promis
     });
   });
 }
+/** Filtypen i spørsmålet om en mulig kopi når en sangbok slettes, som ord i teksten. */
+const transferNouns = {songs: ['Sangen', 'sangen'], setlists: ['Setlisten', 'setlisten']} as const;
 export function confirmTransferCopy(
+  field: keyof typeof transferNouns,
   title: string,
   filename: string,
   book: string,
@@ -126,7 +129,8 @@ export function confirmTransferCopy(
   return new Promise(resolve => {
     const box = dialogFrame('Flytt kopi', 'edit-popup import-copy'),
       text = document.createElement('p');
-    text.textContent = `Sangen «${title}» (${filename}) finnes også i «${book}». Vil du beholde begge og flytte denne sangen dit?`;
+    const [noun, inline] = transferNouns[field];
+    text.textContent = `${noun} «${title}» (${filename}) finnes også i «${book}». Vil du beholde begge og flytte denne ${inline} dit?`;
     const finish = (value: boolean) => {
       lifecycle.close();
       resolve(value);

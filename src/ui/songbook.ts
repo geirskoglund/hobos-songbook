@@ -8,11 +8,13 @@ import {
   takeUpdateView,
   restoreUpdateView,
   focusUpdateView,
+  returnToList,
   type UpdateView,
 } from './update-view.ts';
 import {songStorage} from '../storage/songs.ts';
 import {startSetlists} from './setlists.ts';
 import {syncController} from '../sync/controller.ts';
+import {openFiles} from './open-files.ts';
 import {syncPage} from './sync.ts';
 import {startSongbooks} from './songbooks.ts';
 import {publicationPage} from './publication.ts';
@@ -36,18 +38,22 @@ export function startSongbook() {
       bookManager.accept(snapshot);
       // Import rows show their songbook's current name.
       cloudPage.drawImports();
-      // A sync may have removed or renamed a book; setlists in a removed book get a new one on reading.
-      if (currentPage() === 'setlists') void setlists.refresh();
     },
-    songsChanged: songs => void setlists.songsChanged(songs),
+    changed: files => {
+      setlists.shown();
+      // #119 F23: setlistene husker tittel og toneart til sangene som er lest eller lagret.
+      if (files.songs) void setlists.songsChanged(files.songs);
+    },
     filterChanged: () => {
       publication.render();
       setlists.draw();
     },
-    open: song => void songPage.open(song),
+    open: (song, from) => void songPage.open(song, from),
     importing: () => importer.importing(),
+    blocked: () => songPage.blocked(),
     add: action => void importer.choose(action),
     reload: () => void load(),
+    chooseTarget: (...choice) => bookManager.chooseTarget(...choice),
   });
   const bookManager = startSongbooks(storage, {
     changed: library.accept,
@@ -66,11 +72,16 @@ export function startSongbook() {
     details: library.details,
     localBooks: library.localBooks,
     bookName: id => bookManager.bookName(id),
-    suggested: () => bookManager.suggested(library.selected()),
-    refreshBooks: library.refresh,
-    chooseTarget: bookManager.chooseTarget,
+    chooseNew: library.chooseNew,
+    library,
     show: item => showEntry(item),
-    synchronize: () => cloud.localChanged(),
+    entry: item => entryPage.show(item),
+    files: () => files,
+    setlists: library.setlists,
+    readError: library.readError,
+    reading: library.reading,
+    refresh: library.refresh,
+    deleted: id => library.deleted('setlists', id),
   });
   const entryPage = setlistEntryPage();
   /**
@@ -96,13 +107,14 @@ export function startSongbook() {
       .then(async () => {
         const next = showingFromSetlist() ? setlists.neighbour(direction) : undefined;
         if (next && !songPage.switching())
-          await slideSetlist(direction, async () => void (await songPage.close(() => setlists.play(next))));
+          await slideSetlist(direction, async () => void (await files.leave(['song'], () => setlists.play(next))));
       })
       .catch(reportError);
   }
   setlistSwipe({active: showingFromSetlist, step});
   let pendingUpdateView = takeUpdateView(__APP_ENV__.namespace);
-  const restoredSongId = pendingUpdateView?.songId ?? null;
+  /** Filen, sang eller setliste, som vises igjen etter oppdateringen. */
+  let restoredId: string | null = null;
   const originalScrollRestoration = history.scrollRestoration;
   const app = byId('app');
   if (pendingUpdateView) {
@@ -115,7 +127,7 @@ export function startSongbook() {
     void navigate(page);
   });
   const cloud = syncController(storage, {
-    busy: () => songPage.busy() || importer.importing(),
+    busy: () => files.busy() || importer.importing(),
     downloaded: library.refresh,
     notify: updateDropbox,
     connected: () => {
@@ -134,15 +146,16 @@ export function startSongbook() {
       await bookManager.copyShare(consent.bookId, consent.authorized);
     },
   });
+  const files = openFiles(cloud);
   document.addEventListener('library-local-change', cloud.localChanged);
   window.addEventListener('online', cloud.online);
   window.addEventListener('offline', cloud.offline);
   window.addEventListener('storage', event => cloud.storageChanged(event.key));
-  const songPage = startSongPage(storage, library, bookManager, cloud, nav, {
-    settingsRestored: view => (settingsReturn = view),
-  });
-  const importer = startSongImport(storage, library, bookManager, {
-    blocked: songPage.blocked,
+  const songPage = startSongPage(storage, library, files, nav);
+  // Setlistesiden før sangsiden: en sang som vises fra setlisten, åpnes over den.
+  files.page(setlists.file);
+  files.page(songPage.file);
+  const importer = startSongImport(storage, library, {
     create: id => void songPage.create(id),
     imported: () => navigate('library'),
     resume: () => cloud.resume(),
@@ -182,14 +195,7 @@ export function startSongbook() {
     if (songPage.blocked()) return;
     if (page === 'publication' && !cloud.account()) return;
     if (page === 'settings') {
-      if (currentPage() !== 'settings')
-        settingsReturn = captureView(
-          songPage.activeId(),
-          document.activeElement?.id ?? null,
-          songPage.editing(),
-          undefined,
-          setlists.context(),
-        );
+      if (currentPage() !== 'settings') settingsReturn = captureView(document.activeElement?.id ?? null, files.view());
       showPage(page, Boolean(settingsReturn));
       songPage.editButton.hidden = true;
       byId('settings-heading').focus({preventScroll: true});
@@ -201,13 +207,14 @@ export function startSongbook() {
       if (page === 'publication') void publication.open();
       return;
     }
-    const left = await songPage.close(
+    // Sang og setliste: brukeren går ut av de åpne filene gjennom den felles utgangen (#180).
+    const left = await files.leave(
+      'all',
       async () => {
-        setlists.reset();
         entryPage.clear();
         showPage(page);
-        if (page === 'library') void library.refresh();
-        if (page === 'setlists') void setlists.refresh();
+        // Sanger og Setlister leser biblioteket på nytt, sanger og setlister sammen (#180).
+        if (page === 'library' || page === 'setlists') void library.refresh();
         if (page === 'songbooks') await bookManager.refresh();
         if (page === 'sync') void cloudPage.refreshImports(true);
         byId(page === 'library' ? 'library-title' : `${page}-title`).focus({preventScroll: true});
@@ -219,7 +226,7 @@ export function startSongbook() {
   }
   startDisplaySettings();
   window.addEventListener('beforeunload', event => {
-    if (songPage.dirty() || setlists.dirty() || bookManager.dirty()) {
+    if (files.dirty() || bookManager.dirty()) {
       event.preventDefault();
       event.returnValue = '';
     }
@@ -230,15 +237,7 @@ export function startSongbook() {
     pendingUpdateView = null;
     try {
       if (!(await library.refresh())) return;
-      if (resume?.songId) {
-        const song = library.find(resume.songId);
-        // #124: en sang som vises fra setlisten, beholder setlisten bak seg.
-        if (song && resume.setlistItemId && (!(await setlists.restore(resume)) || !setlists.playing())) {
-          setlists.reset();
-          delete resume.setlistItemId;
-        }
-        if (song) await songPage.open(song, resume);
-      } else if (resume) {
+      if (resume) {
         if (!cloud.account()) {
           if (resume.page === 'publication') resume.page = 'library';
           if (resume.settingsReturn?.page === 'publication') resume.settingsReturn = undefined;
@@ -250,24 +249,9 @@ export function startSongbook() {
             return;
           }
         }
-        if (
-          ['setlists', 'setlist', 'setlist-entry'].includes(resume.page ?? '') ||
-          resume.setlistId ||
-          resume.settingsReturn?.page === 'setlists'
-        ) {
-          if (!(await setlists.restore(resume))) {
-            showPage('setlists');
-            return;
-          }
-        }
-        // #124: elementsiden vises igjen med elementet som ble vist før oppdateringen.
-        for (const view of [resume, resume.settingsReturn])
-          if (view?.page === 'setlist-entry') {
-            const item = setlists.playing();
-            if (item) entryPage.show(item);
-            else view.page = resume.setlistId ? 'setlist' : 'setlists';
-          }
-        await restoreUpdateView(resume, () => songPage.activeId() === null);
+        // Filene som var åpne, sang og setliste, åpnes igjen gjennom den felles økten (#180).
+        restoredId = await files.restore(resume);
+        if (restoredId === null) await restoreUpdateView(resume, () => files.activeId() === null);
       }
     } catch (error) {
       library.failed(error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.');
@@ -275,7 +259,7 @@ export function startSongbook() {
       if (resume) {
         app.style.removeProperty('visibility');
         history.scrollRestoration = originalScrollRestoration;
-        focusUpdateView(songPage.activeId() || !resume.songId ? resume : {...resume, songId: null});
+        focusUpdateView(resume);
       }
     }
   }
@@ -297,31 +281,29 @@ export function startSongbook() {
     if (songPage.switching()) return;
     // #119 F28: fra et element i setlisten går Tilbake til setlisten.
     if (setlists.playing() !== undefined) {
-      await songPage.close(() => {
+      await files.leave(['song'], () => {
         entryPage.clear();
         setlists.returnToList();
       });
       return;
     }
-    await songPage.close(async () => {
-      showPage('library');
+    // Som Tilbake fra en setliste: til sangens rad, med endringene i sangen lest inn i listen (#180).
+    const view = songPage.listReturn();
+    await files.leave(['song'], async () => {
       await library.refresh();
-      byId('library-title').focus({preventScroll: true});
-      window.scrollTo(0, 0);
+      await returnToList('library', view);
     });
   }
   // Lytteren har ingen som venter; en feil i back() havner i konsollen som før.
   byId('back').addEventListener('click', () => void back());
   showPage('library');
   nav.publicationAvailable(Boolean(cloud.account()));
-  void load().then(() => cloud.start(songPage.activeId() === restoredSongId ? restoredSongId : null));
+  void load().then(() => cloud.start(files.activeId() === restoredId ? restoredId : null));
   return {
     beforeUpdateReload: async (focusId: string | null) => {
-      await setlists.beforeUpdate();
       await bookManager.beforeUpdate();
       if (importer.importing()) throw new Error('Vent til importen er fullført før oppdatering.');
-      const song = await songPage.beforeUpdate();
-      saveUpdateView(__APP_ENV__.namespace, song.songId, focusId, song.editor, settingsReturn, setlists.context());
+      saveUpdateView(__APP_ENV__.namespace, focusId, await files.beforeUpdate(), settingsReturn);
     },
   };
 }

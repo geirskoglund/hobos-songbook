@@ -1,5 +1,12 @@
-import {songbookName, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
-import type {LibrarySnapshot, songStorage} from '../storage/songs.ts';
+import {songbookName, type Songbook} from '../domain/songbook.ts';
+import {
+  byField,
+  fileFields,
+  type FileField,
+  type LibraryFiles,
+  type LibrarySnapshot,
+  type songStorage,
+} from '../storage/songs.ts';
 import {controlHeading, dialogFooter, dialogFrame, textInput} from './controls.ts';
 import {openDialog, confirmTransferCopy} from './dialog.ts';
 import {choiceControl, contextMenu, floatingAction, listRow, songCount} from './list-controls.ts';
@@ -31,14 +38,22 @@ export function startSongbooks(
   document.getElementById('songbooks')!.append(add);
   const books = (exclude?: string) =>
     snapshot.songbooks.filter(book => book.id !== exclude).sort((a, b) => a.name.localeCompare(b.name, 'nb'));
-  const count = (id: string) => snapshot.songs.filter(song => song.songbookId === id).length;
-  const setlistCount = (id: string) => snapshot.setlists.filter(setlist => setlist.songbookId === id).length;
+  /** Filene av filtypen i sangboken. */
+  const filesIn = (field: FileField, id: string) =>
+    (snapshot[field] as {songbookId: string}[]).filter(file => file.songbookId === id);
+  /** Hvor mange filer av hver filtype sangboken har. */
+  const counts = (id: string) => byField(field => filesIn(field, id).length);
+  /** Ordet for én og flere filer av filtypen, i spørsmålet før slettingen. */
+  const fileWords: Record<FileField, [string, string]> = {
+    songs: ['sang', 'sanger'],
+    setlists: ['setliste', 'setlister'],
+  };
   function draw() {
     list.replaceChildren();
     for (const book of books()) {
       const {row, main, more} = listRow({
         title: book.name,
-        details: [songCount(count(book.id))],
+        details: [songCount(filesIn('songs', book.id).length)],
         choose: () => options.openBook(book.id),
         menu: opener =>
           contextMenu(
@@ -234,8 +249,7 @@ export function startSongbooks(
       error = document.createElement('p');
     content.className = 'choice-picker-body';
     error.setAttribute('role', 'alert');
-    let affected = count(book.id),
-      lists = setlistCount(book.id),
+    let affected = counts(book.id),
       last = snapshot.songbooks.length <= 1;
     const target = targetControl(null, update, book.id);
     const targetArea = target.element;
@@ -256,15 +270,15 @@ export function startSongbooks(
     ]);
     const deleteButton = actions.querySelector<HTMLButtonElement>('[data-action=delete]')!;
     function update() {
-      // #119 F37: en sangbok med setlister er ikke tom; setlistene følger sangene til målboken.
-      const contents = [
-        ...(affected ? [`${affected} ${affected === 1 ? 'sang' : 'sanger'}`] : []),
-        ...(lists ? [`${lists} ${lists === 1 ? 'setliste' : 'setlister'}`] : []),
-      ];
+      // #119 F37: en sangbok med filer er ikke tom; filene av hver filtype følger til målboken.
+      const contents = fileFields.flatMap(field =>
+        affected[field] ? [`${affected[field]} ${fileWords[field][affected[field] === 1 ? 0 : 1]}`] : [],
+      );
+      const songs = affected.songs;
       text.textContent = last
         ? 'Den siste sangboken kan ikke slettes. Opprett en annen sangbok først.'
         : contents.length
-          ? `Slett «${book.name}» og overfør ${contents.join(' og ')} til en annen sangbok.${affected && options.account() ? ' Egne sanger blir private i målboken.' : ''} ${affected ? 'Sanginnhold, tilpasninger og setlister beholdes.' : 'Setlistene beholdes.'}`
+          ? `Slett «${book.name}» og overfør ${contents.join(' og ')} til en annen sangbok.${songs && options.account() ? ' Egne sanger blir private i målboken.' : ''} ${songs ? 'Sanginnhold, tilpasninger og setlister beholdes.' : 'Setlistene beholdes.'}`
           : `Vil du slette den tomme sangboken «${book.name}»?`;
       targetArea.hidden = !contents.length || last;
       deleteButton.disabled = last || Boolean(contents.length && !target.valid());
@@ -285,21 +299,21 @@ export function startSongbooks(
             plan = await storage.prepareTransfer(book.id, target.selected(), accountId);
           const destination = snapshot.songbooks.find(item => item.id === target.selected())?.name ?? '';
           for (const match of plan.matches)
-            if (!(await confirmTransferCopy(match.title, match.filename, destination, deleteButton))) {
+            if (!(await confirmTransferCopy(match.field, match.title, match.filename, destination, deleteButton))) {
               lifecycle.close();
               return;
             }
           await storage.deleteSongbook(book.id, target.selected(), {plan, accountId});
           const index = books().findIndex(item => item.id === book.id);
+          // Filene av hver filtype står i målboken, som i lageret.
           snapshot = {
             ...snapshot,
-            songs: snapshot.songs.map(song =>
-              song.songbookId === book.id ? {...song, songbookId: target.selected()!} : song,
-            ),
+            ...(byField(field =>
+              (snapshot[field] as {songbookId: string}[]).map(file =>
+                file.songbookId === book.id ? {...file, songbookId: target.selected()!} : file,
+              ),
+            ) as unknown as LibraryFiles),
             songbooks: snapshot.songbooks.filter(item => item.id !== book.id),
-            setlists: snapshot.setlists.map(setlist =>
-              setlist.songbookId === book.id ? {...setlist, songbookId: target.selected()!} : setlist,
-            ),
           };
           draw();
           options.changed(snapshot);
@@ -311,8 +325,7 @@ export function startSongbooks(
           ).focus({preventScroll: true});
         } catch (cause) {
           await refresh();
-          affected = count(book.id);
-          lists = setlistCount(book.id);
+          affected = counts(book.id);
           last = snapshot.songbooks.length <= 1;
           error.textContent = cause instanceof Error ? cause.message : 'Kunne ikke slette sangboken. Prøv igjen.';
           actions.querySelectorAll('button').forEach(button => {
@@ -335,8 +348,6 @@ export function startSongbooks(
     chooseTarget,
     targetControl,
     bookName: (id: string) => snapshot.songbooks.find(book => book.id === id)?.name,
-    /** Én lokal bok, ellers den valgte boken i filteret; ved Alle må boken velges. */
-    suggested: (filter: string | null) => suggestedSongbook(snapshot.songbooks, null, filter),
     copyShare,
     dirty: () => Boolean(writing || nameEditor?.dirty()),
     beforeUpdate: async () => {

@@ -3,6 +3,7 @@ import {pathKey} from './remote.ts';
 import {deletedFolder, isBookPath} from '../core/paths.ts';
 import type {BookLink, MoveEntry, RemoteEntry, RemoteFiles} from '../core/sync-model.ts';
 import type {Manifest, SyncState} from './state.ts';
+import {fileKinds} from './kinds.ts';
 
 export function needsArchive(book: BookLink, find: (path: string) => RemoteEntry | undefined) {
   return Boolean(book.deleted && book.folderId && !book.archive?.done && isBookPath(find(book.folderId)?.path ?? ''));
@@ -69,14 +70,23 @@ export async function archiveBooks(
         {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-folders'},
         'Arkivkilden er ikke en mappe.',
       );
-    if (
-      Object.values(manifest.songs).some(
-        link =>
-          link.songbookId === book.id ||
-          pathKey(hooks.find(link.fileId ?? link.path)?.path ?? '').startsWith(pathKey(actual.path) + '/'),
+    // Links of every file kind hold the folder (#168): their files follow them to the target book first.
+    const holds = (link: {songbookId: string; fileId?: string; path: string}) =>
+      link.songbookId === book.id ||
+      pathKey(hooks.find(link.fileId ?? link.path)?.path ?? '').startsWith(pathKey(actual.path) + '/');
+    const held = fileKinds.map(kind => ({kind, links: Object.values(kind.links(manifest)).filter(holds)}));
+    if (held.some(({links}) => links.length)) {
+      // Content waiting for the user's choice holds the folder back without a new attempt (#173).
+      const post = state.conflicts.find(
+        conflict => conflict.kind === 'deleted-book' && conflict.songbookId === book.id,
+      );
+      if (
+        post?.kind === 'deleted-book' &&
+        held.every(({kind, links}) => links.every(link => post[kind.field].includes(link.id)))
       )
-    )
+        continue;
       throw new RetrySync();
+    }
     if (
       Object.values(state.uploads ?? {}).some(
         job => job.creation?.book?.id === book.id && job.status !== 'done' && !job.creation.discarded,

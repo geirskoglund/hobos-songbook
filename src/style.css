@@ -144,6 +144,7 @@ input::file-selector-button {
 #filter-status:empty,
 #library-status:empty,
 #setlists-status:empty,
+#setlist-status:empty,
 #songbooks-status:empty {
   display: none;
 }

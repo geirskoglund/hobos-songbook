@@ -13,6 +13,7 @@ import type {
   MoveReply,
   PersonalFile,
   RemoteEntry,
+  SetlistLink,
   SongLink,
   UploadJob,
 } from '../core/sync-model.ts';
@@ -21,12 +22,19 @@ export interface DeletedSong {
   id: string;
   fileId?: string;
   songbookId?: string;
+  /**
+   * Kvittering (#167): filen er funnet i en sangboks Deleted etter slettingen i appen, eller var alt
+   * borte eller tatt ut av appen da merket ble skrevet. Appen flytter den aldri (igjen).
+   */
+  trashed?: true;
 }
 export interface Manifest {
   version: 1;
   books: Record<string, BookLink>;
   songs: Record<string, SongLink>;
   deletedSongs?: Record<string, DeletedSong>;
+  setlists?: Record<string, SetlistLink>;
+  deletedSetlists?: Record<string, DeletedSong>;
 }
 type NamespaceEntry = MoveEntry | DeleteEntry | FolderEntry;
 export interface NamespaceJob {
@@ -58,7 +66,7 @@ interface SongBase {
   contentRev: string;
   personalRev: string;
 }
-export interface Conflict {
+export interface SongConflict {
   songId: string;
   kind: 'content' | 'personal';
   title: string;
@@ -72,6 +80,53 @@ export interface Conflict {
   personalFile: PersonalFile;
   generation: number;
 }
+/** En setliste som er endret både på enheten og i Dropbox (#165), med dialog fra #134. */
+export interface SetlistConflict {
+  kind: 'setlist';
+  setlistId: string;
+  name: string;
+  local: SetlistContent;
+  remote: SetlistContent;
+  /** Versjonsmerket til filen slik den ble lest. */
+  rev: string;
+  generation: number;
+}
+/**
+ * Innhold i en sangbok som er slettet uten gjeldende målbok (#173): én post per slettet sangbok, med
+ * sky-ID-ene til sangene og setlistene som venter på brukerens valg. Dialogen kommer med #170.
+ */
+export interface DeletedBookConflict {
+  kind: 'deleted-book';
+  /** Sky-ID-en til den slettede sangboken. */
+  songbookId: string;
+  name: string;
+  songs: string[];
+  setlists: string[];
+}
+export type Conflict = SongConflict | SetlistConflict | DeletedBookConflict;
+/**
+ * Brukerens valg i en konfliktdialog, gitt til kjøringen. For innhold i en slettet sangbok (#170) er
+ * valget sletting eller en sangbok (lokal ID).
+ */
+export type Resolution =
+  SongDecision | SetlistDecision | {conflict: DeletedBookConflict; choice: 'delete' | {songbookId: string}};
+/** Valget for en sang, lagret i `decisions` til det er utført. */
+export type SongDecision = {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'};
+/** Valget for en setliste (#134), lagret i `decisions` under `<id>:setlist` til det er utført. */
+export type SetlistDecision = {conflict: SetlistConflict; choice: 'local' | 'dropbox'};
+/**
+ * Konflikten kontrolleren åpner en dialog for: den første i listen, sang eller setliste (#134). Posten
+ * for innhold i en slettet sangbok står bak de andre konfliktene, og spørsmålet stilles bare etter
+ * Synkroniser (`manual`, #170).
+ */
+export const offeredConflict = (conflicts: Conflict[], manual = false) =>
+  conflicts.find(conflict => conflict.kind !== 'deleted-book' || manual);
+/** Konfliktlisten med nye sang- eller setlistekonflikter foran postene for slettede sangbøker (#170). */
+export const withConflicts = (conflicts: Conflict[], added: Conflict[]) => [
+  ...conflicts.filter(conflict => conflict.kind !== 'deleted-book'),
+  ...added,
+  ...conflicts.filter(conflict => conflict.kind === 'deleted-book'),
+];
 /** Setlisten slik den sammenlignes og lastes opp: uten tittel og toneart, som bare er enhetens egen kopi. */
 export interface SetlistContent {
   name: string;
@@ -84,13 +139,20 @@ export interface SetlistContent {
     | {id: string; type: 'reminder'; text: string}
   )[];
 }
-/** Setlistefilen i sangbokens Private-mappe. Stien reserveres før første skriving. */
-export interface SetlistRecord {
+/**
+ * Setlistefilen i sangbokens Private-mappe, som sangenes `reservations`. Stien reserveres før første
+ * skriving; fil-ID-en kommer med skrivingen, eller fra koblingen i biblioteket.
+ */
+interface SetlistReservation {
+  id: string;
   path: string;
   fileId?: string;
+  songbookId?: string;
+}
+/** Det enheten sist var enig med Dropbox om, som sangenes `bases`: innholdet og filens rev. */
+interface SetlistBase {
+  content?: SetlistContent;
   rev?: string;
-  /** Sist opplastede innhold. */
-  base?: SetlistContent;
 }
 /** One file in an import's shared folder and the song it was fetched to (#101 F13). */
 export interface ImportSourceFile {
@@ -128,7 +190,7 @@ export interface SyncState {
   lastManual?: string;
   failure?: FailureInfo;
   // Durable reservations make retry after a lost response use the same names/identities.
-  decisions: Record<string, {conflict: Conflict; choice: 'local' | 'dropbox' | 'copy'}>;
+  decisions: Record<string, SongDecision | SetlistDecision>;
   renames?: Record<string, {from: string; to: string}>;
   reservations: Record<string, SongLink>;
   folders: Record<string, BookLink>;
@@ -144,6 +206,7 @@ export interface SyncState {
   /** The lock file as this device released it. While its rev is current, nobody has taken the lock since. */
   mutationRelease?: {rev: string; libraryRev: string | null};
   movedSongs?: Record<string, SongLink>;
+  movedSetlists?: Record<string, SetlistLink>;
   movedPublications?: Record<string, SongLink>;
   movedBooks?: Record<string, BookLink>;
   createdBooks?: Record<string, BookLink>;
@@ -158,15 +221,22 @@ export interface SyncState {
   joined?: boolean;
   publicationContent?: Record<string, {rev: string; title: string; key: string | null; time: string | null}>;
   // Account-local links preserve local IDs while using one cloud identity.
-  bindings?: {books: Record<string, string>; songs: Record<string, string>};
+  bindings?: {books: Record<string, string>; songs: Record<string, string>; setlists?: Record<string, string>};
   /** The last read import state file, and each import's fetch status on this device (#101 F15). */
-  /** Setlistefilene i Dropbox, etter setlistens ID (#125). */
-  setlists?: Record<string, SetlistRecord>;
+  /** Setlistefilene i Dropbox, etter setlistens sky-ID (#125). */
+  setlistReservations?: Record<string, SetlistReservation>;
+  /** Grunnlaget for hver setliste med fil, etter sky-ID. */
+  setlistBases?: Record<string, SetlistBase>;
   /**
-   * Setlistefiler som er lest og ikke tatt inn: ugyldige filer og andre filer med samme setliste-ID
-   * (#147). Fil-ID til rev; filen leses på nytt når rev endres.
+   * Filer som er lest ved oppdagingen og avvist, for alle filtyper: for eksempel en setlistefil som
+   * ikke er en setliste (#147). Fil-ID til rev; filen leses på nytt når rev endres.
    */
-  ignoredSetlistFiles?: Record<string, string>;
+  ignoredFiles?: Record<string, string>;
+  /**
+   * Slettede sangbøker der innholdet enhetens egen sletting flyttet, har fulgt målboken som først
+   * ble lagret i biblioteket (#161). Det skjer én gang; senere flyttinger er brukerens egne.
+   */
+  followedDeletions?: string[];
   sharedImports?: {
     file?: {id: string; rev: string; value: ImportStateFile};
     status: Record<string, {synced?: string; failed?: boolean}>;
@@ -189,8 +259,11 @@ export const newSyncState = (accountId: string): SyncState => ({
 });
 export interface UploadClaim {
   operationId: string;
+  /** Filtypen filen hører til (#177), som i opplastingsjobben. */
+  field: 'songs' | 'setlists';
   role: 'content' | 'original';
-  song: SongLink;
+  /** Koblingen filen lastes opp for: sangens eller setlistens. */
+  song: SongLink | SetlistLink;
   book: BookLink;
   stagePath: string;
   target: string;

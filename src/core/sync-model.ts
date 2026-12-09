@@ -14,9 +14,19 @@ export interface BookLink {
   id: string;
   name: string;
   deleted?: boolean;
+  /**
+   * Målboken brukeren valgte da boken ble slettet (#161), som sky-ID. Lagres med slettingen; en
+   * eldre appversjon leser og bevarer feltet uten å bruke det.
+   */
+  target?: string;
   folderId?: string;
   path?: string;
   archive?: BookArchive;
+}
+/** En sangbok slettet på enheten. */
+interface DeletedBook extends BookLink {
+  /** Sangene og setlistene slettingen flyttet til målboken (#161). Bare lokalt; skrives ikke til biblioteket. */
+  moved?: {songs: string[]; setlists: string[]};
 }
 export interface SongLink {
   id: string;
@@ -25,6 +35,14 @@ export interface SongLink {
   fileId?: string;
   path: string;
   originalFile?: {fileId: string; path: string};
+}
+/** Setlistens kobling i biblioteket: hvilken setliste, hvilken sangbok, hvilken fil. */
+export interface SetlistLink {
+  id: string;
+  songbookId: string;
+  fileId: string;
+  /** `.setlist`-filen direkte i sangbokens Private. */
+  path: string;
 }
 export interface PersonalFile {
   version: 1;
@@ -50,13 +68,22 @@ export interface RemoteEntry {
 }
 export interface UploadIntent {
   key: string;
+  /** Filtypen filen hører til (#177): feltet filtypen har i biblioteket. */
+  field: 'songs' | 'setlists';
+  /** Sangen eller setlisten filen hører til (#177: også en setliste). */
   songId: string;
   kind: 'content' | 'personal' | 'original' | 'seed';
   path: string;
   text: string;
   rev: string | null;
   fileId?: string;
-  base: {original: string; personal: PersonalFile; link?: SongLink};
+  /**
+   * Koblingen filen lastes opp for, slik planen har den (#177): sangboken en ny fil plasseres i og
+   * kravet i opplastingsindeksen navngir, for alle filtyper.
+   */
+  link?: SongLink | {id: string; songbookId: string; fileId?: string; path: string};
+  /** Det sanger laster opp sammen med innholdet (F1 c); setlister har det ikke. */
+  base?: {original: string; personal: PersonalFile};
 }
 interface UploadSession {
   id: string;
@@ -101,11 +128,14 @@ export interface MoveEntry {
   fileId: string;
   toReference?: string;
   folder?: boolean;
-  link?: SongLink;
+  /** The song or setlist the file belongs to; a setlist link moves only a `.setlist` file (#168). */
+  link?: SongLink | SetlistLink;
   book?: BookLink;
   archive?: {bookId: string; sourcePath: string};
   sourceBookFolderId?: string;
   publication?: {sourcePath: string; rev: string};
+  /** A file with a deletion mark in the library, to Deleted in the songbook folder it lies in (#167). */
+  trash?: true;
 }
 export type MoveResult =
   | {value: {id: string; path: string; rev?: string; folder?: boolean}}
@@ -172,7 +202,12 @@ export interface LocalJournal {
   version: 1;
   generation: number;
   recoveryRequired?: boolean;
-  deletedBooks: Record<string, BookLink>;
+  deletedBooks: Record<string, DeletedBook>;
+  /**
+   * Sangene og setlistene slettet på enheten (#179), etter filtypens felt. Synken setter slettemerke
+   * bare for disse: en kobling uten innhold på enheten er ikke en sletting.
+   */
+  deleted?: Partial<Record<'songs' | 'setlists', string[]>>;
   sessions: Record<string, {songId: string; edited: boolean}>;
 }
 export const emptyJournal = (): LocalJournal => ({

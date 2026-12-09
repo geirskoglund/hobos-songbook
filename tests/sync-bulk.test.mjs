@@ -277,7 +277,8 @@ test('bulk: completed data sessions are durable before the entire staging group 
   assert.equal(f.data.state.pending, false);
 });
 
-test('bulk F57: a deleted book discards interrupted upload intents, including unpublished songs', async () => {
+// #173: a song never uploaded waits for the user's choice when the book folder is deleted by hand.
+test('bulk F57: a deleted book discards interrupted upload intents; uploaded songs go, unpublished songs wait', async () => {
   const f = bulkFixture(2);
   await f.run();
   f.change(d => {
@@ -293,10 +294,16 @@ test('bulk F57: a deleted book discards interrupted upload intents, including un
   for (const [key, e] of [...f.entries]) if (e.path.startsWith('/Songbooks/Standard')) f.entries.delete(key);
   f.files.commitBatch = commit;
   await f.run();
-  assert.equal(f.data.songs.length, 0);
-  assert.equal(f.data.personal.length, 0);
+  assert.deepEqual(
+    f.data.songs.map(s => s.id),
+    ['never'],
+  );
   assert.deepEqual(f.data.state.uploads, {});
-  assert.equal(f.data.state.pending, false);
+  assert.deepEqual(
+    f.data.state.conflicts.map(c => [c.kind, c.songs]),
+    [['deleted-book', ['never']]],
+  );
+  assert.equal(f.data.state.pending, true);
 });
 
 for (const mode of ['deleted', 'Shared', 'Originals'])

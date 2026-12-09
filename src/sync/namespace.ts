@@ -13,15 +13,16 @@ import {
 } from '../core/failure.ts';
 import {metadataView, pathKey} from './remote.ts';
 import {ownSong, songLocation} from './model.ts';
+import {fileKinds} from './kinds.ts';
 import {bookPath, deletedFolder, isBookPath, personalPath, renameStagingPath} from '../core/paths.ts';
-import type {
-  DeleteEntry,
-  FolderEntry,
-  MoveEntry,
-  MoveReply,
-  MoveResult,
-  RemoteEntry,
-  RemoteFiles,
+import {
+  type DeleteEntry,
+  type FolderEntry,
+  type MoveEntry,
+  type MoveReply,
+  type MoveResult,
+  type RemoteEntry,
+  type RemoteFiles,
 } from '../core/sync-model.ts';
 import type {NamespaceJob, SyncState} from './state.ts';
 
@@ -33,8 +34,10 @@ type Hooks = {
   freshList: RemoteFiles['list'];
   find(path: string): RemoteEntry | undefined;
   removed(entry: DeleteEntry): void;
-  moved(entry: MoveEntry, value: {id: string; path: string}): void;
+  /** `rev` only from Dropbox's own answer to the move, never from a later lookup. */
+  moved(entry: MoveEntry, value: {id: string; path: string; rev?: string}): void;
 };
+const parentPath = (path: string) => path.slice(0, path.lastIndexOf('/'));
 class MissingCreatedFolder extends Error {}
 const publicationJob = (job: NamespaceJob) =>
   job.kind === 'move' && job.entries.some(item => Boolean((item as MoveEntry).publication));
@@ -76,6 +79,12 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
       'Ugyldig fullmakt i batchjournalen.',
     );
   const knownBooks = () => ({...state.manifest.books, ...state.folders, ...state.library?.value.books});
+  /** Drops a job that Dropbox has made pointless; the next run plans again from a fresh listing. */
+  async function drop() {
+    delete state.namespaceJob;
+    await hooks.save();
+    return new RetrySync();
+  }
   async function publicationTarget(entry: MoveEntry) {
     const target = songLocation(entry.to)!,
       parent = await inspect(entry.toReference!.split('/')[0]);
@@ -133,7 +142,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         } else if (entry.category === 'folder') {
           if (!entry.folder || entry.rev || entry.path !== entry.fileId || typeof entry.sourcePath !== 'string')
             throw invalid();
-          if (!/^\/Songbooks\/[^/]+(?:\/(?:Private|Shared|Import|Originals))?$/i.test(entry.sourcePath))
+          if (!/^\/Songbooks\/[^/]+(?:\/(?:Private|Shared|Import|Originals|Deleted))?$/i.test(entry.sourcePath))
             throw invalid();
           const rootPath = entry.sourcePath.split('/').slice(0, 3).join('/'),
             root = await inspect(rootPath);
@@ -215,7 +224,33 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             throw invalid();
           continue;
         }
-        if (entry.archive) {
+        if (entry.trash) {
+          // #167: a file whose ID has a deletion mark in the library, to the Deleted folder of the
+          // songbook folder it lies in. The check does not ask what kind of file it is.
+          const reference = entry.toReference?.split('/'),
+            marks = fileKinds.flatMap(kind => Object.values(manifest?.[kind.deletedField] ?? {}));
+          if (
+            entry.folder ||
+            entry.link ||
+            entry.book ||
+            entry.archive ||
+            entry.sourceBookFolderId ||
+            !marks.some(mark => mark.fileId === entry.fileId) ||
+            !/^\/Songbooks\/[^/]+\/Deleted\/[^/]+$/i.test(entry.to) ||
+            reference?.length !== 2 ||
+            !reference[0].startsWith('id:') ||
+            reference[1] !== entry.to.split('/').at(-1)
+          )
+            throw invalid();
+          const parent = await inspect(reference[0]);
+          if (!parent?.folder || parent.path.split('/').at(-1)!.toLowerCase() !== 'deleted') throw invalid();
+          const book = parentPath(parent.path),
+            actual = await inspect(entry.fileId);
+          if (!isBookPath(book)) throw invalid();
+          // A file moved to another songbook, gone, or replaced by a folder since the move was planned is
+          // left; the next run plans again from a fresh listing.
+          if (!actual || actual.folder || !pathKey(actual.path).startsWith(pathKey(book) + '/')) throw await drop();
+        } else if (entry.archive) {
           const archive = entry.archive,
             book = manifest?.books[archive.bookId],
             intent = book?.archive,
@@ -246,14 +281,17 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
               {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-move'},
               'Arkivkilden er endret.',
             );
+          // A link of any file kind still pointing to the book, or with its file in the folder (#168).
           if (
-            Object.values(manifest!.songs).some(link => {
-              const current = view ? view.find(link.fileId ?? link.path) : hooks.find(link.fileId ?? link.path);
-              return (
-                link.songbookId === book.id ||
-                (current && pathKey(current.path).startsWith(pathKey(archive.sourcePath) + '/'))
-              );
-            })
+            fileKinds
+              .flatMap(kind => Object.values(kind.links(manifest!)))
+              .some(link => {
+                const current = view ? view.find(link.fileId ?? link.path) : hooks.find(link.fileId ?? link.path);
+                return (
+                  link.songbookId === book.id ||
+                  (current && pathKey(current.path).startsWith(pathKey(archive.sourcePath) + '/'))
+                );
+              })
           )
             throw invalid();
         } else if (entry.folder) {
@@ -261,22 +299,41 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           if (!book || (entry.book && entry.book.id !== book.id) || !/^\/Songbooks\/[^/]+$/.test(entry.to))
             throw invalid();
         } else {
+          // A file to Private in the songbook its link points to, on the same terms for every file kind
+          // (#178): the kind is the target's, and the link is the device's own link of that kind, or the
+          // library's, with the file's ID, and the link has the fields links of that kind have and none that
+          // only links of another kind have. The source book is named, and checked before the move (#168).
           const link = entry.link,
-            known = link && (state.reservations[link.id] ?? manifest?.songs[link.id] ?? state.manifest.songs[link.id]);
+            kind = fileKinds.find(kind => kind.locate(entry.to)?.area === 'Private'),
+            known =
+              link &&
+              kind &&
+              (kind.reservations(state)[link.id] ??
+                (manifest && kind.links(manifest)[link.id]) ??
+                kind.links(state.manifest)[link.id]);
           if (
             !link ||
+            !kind ||
             known?.fileId !== entry.fileId ||
+            fileKinds.some(other =>
+              Object.keys(other.extra(known)).some(
+                field => field in link !== Object.keys(kind.extra(known)).includes(field),
+              ),
+            ) ||
+            !entry.sourceBookFolderId ||
             !books[link.songbookId] ||
-            !/^\/Songbooks\/[^/]+\/Private\/[^/]+\.cho$/i.test(entry.to) ||
             !entry.toReference
           )
             throw invalid();
           const parent = await inspect(entry.toReference.split('/')[0]),
-            book = books[link.songbookId];
+            book = books[link.songbookId],
+            actual = await inspect(entry.fileId);
           if (
             !parent?.folder ||
             (await inspect(parent.path.slice(0, parent.path.lastIndexOf('/'))))?.id !== book.folderId ||
-            parent.path.split('/').at(-1)!.toLowerCase() !== 'private'
+            parent.path.split('/').at(-1)!.toLowerCase() !== 'private' ||
+            entry.toReference.split('/')[1] !== entry.to.split('/').at(-1) ||
+            (actual && (actual.folder || fileKinds.some(other => other !== kind && other.isFile(actual.path))))
           )
             throw invalid();
         }
@@ -284,7 +341,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         const entry = item as FolderEntry;
         if (
           typeof entry.path !== 'string' ||
-          !/^\/(?:Deleted|\.app(?:\/(?:songs|uploads))?|Songbooks(?:\/[^/]+(?:\/(?:Private|Shared|Import|Originals))?)?)$/i.test(
+          !/^\/(?:Deleted|\.app(?:\/(?:songs|uploads))?|Songbooks(?:\/[^/]+(?:\/(?:Private|Shared|Import|Originals|Deleted))?)?)$/i.test(
             entry.path,
           )
         )
@@ -441,7 +498,11 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           continue;
         }
         const path = actual.path;
-        hooks.moved(move, {id: move.fileId, path});
+        hooks.moved(move, {
+          id: move.fileId,
+          path,
+          ...('value' in result && result.value.rev ? {rev: result.value.rev} : {}),
+        });
         if (pathKey(path) !== pathKey(move.to))
           failure = {failure: {code: failureCodes.changed, stage: stage(job.kind)}};
         continue;
@@ -549,7 +610,8 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             {code: failureCodes.changed, stage: 'sync.namespace', action: 'check-move'},
             'Flyttingen er fortsatt uavklart.',
           );
-        entries.push({value: {id: entry.fileId, path: actual.path, folder: actual.folder, rev: actual.rev}});
+        // A rev seen afterwards is no proof of the move: the file may have been written since.
+        entries.push({value: {id: entry.fileId, path: actual.path, folder: actual.folder}});
       } else if (job.kind === 'delete') {
         const entry = item as DeleteEntry,
           reference = entry.category === 'staging' ? entry.path : entry.fileId;
@@ -612,9 +674,11 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
     } else if (job.kind === 'move')
       for (const entry of job.entries as MoveEntry[])
         if (entry.sourceBookFolderId) {
+          // The file must still lie where its kind lies in its source book (#168), for every file kind.
           const actual = await inspect(entry.fileId),
-            location = actual && !actual.folder && songLocation(actual.path);
-          const source = location && (await inspect(location.bookPath));
+            kind = fileKinds.find(kind => kind.locate(entry.to)),
+            bookPath = actual && !actual.folder ? kind?.locate(actual.path)?.bookPath : undefined;
+          const source = bookPath && (await inspect(bookPath));
           if (!source || source.id !== entry.sourceBookFolderId) {
             delete state.namespaceJob;
             await hooks.save();

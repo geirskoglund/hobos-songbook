@@ -163,7 +163,9 @@ export function fixture() {
           continue;
         }
         try {
-          results.push({value: await files.move(entry.from, to)});
+          const moved = await files.move(entry.from, to);
+          // A batch move answers with the full metadata, rev included.
+          results.push({value: structuredClone(find(moved.path))});
         } catch (error) {
           if (error.message === '409')
             results.push({failure: {code: 'SYNC-006', stage: 'dropbox.move-batch'}, collision: true});
@@ -191,7 +193,7 @@ export function fixture() {
       calls.push(['move', from, to]);
       const value = find(from);
       if (!value) throw Error('missing');
-      if (value.path === to) return structuredClone(value);
+      if (value.path === to) return {id: value.id, path: value.path};
       if (find(to)) throw new SyncFailure({code: failureCodes.changed, stage: 'dropbox.move', status: 409}, '409');
       const prefix = value.path;
       for (const [key, e] of [...entries])
@@ -199,8 +201,14 @@ export function fixture() {
           entries.delete(key);
           e.path = to + e.path.slice(prefix.length);
           entries.set(e.path.toLowerCase(), e);
+          // Dropbox gives a moved file a new rev; folders have none.
+          if (!e.folder) {
+            e.rev = String(++rev);
+            history.set(e.rev, structuredClone(e));
+          }
         }
-      return structuredClone(value);
+      // As the adapter: a single move answers with the ID and path only, not the new rev.
+      return {id: value.id, path: value.path};
     },
     async list(path) {
       calls.push(['list', path]);
@@ -260,6 +268,8 @@ export function fixture() {
           if (i < 0) data[field].push(structuredClone(item));
           else data[field][i] = structuredClone(item);
         }
+      if (changes.deleteSetlists)
+        data.setlists = (data.setlists ?? []).filter(s => !changes.deleteSetlists.includes(s.id));
       data.songbooks = data.songbooks.filter(b => !changes.deleteBooks?.includes(b.id));
       data.songs = data.songs.filter(s => !changes.deleteSongs?.includes(s.id));
       data.personal = data.personal.filter(p => !changes.deleteSongs?.includes(p.songId));

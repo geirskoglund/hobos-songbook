@@ -6,6 +6,8 @@ export interface UpdateView {
   settingsReturn?: UpdateView;
   setlistId?: string;
   setlistsReturn?: UpdateView;
+  /** Raden i Sanger den åpne sangen ble åpnet fra (#180). */
+  libraryReturn?: UpdateView;
   /** Setlisten var åpen i Rediger. */
   setlistEditing?: boolean;
   /** Elementet i setlisten som vises i sangvisningen eller på elementsiden (#124). */
@@ -34,26 +36,26 @@ const rows = (songId: string | null, page?: Page) => [
           : '#song-list .row-choice',
   ),
 ];
-export type SetlistView = Pick<UpdateView, 'setlistId' | 'setlistsReturn' | 'setlistEditing' | 'setlistItemId'>;
-export function captureView(
-  songId: string | null,
-  focusId: string | null,
-  editor?: UpdateView['editor'],
-  settingsReturn?: UpdateView,
-  setlist?: SetlistView,
-): UpdateView {
+/** Filene som er åpne og sidene som viser dem, slik visningen lagres (#180). */
+export type OpenView = Partial<
+  Pick<
+    UpdateView,
+    'songId' | 'editor' | 'libraryReturn' | 'setlistId' | 'setlistsReturn' | 'setlistEditing' | 'setlistItemId'
+  >
+>;
+export function captureView(focusId: string | null, open: OpenView = {}, settingsReturn?: UpdateView): UpdateView {
+  const songId = open.songId ?? null;
   const panel = document.getElementById('main-menu')!;
   const view: UpdateView = {
     version: 1,
     page: currentPage(),
-    songId,
     scrollY,
     chartReleased: Boolean(songId && document.getElementById('chart-dock')?.dataset.sticky === 'false'),
     menu: {open: !panel.hidden, scrollTop: panel.scrollTop, infoOpen: true},
     focusId,
-    editor,
     settingsReturn,
-    ...setlist,
+    ...open,
+    songId,
   };
   if (scrollY > 0 && ['library', 'reader', 'setlists', 'songbooks'].includes(currentPage())) {
     const content = rows(songId, currentPage()),
@@ -71,19 +73,26 @@ export function captureView(
   }
   return view;
 }
-export function saveUpdateView(
-  namespace: string,
-  songId: string | null,
-  focusId: string | null,
-  editor?: UpdateView['editor'],
-  settingsReturn?: UpdateView,
-  setlist?: SetlistView,
-) {
+/** Listen slik den står når brukeren åpner en sang eller setliste fra raden `rowId`; Tilbake går dit (#180). */
+export const listReturn = (rowId: string) => captureView(rowId);
+/**
+ * Tilbake fra en åpen sang eller setliste: listen vises der den sto, med raden filen ble åpnet fra i
+ * fokus. Finnes ikke raden lenger, vises listen likevel. Uten en lagret liste vises toppen. Felles for
+ * Sanger og Setlister (#180).
+ */
+export async function returnToList(page: 'library' | 'setlists', view: UpdateView | undefined) {
+  if (!view) {
+    showPage(page);
+    document.getElementById(`${page}-title`)!.focus({preventScroll: true});
+    window.scrollTo(0, 0);
+    return;
+  }
+  await restoreUpdateView(view, () => currentPage() === page);
+  focusUpdateView(view);
+}
+export function saveUpdateView(namespace: string, focusId: string | null, open: OpenView, settingsReturn?: UpdateView) {
   try {
-    history.replaceState(
-      {...history.state, [stateKey(namespace)]: captureView(songId, focusId, editor, settingsReturn, setlist)},
-      '',
-    );
+    history.replaceState({...history.state, [stateKey(namespace)]: captureView(focusId, open, settingsReturn)}, '');
   } catch {
     /* Unavailable history must not block an update. */
   }
@@ -131,7 +140,8 @@ function valid(view: UpdateView, depth = 0): boolean {
   return (
     (!view.settingsReturn || valid(view.settingsReturn, depth + 1)) &&
     (!view.editor?.returnView || valid(view.editor.returnView, depth + 1)) &&
-    (!view.setlistsReturn || valid(view.setlistsReturn, depth + 1))
+    (!view.setlistsReturn || valid(view.setlistsReturn, depth + 1)) &&
+    (!view.libraryReturn || valid(view.libraryReturn, depth + 1))
   );
 }
 export function takeUpdateView(namespace: string): UpdateView | null {

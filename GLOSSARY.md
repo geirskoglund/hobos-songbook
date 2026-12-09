@@ -104,7 +104,7 @@ Tiden fra en sang åpnes til den forlates.
 ## Deling og synk
 
 **Privat Dropbox**:
-Brukerens egen lagringsplass i Dropbox for sangbøker, sanger og personlige lag.
+Brukerens egen lagringsplass i Dropbox for sangbøker, sanger, setlister og personlige lag.
 _Unngå_: sky, server, backend
 
 **Privat sang**:
@@ -135,7 +135,7 @@ Filen i privat Dropbox som holder det personlige laget for én sang, ved siden a
 _Unngå_: personsidefil
 
 **Konflikt**:
-Når samme sang eller samme personlige lag er endret på to steder og brukeren må velge hvilken versjon som skal gjelde.
+Når samme sang, samme setliste eller samme personlige lag er endret på to steder og brukeren må velge hvilken versjon som skal gjelde.
 
 ## Miljø
 

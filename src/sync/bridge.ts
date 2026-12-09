@@ -3,6 +3,7 @@ import {same} from './model.ts';
 import {isBookPath, libraryPath, stagingPath, uploadIndexPath} from '../core/paths.ts';
 import type {RemoteFiles, UploadJob} from '../core/sync-model.ts';
 import type {Manifest, SyncState, UploadClaim, UploadIndex} from './state.ts';
+import {fileKind, namedKind} from './kinds.ts';
 
 export function parseUploadIndex(text: string): UploadIndex {
   try {
@@ -24,13 +25,17 @@ export function parseUploadIndex(text: string): UploadIndex {
       /^[a-zA-Z0-9_-]{1,128}$/.test(id) &&
       !['__proto__', 'constructor', 'prototype'].includes(id);
     for (const [id, row] of Object.entries(value.entries) as [string, UploadClaim][]) {
+      // The claim names the file kind (#177); the link has the form that kind requires. A claim without
+      // a kind, as older code wrote it, is of the kind the descriptions name for it.
+      const kind = namedKind(row?.field);
+      if (kind && row.field === undefined) row.field = kind.field;
       if (
         !/^[a-f0-9-]{36}$/.test(id) ||
         row.operationId !== id ||
+        !kind ||
         !['content', 'original'].includes(row.role) ||
         !validId(row.song?.id) ||
-        !row.song.origin ||
-        typeof row.song.origin.filename !== 'string' ||
+        !kind.claimable(row.song, row.role) ||
         !validId(row.book?.id) ||
         row.book.id !== row.song.songbookId ||
         typeof row.book.name !== 'string' ||
@@ -48,11 +53,14 @@ export function parseUploadIndex(text: string): UploadIndex {
       )
         throw Error();
       owners.set(row.book.folderId, row.book.id);
-      const folder = row.role === 'content' ? 'Private' : 'Originals';
+      // New content is placed directly in the book's Private, as a file of the claim's kind.
+      const folder = row.role === 'content' ? 'Private' : 'Originals',
+        place = kind.locate(row.target);
       if (
+        typeof row.target !== 'string' ||
         !row.target.startsWith(row.book.path + '/' + folder + '/') ||
         row.target.slice((row.book.path + '/' + folder + '/').length).includes('/') ||
-        (row.role === 'content' && !/\.cho$/i.test(row.target))
+        (row.role === 'content' && place?.area !== 'Private')
       )
         throw Error();
       ids.add(row.fileId);
@@ -66,10 +74,14 @@ export function parseUploadIndex(text: string): UploadIndex {
     );
   }
 }
+/** Kravet er innfridd: biblioteket har koblingen til filen, i filtypen kravet navngir (#177). */
 export function claimReady(claim: UploadClaim, manifest: Manifest) {
-  if (manifest.deletedSongs?.[claim.song.id] || manifest.books[claim.book.id]?.deleted) return true;
-  return Object.values(manifest.songs).some(link =>
-    claim.role === 'content' ? link.fileId === claim.fileId : link.originalFile?.fileId === claim.fileId,
+  const kind = fileKind(claim.field);
+  if (manifest[kind.deletedField]?.[claim.song.id] || manifest.books[claim.book.id]?.deleted) return true;
+  return Object.values(kind.links(manifest)).some(link =>
+    claim.role === 'content'
+      ? link.fileId === claim.fileId
+      : (link as {originalFile?: {fileId: string}}).originalFile?.fileId === claim.fileId,
   );
 }
 /** Provenance bridge only: entries are never a ready-song acknowledgement. */
@@ -126,7 +138,7 @@ export function uploadBridge(
     for (const job of jobs) {
       const c = job.creation!;
       if (!c?.file) continue;
-      const song = job.base.link ?? state.reservations[job.songId] ?? state.manifest.songs[job.songId],
+      const song = job.link ?? fileKind(job.field).links(state.manifest)[job.songId],
         book = c.book ?? (song && state.folders[song.songbookId]);
       if (!song || !book?.folderId)
         throw new SyncFailure(
@@ -147,8 +159,9 @@ export function uploadBridge(
       const operationId = c.path.split('/').at(-1)!.slice(0, -4);
       value.entries[operationId] = {
         operationId,
+        field: job.field,
         role: job.kind === 'original' ? 'original' : 'content',
-        song: {...song, ...(job.kind === 'content' ? {fileId: c.file.id, path: job.path} : {})},
+        song: {...song, ...(job.kind === 'content' ? {fileId: c.file.id, path: job.path} : {})} as UploadClaim['song'],
         book: {...book},
         stagePath: c.path,
         target: job.path,

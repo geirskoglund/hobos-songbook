@@ -13,7 +13,7 @@ export const personalFolder = '/.app/songs';
 export const stagingFolder = '/.app/uploads';
 export const songbooksFolder = '/Songbooks';
 export const deletedFolder = '/Deleted';
-export const bookAreas = ['Private', 'Shared', 'Import', 'Originals'] as const;
+export const bookAreas = ['Private', 'Shared', 'Import', 'Originals', 'Deleted'] as const;
 
 /** Persondatafilen for en sang. */
 export const personalPath = (songId: string) => `${personalFolder}/${songId}.json`;
