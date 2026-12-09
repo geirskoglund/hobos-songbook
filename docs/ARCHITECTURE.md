@@ -172,7 +172,7 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 - Første tilkobling samordner med nedlasting. Senere oppstart og nettretur kan bare laste opp ventende arbeid.
 - Bare manuell Synkroniser laster ned og gjenåpner utsatte konflikter. Ingen timer, polling eller bakgrunnsnedlasting.
 - Web Locks serialiserer synk mellom faner. Uten Web Locks stopper Dropbox-arbeidet, men lokal bruk fortsetter.
-- En åpen sangøkt pauser synk. En forlatt økt etter krasj krever vanlig manuell synk før automatisk opplasting fortsetter.
+- En åpen sang eller setliste pauser synk gjennom den samme redigeringsøkten. En forlatt økt etter krasj krever vanlig manuell synk før automatisk opplasting fortsetter.
 
 ### Dropbox-grenser
 
