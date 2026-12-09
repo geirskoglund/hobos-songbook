@@ -81,10 +81,9 @@ export function syncIdentities(source: SyncSnapshot) {
             ...(book.target ? {target: wireId('books', book.target)} : {}),
             ...(book.moved
               ? {
-                  moved: {
-                    songs: book.moved.songs.map(id => wireId('songs', id)),
-                    setlists: book.moved.setlists.map(id => wireId('setlists', id)),
-                  },
+                  moved: Object.fromEntries(
+                    fileKinds.map(kind => [kind.field, book.moved![kind.field].map(id => wireId(kind.field, id))]),
+                  ) as typeof book.moved,
                 }
               : {}),
           },

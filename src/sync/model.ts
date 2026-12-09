@@ -302,7 +302,7 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
       if (fileIds.has(link.fileId))
         throw new SyncFailure(
           {code: failureCodes.manifest, stage: 'sync.manifest'},
-          'Dropbox-filen har flere sangidentiteter.',
+          'Dropbox-filen har flere identiteter.',
         );
       fileIds.add(link.fileId);
     }

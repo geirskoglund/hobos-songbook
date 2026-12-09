@@ -154,11 +154,13 @@ export async function inspectRemovals(s: SyncSession, remote: Manifest) {
  */
 export function awaitChoices(s: SyncSession, merged: Manifest) {
   const posts = new Map<string, DeletedBookConflict>();
+  const noFiles = () =>
+    Object.fromEntries(fileKinds.map(kind => [kind.field, [] as string[]])) as Record<FileKind['field'], string[]>;
   const add = (field: FileKind['field'], id: string, bookId: string) => {
     if (!awaitsChoice(merged, bookId)) return;
     let post = posts.get(bookId);
     if (!post) {
-      post = {kind: 'deleted-book', songbookId: bookId, name: merged.books[bookId].name, songs: [], setlists: []};
+      post = {kind: 'deleted-book', songbookId: bookId, name: merged.books[bookId].name, ...noFiles()};
       posts.set(bookId, post);
     }
     if (!post[field].includes(id)) post[field].push(id);
@@ -170,10 +172,7 @@ export function awaitChoices(s: SyncSession, merged: Manifest) {
       if (!merged[kind.deletedField]?.[item.id])
         add(kind.field, item.id, links[item.id]?.songbookId ?? item.songbookId);
   }
-  for (const post of posts.values()) {
-    post.songs.sort();
-    post.setlists.sort();
-  }
+  for (const post of posts.values()) for (const kind of fileKinds) post[kind.field].sort();
   s.state.conflicts = [...s.state.conflicts.filter(conflict => conflict.kind !== 'deleted-book'), ...posts.values()];
 }
 /**

@@ -514,3 +514,30 @@ for (const field of ['songs', 'setlists'])
     // The library's origin is a copy: the sync never changes the link through the song.
     if (field === 'songs') assert.notEqual(projected.origin, origin);
   });
+
+// #180: to koblinger til den samme filen etter flettingen avvises med samme melding for begge filtyper.
+for (const [field, path] of [
+  ['songs', '/Songbooks/Standard/Private/a.cho'],
+  ['setlists', '/Songbooks/Standard/Private/Øving.setlist'],
+])
+  test(`#180: two ${field === 'songs' ? 'song' : 'setlist'} links to the same file after the merge are refused with the message for every file kind`, () => {
+    const library = () => {
+      const value = emptyManifest();
+      value.books.standard = {id: 'standard', name: 'Standard', path: '/Songbooks/Standard'};
+      return value;
+    };
+    const link = id => ({
+      id,
+      songbookId: 'standard',
+      fileId: 'id:same',
+      path,
+      ...(field === 'songs' ? {origin: {kind: 'local', filename: 'a.txt', importedAt: '2026-01-01'}} : {}),
+    });
+    const sides = {base: library(), local: library(), remote: library()};
+    sides.local[field] = {mine: link('mine')};
+    sides.remote[field] = {theirs: link('theirs')};
+    assert.throws(
+      () => mergeManifest(sides.base, sides.local, sides.remote),
+      error => error instanceof SyncFailure && error.message === 'Dropbox-filen har flere identiteter.',
+    );
+  });

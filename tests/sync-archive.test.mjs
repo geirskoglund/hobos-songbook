@@ -1100,6 +1100,16 @@ for (const [kind, add] of [
     );
   });
 
+// Setlistenes motstykke til «#173 6: a song alone added …»: postens ID-er er sortert likt for begge filtyper,
+// også når elementet som kommer til, har en ID som står foran den som alt er i posten.
+test('#173 6: a setlist added to the deleted songbook with an ID before the one in the post is sorted into the post, as a song', async () => {
+  const {a, b} = await addedInDeletedBand();
+  await settle(b, a);
+  b.change(d => d.setlists.push({...newSetlist(bookOf(b, 'Band')), id: 'a-list', name: 'Fra B 2'}));
+  const [post] = posts(await settle(b, a, false));
+  assert.deepEqual(post.setlists, ['a-list', 'b-list']);
+});
+
 test('#173: a song file renamed by hand in the deleted songbook keeps its link, with the new path', async () => {
   const {a, song} = await uploadedInBand();
   deleteBandOn(a, false);

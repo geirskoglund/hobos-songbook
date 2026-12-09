@@ -3,14 +3,7 @@ import type {songStorage} from '../storage/songs.ts';
 import {syncEngine, PausedSync} from './engine.ts';
 import {syncStorage} from './store.ts';
 import type {ApiEvent} from '../core/sync-model.ts';
-import {
-  offeredConflict,
-  type DeletedBookConflict,
-  type Resolution,
-  type SetlistConflict,
-  type SongConflict,
-  type SyncState,
-} from './state.ts';
+import {offeredConflict, type Conflict, type Resolution, type SyncState} from './state.ts';
 import type {PublicationChoice, PublicationResult} from './model.ts';
 import {publicationError, publicationView} from './publication.ts';
 import {
@@ -96,9 +89,7 @@ export function syncController(
     error: FailureInfo | null = errorEntry?.failure ?? null,
     popup = false,
     opening = Promise.resolve();
-  let offer: (
-    conflict: SongConflict | SetlistConflict | DeletedBookConflict,
-  ) => Promise<Resolution['choice'] | null> = async () => null;
+  let offer: (conflict: Conflict) => Promise<Resolution['choice'] | null> = async () => null;
   const channel = new BroadcastChannel(`${env.namespace}:private-sync`);
   const notify = () => {
     hooks.notify();
