@@ -160,6 +160,11 @@ export function startSetlists(
       status.textContent = error ?? '';
       return;
     }
+    // #185: meldingen om en setliste som ikke lenger finnes, forsvinner med den.
+    if (unfinished && !all.some(item => item.id === unfinished!.id)) {
+      unfinished = undefined;
+      notice = '';
+    }
     const book = options.selected();
     const visible = [...all]
       .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
