@@ -704,3 +704,128 @@ for (const field of ['songs', 'setlists']) {
     assert.throws(() => parseUploadIndex(index('not an owner')), SyncFailure);
   });
 }
+
+const networkFailure = () => new SyncFailure({code: failureCodes.network, stage: 'dropbox.move-batch'}, 'Nettet falt.');
+/**
+ * The device goes away at its first call to `name`: Dropbox carries the request out, but no answer comes,
+ * and no later call is made, until `wake()`. `wake()` lets the lock writes through first, then the rest.
+ */
+function vanishAt(base, name) {
+  let gone = false,
+    vanished;
+  const sleeping = new Promise(resolve => (vanished = resolve)),
+    queue = [];
+  const files = new Proxy(base, {
+    get(target, prop) {
+      const value = target[prop];
+      if (typeof value !== 'function') return value;
+      return async (...args) => {
+        if (!gone && prop === name) {
+          gone = true;
+          const result = value.apply(target, args);
+          result.catch(() => {});
+          vanished();
+          await new Promise(resolve => queue.push({resolve, lock: false}));
+          return result;
+        }
+        if (gone) await new Promise(resolve => queue.push({resolve, lock: args[0] === mutationPath}));
+        return value.apply(target, args);
+      };
+    },
+  });
+  return {
+    files,
+    sleeping,
+    async wake() {
+      for (const item of queue.filter(item => item.lock)) item.resolve();
+      await settle();
+      for (const item of queue.filter(item => !item.lock)) item.resolve();
+      queue.length = 0;
+    },
+  };
+}
+
+for (const [name, kind] of Object.entries(kinds)) {
+  for (const [situation, how] of [
+    ['a lock that stood still', 'lock'],
+    ['a first upload that failed after the lock was released', 'uploads'],
+  ])
+    for (const sent of [false, true])
+      test(`#171 2/19/23: «Ta over» of ${situation}, with a ${name}, whose placement the network breaks${sent ? ' after Dropbox made the move' : ''}, is finished by the next Synkroniser, and the device that comes back has it once`, async t => {
+        t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+        const {a, b} = await devices();
+        let w, running;
+        if (how === 'uploads') await failedFirstUpload(a, kind, 'a2');
+        else {
+          w = wrap(a.files);
+          const asleep = w.sleepAt('moveBatch');
+          a.change(d => kind.add(d, 'a2'));
+          running = outcome(engine(a, w.files).run(true));
+          await asleep;
+        }
+        b.change(d => kind.add(d, 'b2'));
+        if (how === 'uploads') await unfinished(b, a);
+        else await waits(b, a);
+        t.mock.timers.tick(3 * minute);
+        await settle();
+        const rev = await offer(b, a);
+        let broken = true;
+        const flaky = {
+          ...a.files,
+          async moveBatch(...args) {
+            if (!broken) return a.files.moveBatch(...args);
+            broken = false;
+            if (sent) await a.files.moveBatch(...args);
+            throw networkFailure();
+          },
+        };
+        const {error} = await outcome(sync(b, flaky, {takeover: rev}));
+        assert.ok(error instanceof SyncFailure && error.info.code === failureCodes.network, String(error));
+        // The next Synkroniser finishes the takeover, without a dialog and without a failure.
+        const state = await sync(b, a.files);
+        assert.equal(state.failure, undefined);
+        assert.equal(state.pending, false);
+        assert.deepEqual(claims(a), []);
+        once(a, kind, 'a2', [b]);
+        once(a, kind, 'b2', [b]);
+        if (w) {
+          await w.wake();
+          await running;
+        }
+        await comesBack(a, b, kind);
+        once(a, kind, 'a2', [a, b]);
+        once(a, kind, 'b2', [a, b]);
+      });
+
+  for (const at of ['createFoldersBatch', 'commitBatch'])
+    test(`#171 2/22: a device taken over after it went away at ${at} with a new songbook and a new ${name} finishes within two Synkroniser when it comes back, and both devices have the songbook and the ${name} once`, async t => {
+      t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+      const {a, b} = await devices();
+      const w = vanishAt(a.files, at);
+      a.change(d => {
+        d.songbooks.push({id: 'ny', name: 'Ny'});
+        kind.add(d, 'a2', 'ny');
+      });
+      const running = outcome(engine(a, w.files).run(true));
+      await w.sleeping;
+      await waits(b, a);
+      t.mock.timers.tick(3 * minute);
+      await settle();
+      const taken = await sync(b, a.files, {takeover: await offer(b, a)});
+      assert.equal(taken.failure, undefined);
+      assert.equal(taken.pending, false);
+      await w.wake();
+      const {error} = await running;
+      assert.ok(error instanceof DeferredSync, String(error));
+      for (let i = 0; i < 2; i++) assert.equal((await sync(a, a.files)).failure, undefined);
+      assert.equal(a.data.state.pending, false);
+      assert.equal((await sync(b, a.files)).failure, undefined);
+      assert.equal(b.data.state.pending, false);
+      once(a, kind, 'a2', [a, b], 'Ny');
+      for (const device of [a, b]) {
+        const books = device.data.songbooks.filter(book => book.name === 'Ny');
+        assert.equal(books.length, 1);
+        assert.equal(kind.items(device.data, 'a2')[0].songbookId, books[0].id);
+      }
+    });
+}

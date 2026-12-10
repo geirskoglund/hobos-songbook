@@ -15,6 +15,12 @@ import type {
 import type {SyncState, UploadClaim} from './state.ts';
 import {fileKind, fileKinds} from './kinds.ts';
 
+/**
+ * A placement of another device's first upload (#171 4) is no upload of this device's own: its job has a key
+ * of its own, kept until the placement is done, also by a later run.
+ */
+const adoptKey = (operationId: string) => `adopt:${operationId}`;
+export const adoptedKey = (key: string) => key.startsWith(adoptKey(''));
 /** New user-visible files commit first to an app-owned, never-reused path.
  * A readable destination and matching bytes alone cannot prove ownership. */
 export function creationQueue(
@@ -30,9 +36,7 @@ export function creationQueue(
 ) {
   const jobs = (state.uploads ??= {});
   const inspect = (path: string) => (files.inspectFile ?? files.read)(path);
-  /** A placement of another device's first upload (#171 4) is no upload of this device's own. */
-  const adoptKey = (operationId: string) => `adopt:${operationId}`,
-    adopted = (job: UploadJob) => job.key.startsWith(adoptKey(''));
+  const adopted = (job: UploadJob) => adoptedKey(job.key);
   const record = (job: UploadJob, value: FileValue) => {
     if (!adopted(job)) hooks.record(job, value);
   };
@@ -541,6 +545,5 @@ export function creationQueue(
     sweep,
     isNew,
     adopt,
-    adopted,
   };
 }

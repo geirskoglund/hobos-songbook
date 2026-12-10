@@ -337,10 +337,8 @@ export function syncController(
         void execute();
       });
     }
-    if (abandoned && !paused && !hooks.busy()) {
-      await takeoverQuestion(abandoned);
-      return;
-    }
+    // «Ta over» runs Synkroniser again, which asks the postponed questions; «Avbryt» goes on to them here.
+    if (abandoned && !paused && !hooks.busy() && (await takeoverQuestion(abandoned))) return;
     if ((wasManual || immediate || resolution) && (!recoveryRequired || wasManual) && !paused && !hooks.busy()) {
       immediate = false;
       await conflicts(wasManual);
@@ -373,14 +371,19 @@ export function syncController(
       if (changedDuringPopup && !paused && !hooks.busy()) void execute();
     }
   }
-  /** «Ta over» runs Synkroniser again, taking over the lock with the revision the user was offered (#171 4). */
+  /**
+   * «Ta over» runs Synkroniser again, taking over the lock with the revision the user was offered (#171 4).
+   * Answers whether it did.
+   */
   async function takeoverQuestion(rev: string) {
-    if (popup || paused || hooks.busy() || running) return;
+    if (popup || paused || hooks.busy() || running) return false;
     popup = true;
     try {
       const taken = await offerTakeover();
       popup = false;
-      if (taken && !paused && !hooks.busy()) await execute(true, undefined, rev);
+      if (!taken || paused || hooks.busy()) return false;
+      await execute(true, undefined, rev);
+      return true;
     } finally {
       popup = false;
       notify();

@@ -3,7 +3,7 @@ import {checkSize, maxBatchAppendBytes, textBytes, SkippedFile} from '../core/li
 import {same} from './model.ts';
 import type {FileValue, RemoteFiles, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
 import {type SyncState, emptyManifest, type Manifest, type UploadClaim} from './state.ts';
-import {creationQueue} from './creations.ts';
+import {adoptedKey, creationQueue} from './creations.ts';
 import {uploadBridge, claimReady} from './bridge.ts';
 import {fileKind, fileKinds, namedKind, songKind, type FileKind} from './kinds.ts';
 
@@ -24,8 +24,10 @@ export function uploadQueue(
   const journal = (state.uploads ??= {});
   // A job stored without a file kind, as older code stored it, is of the kind the descriptions name for
   // it, with the link older code kept in its base (avgjørelse 7 i #152). A job stored under another key
-  // than its kind gives it is moved to that key, with the placement that names it (#177).
+  // than its kind gives it is moved to that key, with the placement that names it (#177). A placement of
+  // another device's first upload keeps its own key (#171 4).
   for (const [key, job] of Object.entries(journal) as [string, UploadJob & {base?: {link?: UploadJob['link']}}][]) {
+    if (adoptedKey(key)) continue;
     job.field ??= namedKind(undefined)!.field;
     if (job.base?.link) {
       job.link ??= job.base.link;
@@ -309,13 +311,13 @@ export function uploadQueue(
     return paths;
   }
   /**
-   * The claims of other devices' first uploads (#171 4). A claim without an owner, as older code wrote it,
-   * is another device's unless this device stages that file as its own first upload.
+   * The claims of other devices' first uploads (#171 4) that this device is not placing. A claim without an
+   * owner, as older code wrote it, is another device's unless this device stages that file as its own first
+   * upload. A file whose placement this device has begun for another device is finished by `adopt`, whoever
+   * the claim names now.
    */
   function others(claims: UploadClaim[]) {
-    const own = new Set(
-      Object.values(journal).flatMap(job => (job.creation && !creations.adopted(job) ? [job.creation.path] : [])),
-    );
+    const own = new Set(Object.values(journal).flatMap(job => (job.creation ? [job.creation.path] : [])));
     return claims.filter(claim => claim.owner !== state.mutationOwner && !own.has(claim.stagePath));
   }
   async function discard(field: FileKind['field'], id: string) {

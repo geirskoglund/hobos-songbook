@@ -1,5 +1,5 @@
 import {awaitsChoice, hash, mergeManifest, ownSong, parseManifest, same} from './model.ts';
-import type {FileValue, MoveEntry, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
+import type {FileValue, FolderEntry, MoveEntry, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
 import {
   emptyManifest,
   type BookNameConflict,
@@ -328,6 +328,16 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: str
   // Another device took over this device's lock (#171 4): its unfinished jobs and claims are discarded
   // rather than continued. Local data stays, and everything is planned again from Dropbox as it is now.
   if (s.state.mutationLost) {
+    // A songbook folder this device asked Dropbox to create and that stands where it was asked for, is the
+    // book's folder, also when the answer never came: the device that took over may have registered it as a
+    // songbook, and the book follows that one.
+    const job = s.state.namespaceJob;
+    if (job?.kind === 'folders')
+      for (const entry of job.entries as FolderEntry[]) {
+        const known = entry.book && s.state.folders[entry.book.id],
+          folder = s.index.find(entry.path);
+        if (known && !known.folderId && folder?.folder && folder.id) known.folderId = folder.id;
+      }
     delete s.state.namespaceJob;
     delete s.state.placement;
     await s.save();

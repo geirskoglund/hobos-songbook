@@ -227,6 +227,9 @@ export function syncIdentities(source: SyncSnapshot) {
       for (const local of source.songbooks) if (wireId('books', local.id) === id) bind('books', local.id, winner.id);
       for (const kind of fileKinds)
         for (const record of kind.bookRecords(state)) if (record.songbookId === id) record.songbookId = winner.id;
+      // An upload planned for the book places its new file in the winner's folder, for every file kind (#171 4).
+      for (const job of Object.values(state.uploads ?? {}))
+        if (job.link?.songbookId === id) job.link = {...job.link, songbookId: winner.id};
       delete state.folders[id];
       state.folders[winner.id] = {...winner};
       changed = true;

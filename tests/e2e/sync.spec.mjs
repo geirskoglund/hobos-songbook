@@ -485,8 +485,9 @@ test('AK37-01: local songs remain usable without the browser capability used to 
  * leaves them), and the book is named «Band B» here. The automatic run after the rename here shows no
  * dialog and no failure.
  */
-async function twoBookNames(page, context) {
+async function twoBookNames(page, context, {clock = false} = {}) {
   const mock = await dropboxMock(context);
+  if (clock) await page.clock.install();
   await page.goto(url);
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
   await syncPage(page);
@@ -571,6 +572,50 @@ test('#171 10: Dropbox in the songbook name conflict gives the book the name fro
   expect(mock.find('/Songbooks/Band A')).toBeTruthy();
 });
 
+/**
+ * #171 4: another device uploaded a new song to staging for the songbook at `bookPath`, released the lock
+ * when the move failed, and never came back: its claim in the upload index names it as owner.
+ */
+function abandonedUpload(mock, bookPath = '/Songbooks/Standard') {
+  const id = '22222222-2222-4222-8222-222222222222',
+    stagePath = `/.app/uploads/${id}.cho`,
+    target = `${bookPath}/Private/Annen.cho`,
+    staged = mock.put(stagePath, '{t: Annen}\nOrd'),
+    claims = () => Object.keys(JSON.parse(mock.find('/.app/upload-index.json')?.text ?? '{"entries":{}}').entries);
+  mock.put(
+    '/.app/upload-index.json',
+    JSON.stringify({
+      version: 1,
+      entries: {
+        [id]: {
+          operationId: id,
+          field: 'songs',
+          role: 'content',
+          song: {
+            id: 'annen',
+            songbookId: 'standard',
+            path: target,
+            origin: {kind: 'local', filename: 'Annen.cho', importedAt: ''},
+            fileId: staged.id,
+          },
+          book: {
+            id: 'standard',
+            name: bookPath.split('/').at(-1),
+            path: bookPath,
+            folderId: mock.find(bookPath).id,
+          },
+          stagePath,
+          target,
+          fileId: staged.id,
+          rev: staged.rev,
+          owner: '00000000-0000-4000-8000-0000000000aa',
+        },
+      },
+    }),
+  );
+  return {id, stagePath, target, staged, claims};
+}
+
 const takeoverText =
   'En annen enhet startet en synkronisering som ikke ble fullført. Ta over hvis den enheten ikke kommer tilbake.';
 
@@ -646,42 +691,7 @@ test('#171 18/19/23: Synkroniser waits for another device’s unfinished first u
   await expect.poll(() => Object.keys(library().songs).length).toBe(1);
   await expect.poll(() => JSON.parse(mock.find('/.app/mutation.json').text).owner).toBe(null);
   // Another device uploaded a new song to staging, released the lock when the move failed, and never came back.
-  const id = '22222222-2222-4222-8222-222222222222',
-    stagePath = `/.app/uploads/${id}.cho`,
-    target = '/Songbooks/Standard/Private/Annen.cho',
-    staged = mock.put(stagePath, '{t: Annen}\nOrd'),
-    claims = () => Object.keys(JSON.parse(mock.find('/.app/upload-index.json')?.text ?? '{"entries":{}}').entries);
-  mock.put(
-    '/.app/upload-index.json',
-    JSON.stringify({
-      version: 1,
-      entries: {
-        [id]: {
-          operationId: id,
-          field: 'songs',
-          role: 'content',
-          song: {
-            id: 'annen',
-            songbookId: 'standard',
-            path: target,
-            origin: {kind: 'local', filename: 'Annen.cho', importedAt: ''},
-            fileId: staged.id,
-          },
-          book: {
-            id: 'standard',
-            name: 'Standard',
-            path: '/Songbooks/Standard',
-            folderId: mock.find('/Songbooks/Standard').id,
-          },
-          stagePath,
-          target,
-          fileId: staged.id,
-          rev: staged.rev,
-          owner: '00000000-0000-4000-8000-0000000000aa',
-        },
-      },
-    }),
-  );
+  const {id, stagePath, target, staged, claims} = abandonedUpload(mock);
   const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
   await syncPage(page);
   // #171 18: less than 3 minutes: Synkroniser waits without a dialog and without a failure.
@@ -719,4 +729,29 @@ test('#171 18/19/23: Synkroniser waits for another device’s unfinished first u
   expect(mock.find(stagePath)).toBeFalsy();
   expect(mock.find(target)?.id).toBe(staged.id);
   expect(Object.values(library().songs).filter(link => link.fileId === staged.id)).toHaveLength(1);
+});
+
+test('#171 2/19: «Avbryt» in the takeover dialog is followed by a postponed songbook name question', async ({
+  page,
+  context,
+}) => {
+  const {mock, dialog} = await twoBookNames(page, context, {clock: true});
+  const {id, claims} = abandonedUpload(mock, '/Songbooks/Band A');
+  // An automatic run notes the other device's unfinished first upload, without a dialog.
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(dialog).toHaveCount(0);
+  await page.clock.fastForward(3 * 60_000);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(takeoverText);
+  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  // The postponed question is asked as at every Synkroniser.
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(bookNameText);
+  await expect(dialog.locator('.dialog-footer button')).toHaveText(['Lokal versjon', 'Dropbox']);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(claims()).toEqual([id]);
+  await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
 });
