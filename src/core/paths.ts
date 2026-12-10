@@ -25,6 +25,8 @@ export const bookPath = (name: string) => `${songbooksFolder}/${name}`;
 export const renameStagingPath = (bookId: string) => `${songbooksFolder}/.rename-${bookId}`;
 /** En sangbokmappe rett under Songbooks, uansett store og små bokstaver. */
 export const isBookPath = (path: string) => /^\/Songbooks\/[^/]+$/i.test(path);
+/** En fil direkte i Private eller Shared i en sangbok, med bokmappens sti: der en slettet fil flyttes fra. */
+export const trashablePath = /^(\/Songbooks\/[^/]+)\/(?:Private|Shared)\/[^/]+$/i;
 
 /** Nøkkelen til den lokale journalen i IndexedDB-lageret `sync`. */
 export const journalKey = 'private-local-v1';

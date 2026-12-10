@@ -1,7 +1,16 @@
 import {awaitsChoice, hash, mergeManifest, ownSong, parseManifest, same} from './model.ts';
-import type {FileValue, MoveEntry, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
-import {emptyManifest, type DeletedBookConflict, type Manifest, type Resolution} from './state.ts';
+import type {FileValue, FolderEntry, MoveEntry, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
 import {
+  emptyManifest,
+  type BookNameConflict,
+  type BookNameDecision,
+  type DeletedBookConflict,
+  type Manifest,
+  type Resolution,
+  type UploadClaim,
+} from './state.ts';
+import {
+  AbandonedSync,
   DeferredSync,
   failureCodes,
   failureInfo,
@@ -25,7 +34,15 @@ import {
   removeDeleted,
   trashFiles,
 } from './removals.ts';
-import {discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
+import {
+  answerName,
+  deletionTarget,
+  discover,
+  ensureBooks,
+  finishBookNames,
+  followStoredTargets,
+  refreshBookNames,
+} from './books.ts';
 import {finishFile, prepareFile} from './song-plan.ts';
 import {
   fileKind,
@@ -66,12 +83,14 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 7. Fullfør arkivering og navneendringer, og skriv kvitteringene for flyttingen til Deleted sammen med
  *    dem.
  */
-export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
-  // The answer about content in a deleted songbook (#170), or a song conflict choice. The answer is
-  // given at Synkroniser and is processed as Synkroniser.
+export async function run(s: SyncSession, manual: boolean, resolution?: Resolution, takeover?: string) {
+  // The answer about content in a deleted songbook (#170), about a songbook with two names (#171 2), or a
+  // song conflict choice. The answers about songbooks are given at Synkroniser and are processed as
+  // Synkroniser.
   const answer = resolution?.conflict.kind === 'deleted-book' ? (resolution as BookResolution) : undefined,
-    fileResolution = answer ? undefined : (resolution as FileDecision | undefined);
-  if (answer) manual = true;
+    named = resolution?.conflict.kind === 'book-name' ? (resolution as BookNameDecision) : undefined,
+    fileResolution = answer || named ? undefined : (resolution as FileDecision | undefined);
+  if (answer || named) manual = true;
   s.manualRecovery = manual;
   await s.start();
   if (!manual && !resolution && !hasLocalWork(s)) {
@@ -93,6 +112,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
   delete s.state.failure;
   s.state.pending = true;
   s.state.awaitingDownload = false;
+  let offer: string | undefined;
   try {
     // A cursor-only check has no namespace effects and needs no shared fence.
     // Ignore only our mutex and diagnostic log; library/provenance changes
@@ -101,6 +121,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       cleanState &&
       manual &&
       !resolution &&
+      !takeover &&
       !hasLocalWork(s) &&
       s.state.remote &&
       !s.state.conflicts.length &&
@@ -108,13 +129,14 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       (await confirmUnchanged(s, library))
     )
       return s.state;
-    const {manifestFile, remote, base, published} = await readRemoteLibrary(s, manual);
+    const {manifestFile, remote, base, published} = await readRemoteLibrary(s, manual, takeover);
     holdFirstJoinMatches(s);
     // The answer sees where the files lie now: inspectRemovals has run.
     if (answer) await answerChoice(s, remote, answer);
+    if (named) await answerName(s, remote, base, named);
     await markDeletedHere(s, remote);
     confirmTrashed(s, remote);
-    await followStoredTargets(s, remote, manual);
+    await followStoredTargets(s, remote, base, manual);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, published, manual);
     awaitChoices(s, merged);
     await reservePaths(s, merged);
@@ -181,11 +203,15 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     s.uploads.clearDone();
     await s.save({recoveryComplete: manual && complete});
     if (!s.state.archivePending) await s.fence.release();
-    return s.state;
+    // Other devices' first uploads have stood unfinished for 3 minutes: Synkroniser offers them over once
+    // everything else is done (#171 4).
+    offer = manual && s.state.pending ? s.abandonedUploads : undefined;
+    if (!offer) return s.state;
   } catch (error) {
     await recordFailure(s, error);
     throw error;
   }
+  throw new AbandonedSync(offer, s.state);
 }
 
 /** Filen er endret i Dropbox siden siste kjente grunnlag, for alle filtyper (#176). */
@@ -298,21 +324,66 @@ async function confirmUnchanged(s: SyncSession, library: Manifest) {
  * Tar den delte låsen og leser biblioteket i Dropbox. Svarer med bibliotekfilen, det fjerne
  * biblioteket etter sletting og kobling av identiteter, flettegrunnlaget og ID-ene som var publisert.
  */
-async function readRemoteLibrary(s: SyncSession, manual: boolean) {
+async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: string) {
   // Taken straight from our own release, the lock proves no device has changed the namespace
   // since this run's index refresh: the index is still current and needs no second listing.
-  if (!((await s.fence.acquire()) && s.indexFresh)) await s.step(() => s.index.refresh());
+  if (!((await s.fence.acquire(takeover)) && s.indexFresh)) await s.step(() => s.index.refresh());
   // A current index names the library's rev; the stored copy at that rev needs no download.
   const manifestFile = await s.read(libraryPath);
   if (manifestFile)
     s.state.library = {id: manifestFile.id, rev: manifestFile.rev, value: parseManifest(manifestFile.text)};
   if (!manifestFile && s.state.library)
     throw new SyncFailure({code: failureCodes.manifest, stage: 'sync.manifest'}, 'Kjent bibliotekmetadata mangler.');
+  // Another device took over this device's lock (#171 4): its unfinished jobs and claims are discarded
+  // rather than continued. Local data stays, and everything is planned again from Dropbox as it is now.
+  if (s.state.mutationLost) {
+    // A songbook folder this device asked Dropbox to create and that stands where it was asked for, is the
+    // book's folder, also when the answer never came: the device that took over may have registered it as a
+    // songbook, and the book follows that one.
+    const job = s.state.namespaceJob;
+    if (job?.kind === 'folders')
+      for (const entry of job.entries as FolderEntry[]) {
+        const known = entry.book && s.state.folders[entry.book.id],
+          folder = s.index.find(entry.path);
+        if (known && !known.folderId && folder?.folder && folder.id) known.folderId = folder.id;
+      }
+    delete s.state.namespaceJob;
+    delete s.state.placement;
+    await s.save();
+    await s.uploads.forsake();
+    delete s.state.mutationLost;
+    await s.save();
+  }
   await s.namespace.recover();
   const remote = manifestFile ? parseManifest(manifestFile.text) : emptyManifest();
   const published = structuredClone(remote);
   s.uploads.observeManifest(published);
   s.claims = Object.values((await s.uploads.claims()).entries).filter(claim => !claimReady(claim, published));
+  // The first uploads of the device whose lock was taken over (#171 4), by the owner in the claim, and those
+  // of devices that released the lock without finishing them, when the user chose «Ta over» for them: a file
+  // in staging is placed where the claim says and taken in as a new file; the claim goes either way. A file
+  // whose songbook is deleted goes where the content of the deleted songbook goes, when that songbook has a
+  // folder, for every file kind.
+  const placed = (claim: UploadClaim) => {
+    const to = deletionTarget(remote, s.snapshot.journal.deletedBooks, claim.book.id),
+      book = to ? remote.books[to] : undefined;
+    return book?.folderId ? {...claim, book, song: {...claim.song, songbookId: book.id}} : claim;
+  };
+  const abandoned = s.state.mutationTakenFrom,
+    others = s.uploads.others(s.claims),
+    left = await s.fence.uploads(
+      others.filter(claim => !abandoned || claim.owner !== abandoned),
+      takeover,
+    ),
+    forgotten = await s.uploads.adopt(
+      [...others.filter(claim => abandoned && claim.owner === abandoned), ...left.taken].map(placed),
+    );
+  s.abandonedUploads = left.offer;
+  s.claims = s.claims.filter(claim => !forgotten.has(claim.stagePath));
+  if (abandoned) {
+    delete s.state.mutationTakenFrom;
+    await s.save();
+  }
   // A confirmed folder is a real component basis even before the first
   // manifest commit. Capture it before fresh remote bindings/names replace it.
   // For every file kind, the files this device has written or taken in, and the links the library
@@ -346,10 +417,18 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
         name: s.state.renames?.[claim.book.id] ? claim.book.name : folder.path.split('/').at(-1)!,
       };
   }
-  if (s.identities.reconcile(remote)) {
+  // A file of this device's that the library links under another ID, as when another device placed this
+  // device's first upload (#171 4), has the library's link as its basis from now on, in this run too: a
+  // change made here since is merged as a change, for every file kind.
+  const reconcile = async () => {
+    if (!s.identities.reconcile(remote)) return;
     s.snapshot = s.identities.project();
+    for (const kind of fileKinds)
+      for (const [id, link] of Object.entries(kind.reserved(s.state)))
+        ((base[kind.field] ??= {}) as Record<string, FileLink>)[id] ??= structuredClone(link);
     await s.save();
-  }
+  };
+  await reconcile();
   // For every file kind, the IDs the library or this device's confirmed library has.
   const publishedIds = Object.fromEntries(
     fileKinds.map(kind => [
@@ -363,10 +442,7 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
   for (const kind of fileKinds)
     for (const [id, link] of Object.entries(s.confirmedLinks[kind.field] ?? {}))
       ((base[kind.field] ??= {}) as Record<string, FileLink>)[id] ??= structuredClone(link);
-  if (s.identities.reconcile(remote)) {
-    s.snapshot = s.identities.project();
-    await s.save();
-  }
+  await reconcile();
   await inspectRemovals(s, remote);
   s.state.skipped = {};
   if (manual) await refreshBookNames(s, remote);
@@ -428,7 +504,11 @@ async function mergeLibrary(s: SyncSession, remote: Manifest, base: Manifest, pu
   let local = localManifest(s);
   // The automatically seeded Standard book is not a conflicting user edit on a new device.
   if (s.identities.emptySeed() && Object.keys(remote.books).length) local.books = {};
-  let merged = mergeManifest(base, local, remote);
+  // A songbook with one name here and another in Dropbox waits for the user's choice (#171 2), with the
+  // Dropbox name in the library and the local name untouched. The post is made anew at every run.
+  const names = new Map<string, BookNameConflict>(),
+    named = (conflict: BookNameConflict) => names.set(conflict.songbookId, conflict);
+  let merged = mergeManifest(base, local, remote, named);
   const pendingNames = await ensureBooks(s, merged);
   if (manual) {
     await discover(s, merged, published);
@@ -450,8 +530,14 @@ async function mergeLibrary(s: SyncSession, remote: Manifest, base: Manifest, pu
     const fetched = await fetchImports(s, merged);
     for (const kind of fileKinds.filter(kind => kind.imported))
       for (const id of fetched) published[kind.field].delete(id);
-    merged = mergeManifest(base, local, merged);
+    merged = mergeManifest(base, local, merged, named);
   }
+  const others = s.state.conflicts.filter(conflict => conflict.kind !== 'book-name');
+  s.state.conflicts = [
+    ...others.filter(conflict => conflict.kind !== 'deleted-book'),
+    ...names.values(),
+    ...others.filter(conflict => conflict.kind === 'deleted-book'),
+  ];
   return {local, merged, pendingNames};
 }
 
@@ -905,6 +991,20 @@ function acknowledgeLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
       delete s.state.reservations[key];
 }
 
+/**
+ * En sangbok med to navn (#171 2) beholder navnet enheten og Dropbox sist var enige om i det bekreftede
+ * biblioteket til brukeren har valgt: det er grunnlaget neste fletting sammenligner med, så spørsmålet
+ * kommer igjen, og navnet på enheten lastes ikke opp som en vanlig navneendring.
+ */
+function keepAgreedNames(s: SyncSession) {
+  for (const conflict of s.state.conflicts)
+    if (conflict.kind === 'book-name' && s.state.manifest.books[conflict.songbookId])
+      s.state.manifest.books[conflict.songbookId] = {
+        ...s.state.manifest.books[conflict.songbookId],
+        name: conflict.name,
+      };
+}
+
 /** Manuell synkronisering: tar sangbøker og slettinger inn lokalt og rydder persondata. */
 async function applyLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
   const books = Object.values(merged.books)
@@ -912,7 +1012,11 @@ async function applyLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
     .map(({id, name}) => ({
       ...s.snapshot.songbooks.find(b => b.id === id),
       id,
-      name: s.state.renames?.[id] ? (s.snapshot.songbooks.find(b => b.id === id)?.name ?? name) : name,
+      // A name being changed here, or waiting for the user's choice (#171 2), stays on the device.
+      name:
+        s.state.renames?.[id] || s.state.conflicts.some(c => c.kind === 'book-name' && c.songbookId === id)
+          ? (s.snapshot.songbooks.find(b => b.id === id)?.name ?? name)
+          : name,
     }));
   const deleted = s.snapshot.songbooks
     .filter(b => merged.books[b.id]?.deleted || (!local.books[b.id] && !merged.books[b.id]))
@@ -938,6 +1042,7 @@ async function applyLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
         : [];
     });
   s.state.manifest = structuredClone(merged);
+  keepAgreedNames(s);
   const removed = removeDeleted(s, merged),
     retired = Object.values(merged.books)
       .filter(b => b.deleted)
@@ -969,6 +1074,7 @@ async function settleNamespace(s: SyncSession, merged: Manifest, trashed: boolea
     unwritten = false;
     for (const book of Object.values(value.books))
       if (book.deleted || s.state.manifest.books[book.id]) s.state.manifest.books[book.id] = structuredClone(book);
+    keepAgreedNames(s);
     for (const kind of fileKinds) {
       const confirmed = kind.links(s.state.manifest);
       for (const link of Object.values(kind.links(value))) {
@@ -1019,6 +1125,8 @@ async function clearReceipts(s: SyncSession, merged: Manifest) {
 }
 
 async function recordFailure(s: SyncSession, error: unknown) {
+  // The run has ended: it renews no more, and recording its outcome waits for no renewal (#171 4).
+  s.fence.stop();
   delete s.state.error;
   s.state.pending = true;
   if (error instanceof DeferredSync) {

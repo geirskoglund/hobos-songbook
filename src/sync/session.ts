@@ -50,6 +50,8 @@ export class SyncSession {
   confirmedLinks: Partial<Record<FileKind['field'], Record<string, FileLink>>> = {};
   publicationMoves: Set<string> | undefined;
   claims: UploadClaim[] = [];
+  /** Other devices' first uploads have stood unchanged for 3 minutes: Synkroniser offers them over (#171 4). */
+  abandonedUploads: string | undefined;
   /** Shared-folder listings already received in this run, so a probe is not listed twice. */
   importListings = new Map<string, SharedListing>();
   /** The index was refreshed in this run, before the lock was taken. */
@@ -79,6 +81,9 @@ export class SyncSession {
     return this.hooks.valid();
   }
   async check() {
+    if (this.interruption) throw this.interruption;
+    // A renewal under way or due is answered before the run goes on: a failed one stops it here (#171 4).
+    await this.fence?.fresh();
     if (this.interruption) throw this.interruption;
     if (!this.valid()) throw new PausedSync();
     const latest = this.storage.status ? await this.storage.status() : await this.storage.snapshot(this.accountId);
@@ -202,7 +207,15 @@ export class SyncSession {
         ]);
       },
     };
-    this.fence = mutationFence(rawFiles, this.state, {check, save});
+    this.fence?.stop();
+    this.fence = mutationFence(rawFiles, this.state, {
+      check,
+      save,
+      // A failed renewal stops the run at its next step (#171 4).
+      interrupt: error => {
+        this.interruption ??= error;
+      },
+    });
     this.uploads = uploadQueue(this.files, this.state, {
       check,
       save,

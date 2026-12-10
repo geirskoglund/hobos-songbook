@@ -14,7 +14,7 @@ import {
 import {metadataView, pathKey} from './remote.ts';
 import {ownSong, songLocation} from './model.ts';
 import {fileKinds} from './kinds.ts';
-import {bookPath, deletedFolder, isBookPath, personalPath, renameStagingPath} from '../core/paths.ts';
+import {bookPath, deletedFolder, isBookPath, personalPath, renameStagingPath, trashablePath} from '../core/paths.ts';
 import {
   type DeleteEntry,
   type FolderEntry,
@@ -93,6 +93,37 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
     const root = await inspect(parent.path.slice(0, parent.path.lastIndexOf('/')));
     if (!root?.folder || root.id !== book?.folderId || book.deleted || !isBookPath(root.path)) return null;
     return {path: `${parent.path}/${target.name}`, bookPath: root.path};
+  }
+  /**
+   * The moved file or folder still lies where the move takes it from: a file where its kind lies in the
+   * songbook with the source book's folder ID, for every file kind (#168); a deleted file directly in
+   * Private or Shared of the songbook whose Deleted it goes to, for every file kind; a renamed book's
+   * folder at the path its rename started from, or, for a name that only changes upper and lower case,
+   * at the staging path its first step takes it to; a book folder on that first step at the path its
+   * rename started from; or an archived book's folder at its source path. A move by ID that Dropbox has
+   * not carried out may then be planned and sent again (#171 1); a late first move only takes it where
+   * the new one takes it.
+   */
+  async function atSource(entry: MoveEntry, actual: RemoteEntry | null) {
+    if (!actual || actual.id !== entry.fileId || Boolean(actual.folder) !== Boolean(entry.folder)) return false;
+    const staged = !entry.book && entry.folder && !entry.archive,
+      from = entry.archive
+        ? [entry.archive.sourcePath]
+        : entry.book
+          ? [state.renames?.[entry.book.id]?.from, renameStagingPath(entry.book.id)]
+          : staged
+            ? [Object.entries(state.renames ?? {}).find(([id]) => renameStagingPath(id) === entry.to)?.[1].from]
+            : entry.trash
+              ? [trashablePath.exec(actual.path)?.[1]]
+              : [];
+    if (entry.trash) {
+      const deleted = await inspect(entry.toReference!.split('/')[0]);
+      return Boolean(from[0] && deleted?.folder && pathKey(parentPath(deleted.path)) === pathKey(from[0]));
+    }
+    if (from.length) return from.some(path => path && pathKey(actual.path) === pathKey(path));
+    if (!entry.sourceBookFolderId) return false;
+    const bookPath = fileKinds.find(kind => kind.locate(entry.to))?.locate(actual.path)?.bookPath;
+    return Boolean(bookPath) && (await inspect(bookPath!))?.id === entry.sourceBookFolderId;
   }
   async function authorize(job: NamespaceJob) {
     if (
@@ -600,12 +631,17 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         const reference = entry.toReference?.split('/')[0],
           parent = reference ? (hooks.find(reference) ?? (await inspect(reference))) : null;
         const target = parent ? parent.path + '/' + entry.to.split('/').at(-1) : entry.to;
-        if (
-          actual.id !== entry.fileId ||
-          Boolean(actual.folder) !== Boolean(entry.folder) ||
-          (requireMoveProof && reference && (!parent?.folder || parent.id !== reference)) ||
-          pathKey(actual.path) !== pathKey(target)
-        )
+        const moved =
+          actual.id === entry.fileId &&
+          Boolean(actual.folder) === Boolean(entry.folder) &&
+          pathKey(actual.path) === pathKey(target);
+        // Still at its source, the move was not carried out: the job is dropped, and the run plans and
+        // sends it again (#171 1).
+        if (!moved && (await atSource(entry, actual))) {
+          entries.push({failure: {code: failureCodes.changed, stage: stage('move')}});
+          continue;
+        }
+        if (!moved || (requireMoveProof && reference && (!parent?.folder || parent.id !== reference)))
           throw new SyncFailure(
             {code: failureCodes.changed, stage: 'sync.namespace', action: 'check-move'},
             'Flyttingen er fortsatt uavklart.',
@@ -673,18 +709,8 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
       job.entries = safe;
     } else if (job.kind === 'move')
       for (const entry of job.entries as MoveEntry[])
-        if (entry.sourceBookFolderId) {
-          // The file must still lie where its kind lies in its source book (#168), for every file kind.
-          const actual = await inspect(entry.fileId),
-            kind = fileKinds.find(kind => kind.locate(entry.to)),
-            bookPath = actual && !actual.folder ? kind?.locate(actual.path)?.bookPath : undefined;
-          const source = bookPath && (await inspect(bookPath));
-          if (!source || source.id !== entry.sourceBookFolderId) {
-            delete state.namespaceJob;
-            await hooks.save();
-            throw new RetrySync();
-          }
-        }
+        // The file must still lie where its kind lies in its source book (#168), for every file kind.
+        if (entry.sourceBookFolderId && !(await atSource(entry, await inspect(entry.fileId)))) throw await drop();
     if (job.kind === 'folders')
       for (const entry of job.entries as FolderEntry[])
         if (entry.parentId) {
@@ -762,16 +788,18 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
     const job = state.namespaceJob;
     if (!job) return;
     await refresh();
-    await authorize(job);
     // A journal saved before launch, or explicitly rejected by Dropbox, has no
     // physical effect to resume. Recompute it after fresh master inspection;
     // Shared/Originals/missing sources can have changed since it was planned.
+    // It is dropped before the authorization check, so one that would no longer
+    // pass it does not stop the sync (#171 1).
     if (!plannedNow && !job.submitted && !job.jobId && !job.reply) {
       delete state.namespaceJob;
       await hooks.save();
       if (publicationJob(job)) return;
       throw new RetrySync();
     }
+    await authorize(job);
     for (const id of job.quarantinedParents ?? [])
       if (await inspect(id))
         throw new SyncFailure(

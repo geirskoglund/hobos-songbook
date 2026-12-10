@@ -3,7 +3,7 @@ import type {BookLink, MoveEntry} from '../core/sync-model.ts';
 import type {DeletedBookConflict, Manifest, Resolution} from './state.ts';
 import {pathKey} from './remote.ts';
 import type {SyncSession} from './session.ts';
-import {isBookPath} from '../core/paths.ts';
+import {isBookPath, trashablePath} from '../core/paths.ts';
 import {fileKind, fileKinds, type FileKind, type FileLink} from './kinds.ts';
 import {numberedPath} from './filenames.ts';
 /** Hvor en sang- eller setlistefil ligger, sett fra appen. */
@@ -295,15 +295,13 @@ export function removeDeleted(s: SyncSession, merged: Manifest) {
   }
   return changes;
 }
-/** En fil direkte i Private eller Shared i en sangbok, med bokmappens sti. */
-const trashable = /^(\/Songbooks\/[^/]+)\/(?:Private|Shared)\/[^/]+$/i;
 /**
  * Sangboken filen til et slettemerke ligger i når appen skal flytte den til bokens Deleted, likt for
  * alle filtyper (#179): en fil direkte i Private eller Shared i en sangbok, aktiv eller slettet. En
  * importert kopi flyttes aldri. En aktiv bok går foran en slettet bok med samme sti.
  */
 function trashSource(s: SyncSession, library: Manifest, path: string) {
-  const match = trashable.exec(path);
+  const match = trashablePath.exec(path);
   if (!match) return undefined;
   const owners = currentBooks(s, library).filter(book => book.path && pathKey(book.path) === pathKey(match[1]));
   return owners.find(book => !book.deleted) ?? owners.find(book => book.deleted);

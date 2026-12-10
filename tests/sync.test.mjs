@@ -29,7 +29,7 @@ test('AK37-04: complete three-way matrix, unknown base, full chorus comparison',
     assert.equal(direction(l, r, b, manual), want);
   assert.equal(direction({chorus: {a: true}}, {chorus: {a: false}}, {chorus: {}}, true), 'conflict');
 });
-test('AK37-09: independent identities merge in either order; unsafe names/rename conflict stop', () => {
+test('AK37-09: independent identities merge in either order; unsafe names stop; a rename on both sides is a conflict (#171 2)', () => {
   const base = emptyManifest(),
     a = emptyManifest(),
     b = emptyManifest();
@@ -41,7 +41,13 @@ test('AK37-09: independent identities merge in either order; unsafe names/rename
   base.books.a = {id: 'a', name: 'Basis'};
   a.books.a.name = 'Lokalt';
   b.books = {a: {id: 'a', name: 'Dropbox'}};
-  assert.throws(() => mergeManifest(base, a, b), /samordnes trygt/);
+  // The Dropbox name applies until the user chooses, and the conflict is given to the caller.
+  const named = [];
+  assert.equal(mergeManifest(base, a, b, conflict => named.push(conflict)).books.a.name, 'Dropbox');
+  assert.deepEqual(named, [{kind: 'book-name', songbookId: 'a', name: 'Basis', local: 'Lokalt', remote: 'Dropbox'}]);
+  // A deletion is no name conflict: it stops as before.
+  a.books.a.deleted = true;
+  assert.throws(() => mergeManifest(base, a, b, () => assert.fail()), /samordnes trygt/);
 });
 test('AK37-02/03: empty cloud, BOM/CRLF text, personal sidecar, repeat and new device', async () => {
   const f = fixture();

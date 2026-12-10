@@ -7,6 +7,7 @@ import {offeredConflict, type Conflict, type Resolution, type SyncState} from '.
 import type {PublicationChoice, PublicationResult} from './model.ts';
 import {publicationError, publicationView} from './publication.ts';
 import {
+  AbandonedSync,
   DeferredSync,
   failureCodes,
   failureInfo,
@@ -90,6 +91,8 @@ export function syncController(
     popup = false,
     opening = Promise.resolve();
   let offer: (conflict: Conflict) => Promise<Resolution['choice'] | null> = async () => null;
+  /** The question whether to take over another device's synchronisation (#171 4): true for «Ta over». */
+  let offerTakeover: () => Promise<boolean> = async () => false;
   const channel = new BroadcastChannel(`${env.namespace}:private-sync`);
   const notify = () => {
     hooks.notify();
@@ -181,7 +184,8 @@ export function syncController(
     } else state = undefined;
     notify();
   }
-  async function execute(manual = false, resolution?: Resolution) {
+  /** `takeover`: the revision of another device's lock the user chose to take over (#171 4). */
+  async function execute(manual = false, resolution?: Resolution, takeover?: string) {
     if (manual && navigator.onLine === false) {
       notify();
       return;
@@ -204,7 +208,13 @@ export function syncController(
       wasManual = requestedManual;
     const previousFailure = error,
       previousEntry = errorEntry;
-    let completed = false;
+    let completed = false,
+      /** Another device's lock has stood still: offered over after this Synkroniser only (#171 4). */
+      abandoned: string | undefined;
+    // The dialog is shown only when the user pressed Synkroniser, never for an automatic run.
+    const offered = (rev: string) => {
+      if (manual && ticket === epoch && account()?.id === user.id) abandoned = rev;
+    };
     const received = syncStore.received(),
       /** Kjøringen har tatt inn noe fra Dropbox, også en automatisk kjøring med et valg i konfliktdialogen. */
       fetched = () => syncStore.received() !== received;
@@ -255,10 +265,17 @@ export function syncController(
               idle: () => {
                 idle = true;
               },
-            }).run(wasManual, resolution);
+            }).run(wasManual, resolution, takeover);
             completed = !idle;
             break;
           } catch (cause) {
+            // A run that went through and offers other devices' first uploads over is finished (#171 4).
+            if (cause instanceof AbandonedSync && cause.finished) {
+              state = cause.finished as SyncState;
+              completed = !idle;
+              offered(cause.rev);
+              break;
+            }
             if (!(cause instanceof RetrySync)) throw cause;
             if (attempt === 2)
               throw new SyncFailure(
@@ -286,7 +303,8 @@ export function syncController(
       }
       channel.postMessage('changed');
     } catch (cause) {
-      if (cause instanceof DeferredSync) {
+      if (cause instanceof AbandonedSync) offered(cause.rev);
+      else if (cause instanceof DeferredSync) {
         if (wasManual && ticket === epoch && account()?.id === user.id) requestedManual = true;
         if (
           cause instanceof PublicationInProgress &&
@@ -328,6 +346,8 @@ export function syncController(
         void execute();
       });
     }
+    // «Ta over» runs Synkroniser again, which asks the postponed questions; «Avbryt» goes on to them here.
+    if (abandoned && !paused && !hooks.busy() && (await takeoverQuestion(abandoned))) return;
     if ((wasManual || immediate || resolution) && (!recoveryRequired || wasManual) && !paused && !hooks.busy()) {
       immediate = false;
       await conflicts(wasManual);
@@ -357,6 +377,25 @@ export function syncController(
       popup = false;
       notify();
       // execute() clears the flag only when a run actually starts; a busy Dropbox action retries afterwards.
+      if (changedDuringPopup && !paused && !hooks.busy()) void execute();
+    }
+  }
+  /**
+   * «Ta over» runs Synkroniser again, taking over the lock with the revision the user was offered (#171 4).
+   * Answers whether it did.
+   */
+  async function takeoverQuestion(rev: string) {
+    if (popup || paused || hooks.busy() || running) return false;
+    popup = true;
+    try {
+      const taken = await offerTakeover();
+      popup = false;
+      if (!taken || paused || hooks.busy()) return false;
+      await execute(true, undefined, rev);
+      return true;
+    } finally {
+      popup = false;
+      notify();
       if (changedDuringPopup && !paused && !hooks.busy()) void execute();
     }
   }
@@ -778,6 +817,9 @@ export function syncController(
     },
     conflictHandler: (handler: typeof offer) => {
       offer = handler;
+    },
+    takeoverHandler: (handler: typeof offerTakeover) => {
+      offerTakeover = handler;
     },
   };
 }

@@ -98,6 +98,26 @@ export class PublicationInProgress extends DeferredSync {
     super('remote', 'Dropbox-jobben er ikke ferdig.');
   }
 }
+/**
+ * Another device's lock has stood unchanged for 3 minutes: its owner is regarded as gone (#171 4).
+ * Synkroniser offers to take over the lock with this revision. `finished`: the run went through apart
+ * from other devices' unfinished first uploads, and ended in this state; without it the run itself waits.
+ */
+export class AbandonedSync<State = unknown> extends DeferredSync {
+  readonly rev: string;
+  readonly finished?: State;
+  constructor(rev: string, finished?: State) {
+    super('remote', 'En annen enhet startet en synkronisering som ikke ble fullført.');
+    this.rev = rev;
+    this.finished = finished;
+  }
+}
+/** The lock could not be renewed: another device has taken over, and this run stops at once (#171 4). */
+export class TakenOver extends DeferredSync {
+  constructor() {
+    super('remote', 'En annen enhet har tatt over synkroniseringen.');
+  }
+}
 /** A post-response guard interrupted an already sent batch with an uncertain
  * response. Unlike preflight/definitive 4xx, this cannot authorize replay. */
 export class SubmittedBatchInterruption extends DeferredSync {}

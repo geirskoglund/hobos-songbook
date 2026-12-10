@@ -364,6 +364,8 @@ test('namespace authority: a forged personal deletion cannot delete an active so
       },
     ],
     attempt: 0,
+    // A job never sent is dropped unchecked (#171 1); a sent one is checked before it is resumed.
+    submitted: true,
   };
   await assert.rejects(f.run(), error => error.info?.code === failureCodes.manifest);
   assert.equal(f.entries.get(link.path.toLowerCase()).id, link.fileId);
@@ -409,8 +411,14 @@ test('namespace fence: a second device cannot overtake an unknown ID move, inclu
     );
   await assert.rejects(runB(), error => error.reason === 'remote');
   assert.equal(manifest(a).songs.one.songbookId, 'a');
-  await assert.rejects(a.run(), error => error.info?.action === 'check-move');
-  assert.equal(launches, 1, 'unknown ID moves are never replayed');
+  // #171 1: the file still lies in its source book, so the next run sends the move again, and the late
+  // first server effect changes nothing.
+  a.files.moveBatch = async entries => {
+    if (entries.some(e => e.to === '/Songbooks/B/Private/Song.cho')) launches++;
+    return move(entries);
+  };
+  await run(a);
+  assert.equal(launches, 2);
   await move(delayed);
   await run(a);
   await assert.rejects(runB(), error => error.info?.code === failureCodes.bookChanges);

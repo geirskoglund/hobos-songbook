@@ -2,10 +2,10 @@ import {RetrySync, SyncFailure, failureCodes} from '../core/failure.ts';
 import {checkSize, maxBatchAppendBytes, textBytes, SkippedFile} from '../core/limits.ts';
 import {same} from './model.ts';
 import type {FileValue, RemoteFiles, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
-import {type SyncState, emptyManifest, type Manifest} from './state.ts';
-import {creationQueue} from './creations.ts';
+import {type SyncState, emptyManifest, type Manifest, type UploadClaim} from './state.ts';
+import {adoptedKey, creationQueue} from './creations.ts';
 import {uploadBridge, claimReady} from './bridge.ts';
-import {fileKind, namedKind, songKind, type FileKind} from './kinds.ts';
+import {fileKind, fileKinds, namedKind, songKind, type FileKind} from './kinds.ts';
 
 const batchSize = 100,
   sessionLifetime = 7 * 24 * 60 * 60 * 1000;
@@ -24,8 +24,10 @@ export function uploadQueue(
   const journal = (state.uploads ??= {});
   // A job stored without a file kind, as older code stored it, is of the kind the descriptions name for
   // it, with the link older code kept in its base (avgjørelse 7 i #152). A job stored under another key
-  // than its kind gives it is moved to that key, with the placement that names it (#177).
+  // than its kind gives it is moved to that key, with the placement that names it (#177). A placement of
+  // another device's first upload keeps its own key (#171 4).
   for (const [key, job] of Object.entries(journal) as [string, UploadJob & {base?: {link?: UploadJob['link']}}][]) {
+    if (adoptedKey(key)) continue;
     job.field ??= namedKind(undefined)!.field;
     if (job.base?.link) {
       job.link ??= job.base.link;
@@ -282,6 +284,44 @@ export function uploadQueue(
     await bridge.release(Object.values(journal).filter(job => job.field === field && released.has(job.songId)));
     return released;
   }
+  /**
+   * Another device took over this device's lock (#171 4): its own unfinished first uploads, of every file
+   * kind, are discarded with their staged files and claims rather than continued, as when a song is joined
+   * elsewhere. A file already placed is kept as its receipt.
+   */
+  async function forsake() {
+    for (const kind of fileKinds) {
+      const ids = new Set(
+        Object.values(journal)
+          .filter(job => job.field === kind.field && job.creation && !job.creation.discarded)
+          .map(job => job.songId),
+      );
+      if (ids.size) await discardMany(kind.field, [...ids]);
+    }
+  }
+  /**
+   * The first uploads of a device whose lock this device took over (#171 4), and any such placement an
+   * earlier run left: a file still in staging is placed where its claim says. A claim is removed when its
+   * file is placed or no longer in staging; the answer is their staging paths. A placement Dropbox refuses
+   * keeps its claim, is tried again by the next run, and stops this one with its failure.
+   */
+  async function adopt(claims: UploadClaim[]) {
+    const {settled, failure} = await creations.adopt(claims),
+      paths = new Set(settled);
+    if (paths.size) await bridge.forget(paths);
+    if (failure) throw new SyncFailure(failure, 'En fil ble ikke overført.');
+    return paths;
+  }
+  /**
+   * The claims of other devices' first uploads (#171 4) that this device is not placing. A claim without an
+   * owner, as older code wrote it, is another device's unless this device stages that file as its own first
+   * upload. A file whose placement this device has begun for another device is finished by `adopt`, whoever
+   * the claim names now.
+   */
+  function others(claims: UploadClaim[]) {
+    const own = new Set(Object.values(journal).flatMap(job => (job.creation ? [job.creation.path] : [])));
+    return claims.filter(claim => claim.owner !== state.mutationOwner && !own.has(claim.stagePath));
+  }
   async function discard(field: FileKind['field'], id: string) {
     return (await discardMany(field, [id])).has(id);
   }
@@ -300,6 +340,9 @@ export function uploadQueue(
     discard,
     discardMany,
     discardOriginal,
+    forsake,
+    adopt,
+    others,
     claims: bridge.load,
     observeManifest: (manifest: Manifest) => {
       published = manifest;

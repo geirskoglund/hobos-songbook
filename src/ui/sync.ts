@@ -287,14 +287,17 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
               ? `Sangen "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
               : conflict.kind === 'setlist'
                 ? `Setlisten "${conflict.name}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
-                : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`;
+                : conflict.kind === 'book-name'
+                  ? `Sangboken "${conflict.name}" heter "${conflict.remote}" i Dropbox og "${conflict.local}" her lokalt. Hvilket navn skal gjelde?`
+                  : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`;
           const finish = (choice: 'local' | 'dropbox' | 'copy' | null) => {
             lifecycle.close();
             resolve(choice);
           };
           const actions: DialogAction[] = [
             {id: 'local', label: 'Lokal versjon', run: () => finish('local')},
-            // A setlist conflict is built as the personal one: two buttons, Dropbox the primary.
+            // A setlist conflict and a songbook with two names (#171 2) are built as the personal one: two
+            // buttons, Dropbox the primary.
             {id: 'dropbox', label: 'Dropbox', primary: conflict.kind !== 'content', run: () => finish('dropbox')},
           ];
           if (conflict.kind === 'content')
@@ -302,6 +305,35 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
           box.append(heading, text, dialogFooter(actions));
           const lifecycle = openDialog(box, {opener, focus: heading, outside: true, cancel: () => finish(null)});
         }),
+  );
+  /**
+   * #171 4: en annen enhets synkronisering har stått stille i 3 minutter. Samme ramme og overskrift som
+   * konfliktdialogen, med Avbryt / Ta over. Escape eller trykk utenfor er Avbryt.
+   */
+  controller.takeoverHandler(
+    () =>
+      new Promise<boolean>(resolve => {
+        const opener = document.activeElement instanceof HTMLElement ? document.activeElement : sync;
+        const box = dialogFrame('Synkroniseringskonflikt', 'name-dialog sync-dialog');
+        const heading = controlHeading('Synkroniseringskonflikt', 'synkroniser');
+        heading.tabIndex = -1;
+        const text = document.createElement('p');
+        text.textContent =
+          'En annen enhet startet en synkronisering som ikke ble fullført. Ta over hvis den enheten ikke kommer tilbake.';
+        const finish = (taken: boolean) => {
+          lifecycle.close();
+          resolve(taken);
+        };
+        box.append(
+          heading,
+          text,
+          dialogFooter([
+            {id: 'cancel', label: 'Avbryt', icon: 'avbryt', run: () => finish(false)},
+            {id: 'takeover', label: 'Ta over', primary: true, run: () => finish(true)},
+          ]),
+        );
+        const lifecycle = openDialog(box, {opener, focus: heading, outside: true, cancel: () => finish(false)});
+      }),
   );
   /**
    * #170: innhold i en slettet sangbok. E04-rammen fra konfliktdialogen med målbokfeltet fra «Slett

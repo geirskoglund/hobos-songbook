@@ -2,7 +2,7 @@ import {cleanPersonal} from '../domain/annotations.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
 import type {BookLink, PersonalFile, SetlistLink, SongLink} from '../core/sync-model.ts';
-import type {DeletedSong, Manifest} from './state.ts';
+import type {BookNameConflict, DeletedSong, Manifest} from './state.ts';
 import {fileKinds, type FileLink} from './kinds.ts';
 
 export const ownSong = ({origin}: Pick<Song, 'origin'>) =>
@@ -221,8 +221,17 @@ function followTarget<T extends {id: string; songbookId: string}>(remote: Manife
   const target = storedTarget(remote, link.songbookId);
   return target ? {...link, songbookId: target} : link;
 }
-/** Per-identity three-way merge; absence in a local snapshot never deletes remote identities. */
-export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest): Manifest {
+/**
+ * Per-identity three-way merge; absence in a local snapshot never deletes remote identities. A songbook
+ * named one way here and another in Dropbox, both active, keeps the Dropbox name and is given to
+ * `named` as a conflict for the user (#171 2); without `named`, it stops the merge.
+ */
+export function mergeManifest(
+  base: Manifest,
+  local: Manifest,
+  remote: Manifest,
+  named?: (conflict: BookNameConflict) => void,
+): Manifest {
   const result: Manifest = structuredClone(remote);
   const merge = (
     entries: Record<string, unknown>,
@@ -231,6 +240,7 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
     remotes: Record<string, unknown>,
     logical: (value: never) => unknown,
     skip: (id: string, value: never) => unknown,
+    differ?: (id: string, local: never, remote: never, base: never) => boolean,
   ) => {
     for (const [id, value] of Object.entries(locals)) {
       const entry = skip(id, value as never);
@@ -243,6 +253,8 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
       if (same(a, b) || same(a, p)) {
         if (other) entries[id] = {...(entry as object), ...(other as object)};
       } else if ((other === undefined && previous === undefined) || same(b, p)) entries[id] = entry;
+      else if (differ?.(id, entry as never, other as never, previous as never))
+        entries[id] = {...(entry as object), ...(other as object)};
       else
         throw new SyncFailure(
           {code: failureCodes.bookChanges, stage: 'sync.book-state'},
@@ -250,8 +262,18 @@ export function mergeManifest(base: Manifest, local: Manifest, remote: Manifest)
         );
     }
   };
-  merge(result.books, local.books, base.books, remote.books, logicalBook, (id, value) =>
-    remote.books[id]?.deleted ? undefined : value,
+  merge(
+    result.books,
+    local.books,
+    base.books,
+    remote.books,
+    logicalBook,
+    (id, value) => (remote.books[id]?.deleted ? undefined : value),
+    (id, here: BookLink, there: BookLink | undefined, before: BookLink | undefined) => {
+      if (!named || !there || !before || here.deleted || there.deleted || before.deleted) return false;
+      named({kind: 'book-name', songbookId: id, name: before.name, local: here.name, remote: there.name});
+      return true;
+    },
   );
   for (const kind of fileKinds) {
     const deleted = {...base[kind.deletedField], ...local[kind.deletedField], ...remote[kind.deletedField]};

@@ -1,6 +1,6 @@
 import {songbookName} from '../domain/songbook.ts';
 import type {BookLink, MoveEntry, FolderEntry} from '../core/sync-model.ts';
-import type {Manifest} from './state.ts';
+import type {BookNameDecision, Manifest} from './state.ts';
 import {failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {maxFileBytes} from '../core/limits.ts';
@@ -36,12 +36,19 @@ export async function refreshBookNames(s: SyncSession, remote: Manifest) {
       );
     const intent = s.state.renames?.[book.id];
     if (intent) {
-      if ([intent.from, intent.to, renameStagingPath(book.id)].includes(current.path)) continue;
-      throw new SyncFailure(
-        {code: failureCodes.bookChanges, stage: 'sync.book-state'},
-        'Sangbokmappen er endret under en uferdig navneendring.',
-      );
+      if (![intent.from, intent.to, renameStagingPath(book.id)].includes(current.path))
+        throw new SyncFailure(
+          {code: failureCodes.bookChanges, stage: 'sync.book-state'},
+          'Sangbokmappen er endret under en uferdig navneendring.',
+        );
+      // A folder already at its new name has the name in Dropbox, as any book folder below, also when the
+      // answer to its move was lost (#171 1).
+      if (current.path !== intent.to) continue;
     }
+    // A late first step of a name that only changes upper and lower case can leave the folder at its
+    // staging path after the rename is done: the book keeps its name, and the folder is moved back to it
+    // (#171 1).
+    else if (current.path === renameStagingPath(book.id)) continue;
     if (!isBookPath(current.path))
       throw new SyncFailure(
         {code: failureCodes.bookChanges, stage: 'sync.book-state'},
@@ -62,6 +69,29 @@ export async function refreshBookNames(s: SyncSession, remote: Manifest) {
     s.state.folders[book.id] = {...book};
     await s.save();
   }
+}
+/**
+ * Svaret på en sangbok med to navn (#171 2), tatt inn før flettingen. Svaret gjelder bare navnene
+ * dialogen viste: er boken slettet eller har fått et annet navn siden, gjelder det ikke, og flettingen
+ * spør på nytt om det trengs. «Lokal versjon» bruker Dropbox-navnet som grunnlag, så navnet på enheten
+ * blir en vanlig navneendring. «Dropbox» gir boken Dropbox-navnet på enheten.
+ */
+export async function answerName(
+  s: SyncSession,
+  remote: Manifest,
+  base: Manifest,
+  {conflict, choice}: BookNameDecision,
+) {
+  const id = conflict.songbookId,
+    book = remote.books[id],
+    local = s.snapshot.songbooks.find(item => item.id === id);
+  if (!book || book.deleted || !local || book.name !== conflict.remote || local.name !== conflict.local) return;
+  if (choice === 'local') {
+    base.books[id] = {...book, ...base.books[id], name: book.name};
+    return;
+  }
+  local.name = book.name;
+  await s.save({books: [local]});
 }
 export async function ensureBooks(s: SyncSession, merged: Manifest) {
   await s.namespace.folders([appFolder, personalFolder, songbooksFolder].map(path => ({key: path, path})));
@@ -321,50 +351,93 @@ export async function discover(s: SyncSession, remote: Manifest, published: Publ
 }
 
 /**
- * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). Sangene og
- * setlistene enhetens egen sletting flyttet, og som ennå står i enhetens eget mål, flyttes dit,
- * også de som aldri er lastet opp. Annet innhold i boken røres ikke. Det skjer én gang per sletting;
- * senere flyttinger er brukerens egne. Har enheten selv slettet målboken, følges dens egen sletting
- * videre. Er målboken ny for enheten, tar enheten flyttingen inn når Synkroniser har hentet boken.
- * Gjelder sanger og setlister likt.
+ * Sangboken innholdet i en slettet sangbok skal til: målboken som ble lagret først i Dropbox, ellers
+ * enhetens egen sletting, fulgt videre gjennom senere slettinger av målboken (#161, #171 3). Ingen når
+ * sangboken ikke er slettet, eller ble slettet uten en målbok som finnes.
  */
-export async function followStoredTargets(s: SyncSession, library: Manifest, manual: boolean) {
-  const own = s.snapshot.journal.deletedBooks,
-    followed = new Set(s.state.followedDeletions ?? []),
-    known = new Set(s.snapshot.songbooks.map(book => book.id));
+export function deletionTarget(library: Manifest, own: SyncSession['snapshot']['journal']['deletedBooks'], id: string) {
   // The library as this device will write it: its own deletions not yet there are added.
   const view = (id: string) => (library.books[id]?.deleted || !own[id] ? library.books[id] : own[id]);
-  const target = (id: string) => {
-    const seen = new Set<string>();
-    let book = view(id);
-    while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
-      seen.add(book.id);
-      const next = view(book.target);
-      if (next && !next.deleted) return book.target;
-      book = next;
-    }
-    return undefined;
-  };
-  // Item key (kinds.ts) → the book this device's deletion moved it to, the target stored first, and whether the
-  // device has that book. An item in a book the device does not have is placed in another book when
-  // the app reads it: the run follows the target, and the device takes the move in when Synkroniser has
-  // fetched the book.
-  const moves = new Map<string, {from: string; to: string; store: boolean}>();
+  const seen = new Set<string>();
+  let book = view(id);
+  while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
+    seen.add(book.id);
+    const next = view(book.target);
+    if (next && !next.deleted) return book.target;
+    book = next;
+  }
+  return undefined;
+}
+
+/**
+ * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). Sangene og
+ * setlistene enhetens egen sletting flyttet, og som ennå står i enhetens eget mål, flyttes dit,
+ * også de som aldri er lastet opp. Det samme gjelder dem enhetens egne senere slettinger, som ennå ikke
+ * er fulgt, har flyttet videre fra målet (#171 3); en flytting for hånd underveis bryter kjeden. Har en
+ * annen enhet alt flyttet elementet i Dropbox, gjelder stedet det har der. Annet innhold i boken røres
+ * ikke. Det skjer én gang per sletting; senere flyttinger er brukerens egne. Har enheten selv slettet
+ * målboken, følges dens egen sletting videre. Er målboken ny for enheten, tar enheten flyttingen inn når
+ * Synkroniser har hentet boken. Gjelder sanger og setlister likt.
+ */
+export async function followStoredTargets(s: SyncSession, library: Manifest, base: Manifest, manual: boolean) {
+  const own = s.snapshot.journal.deletedBooks,
+    followed = new Set(s.state.followedDeletions ?? []),
+    done = new Set(followed),
+    known = new Set(s.snapshot.songbooks.map(book => book.id));
+  const target = (id: string) => deletionTarget(library, own, id);
+  // This device's deletions followed in this run: the book its deletion moved items to, and the target
+  // stored first. An item in a book the device does not have is placed in another book when the app
+  // reads it: the run follows the target, and the device takes the move in when Synkroniser has fetched
+  // the book.
+  const moves: {id: string; from: string; to: string; moved: Record<FileKind['field'], string[]>}[] = [];
   for (const [id, book] of Object.entries(own)) {
     if (followed.has(id) || !library.books[id]?.deleted) continue;
-    const to = target(id),
-      store = manual || !to || known.has(to);
-    if (store) followed.add(id);
+    const to = target(id);
+    if (manual || !to || known.has(to)) followed.add(id);
     if (!book.target || !book.moved || !to || to === book.target) continue;
-    for (const kind of fileKinds)
-      for (const itemId of book.moved[kind.field]) moves.set(kind.itemKey(itemId), {from: book.target, to, store});
+    moves.push({id, from: book.target, to, moved: book.moved});
   }
+  // Whether the device's own deletions not followed before this run moved the item on from the book to
+  // where it stands, the last of them being the last deletion that moved it. A move by hand ends the chain.
+  const movedOn = (kind: FileKind, item: {id: string; songbookId: string}, from: string) => {
+    const last = Object.values(own)
+      .filter(book => book.target && book.moved?.[kind.field].includes(item.id))
+      .at(-1);
+    const seen = new Set<string>();
+    let at = from,
+      step: (typeof own)[string] | undefined;
+    while (at !== item.songbookId) {
+      step = seen.has(at) || done.has(at) ? undefined : own[at];
+      if (!step?.target || !step.moved?.[kind.field].includes(item.id)) return false;
+      seen.add(at);
+      at = step.target;
+    }
+    return step !== undefined && step === last;
+  };
+  // The deletion the item follows: the last that moved it, when the item still stands in its target, as
+  // before; otherwise the first whose target the device's own later deletions moved the item on from.
+  const follows = (kind: FileKind, item: {id: string; songbookId: string}) => {
+    const mine = moves.filter(move => move.moved[kind.field].includes(item.id)),
+      last = mine.at(-1);
+    return last && last.from === item.songbookId ? last : mine.find(move => movedOn(kind, item, move.from));
+  };
   const changes = Object.fromEntries(
     fileKinds.map(kind => [
       kind.field,
       kind.items(s.snapshot).flatMap(item => {
-        const move = moves.get(kind.itemKey(item.id));
-        return move && item.songbookId === move.from ? [{item: {...item, songbookId: move.to}, store: move.store}] : [];
+        const move = follows(kind, item);
+        if (!move) return [];
+        // Another device has moved the item in Dropbox since this device synchronised: it stays there.
+        const there = kind.links(library)[item.id]?.songbookId,
+          before = kind.links(base)[item.id]?.songbookId,
+          to =
+            there && before && there !== before && library.books[there] && !library.books[there].deleted
+              ? there
+              : move.to;
+        if (to === item.songbookId) return [];
+        const store = manual || known.has(to);
+        if (!store) followed.delete(move.id);
+        return [{item: {...item, songbookId: to}, store}];
       }),
     ]),
   ) as Record<FileKind['field'], {item: {id: string; songbookId: string}; store: boolean}[]>;

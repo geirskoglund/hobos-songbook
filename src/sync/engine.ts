@@ -20,14 +20,18 @@ export function syncEngine(
   hooks: SyncHooks,
 ) {
   const s = new SyncSession(storage, files, accountId, hooks);
+  // The lock is renewed only while an operation runs; one that ends holding it leaves it as it is (#171 4).
+  const renewing = <T>(operation: Promise<T>) => operation.finally(() => s.fence?.stop());
   return {
-    run: (manual: boolean, resolution?: Resolution) => run(s, manual, resolution),
-    refreshPublication: () => refreshPublication(s),
+    /** `takeover`: the revision of another device's lock the user chose to take over (#171 4). */
+    run: (manual: boolean, resolution?: Resolution, takeover?: string) =>
+      renewing(run(s, manual, resolution, takeover)),
+    refreshPublication: () => renewing(refreshPublication(s)),
     executePublication: (choices: PublicationChoice[], retryConflicts?: boolean, confirmedMoves?: Set<string>) =>
-      executePublication(s, choices, retryConflicts, confirmedMoves),
+      renewing(executePublication(s, choices, retryConflicts, confirmedMoves)),
     withSharedFolder: (
       localBookId: string,
       link: (folder: {id: string; path: string}, verifyTarget: () => Promise<void>) => Promise<string>,
-    ) => withSharedFolder(s, localBookId, link),
+    ) => renewing(withSharedFolder(s, localBookId, link)),
   };
 }

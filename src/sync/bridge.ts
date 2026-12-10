@@ -48,6 +48,7 @@ export function parseUploadIndex(text: string): UploadIndex {
         !row.fileId ||
         typeof row.rev !== 'string' ||
         !row.rev ||
+        (row.owner !== undefined && (typeof row.owner !== 'string' || !/^[a-f0-9-]{36}$/.test(row.owner))) ||
         ids.has(row.fileId) ||
         (owners.has(row.book.folderId) && owners.get(row.book.folderId) !== row.book.id)
       )
@@ -167,6 +168,7 @@ export function uploadBridge(
         target: job.path,
         fileId: c.file.id,
         rev: c.file.rev,
+        ...(state.mutationOwner ? {owner: state.mutationOwner} : {}),
       };
     }
     // CAS precedes every move plan, including replays and alternate destinations.
@@ -180,12 +182,15 @@ export function uploadBridge(
       await store({version: 1, entries});
   }
   async function release(jobs: UploadJob[]) {
-    const current = await load(),
-      owned = new Set(jobs.flatMap(job => (job.creation ? [job.creation.path] : [])));
+    await forget(new Set(jobs.flatMap(job => (job.creation ? [job.creation.path] : []))));
+  }
+  /** Removes the claims for the files with these staging paths. */
+  async function forget(stagePaths: Set<string>) {
+    const current = await load();
     const entries = Object.fromEntries(
-      Object.entries(current.entries).filter(([, claim]) => !owned.has(claim.stagePath)),
+      Object.entries(current.entries).filter(([, claim]) => !stagePaths.has(claim.stagePath)),
     );
     if (!same(entries, current.entries)) await store({version: 1, entries});
   }
-  return {load, publish, clearReady, release};
+  return {load, publish, clearReady, release, forget};
 }
