@@ -3124,12 +3124,9 @@ test('#185: a publication Dropbox has not confirmed shows the message in Setlist
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeDisabled();
   await page.keyboard.press('Escape');
   release();
-  await expect(status).toHaveText(
-    'Dropbox har ennå ikke bekreftet alle flyttingene. Prøv igjen for å kontrollere status.',
-    {
-      timeout: 12000,
-    },
-  );
+  await expect(status).toHaveText('Publisering feilet. Prøv senere.', {
+    timeout: 12000,
+  });
   // The block is released when the publication ends, also when it failed.
   await menu(page);
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();
@@ -3150,7 +3147,7 @@ test('#185: a publication Dropbox has not confirmed is finished by Synkroniser w
   mock.asyncMove(100);
   await menu(page);
   await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
-  await expect(page.locator('#setlists-status')).toHaveText(/^Dropbox har ennå ikke bekreftet/, {timeout: 12000});
+  await expect(page.locator('#setlists-status')).toHaveText('Publisering feilet. Prøv senere.', {timeout: 12000});
   finishMoveJobs(mock);
   await syncNow(page);
   await expect.poll(() => Boolean(mock.find(shared))).toBe(true);
@@ -3180,4 +3177,26 @@ test('#185: without network Publiser is disabled, and an unreachable Dropbox giv
   expect(mock.find('/Songbooks/Standard/Private/Øving.setlist')).toBeTruthy();
   await menu(page);
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();
+});
+
+test('#185: when the Dropbox connection must be renewed during Publiser, the message is shown and the menu has no publication choice', async ({
+  page,
+  context,
+}) => {
+  await publishedSetlist(page, context);
+  await context.route('https://api.dropboxapi.com/2/files/move_batch_v2', route =>
+    route.fulfill({status: 401, json: {error: {'.tag': 'expired_access_token'}}}),
+  );
+  await context.route('https://api.dropboxapi.com/oauth2/token', route =>
+    route.fulfill({status: 400, json: {error: 'invalid_grant'}}),
+  );
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
+  await expect(page.locator('#setlists-status')).toHaveText('Publisering feilet. Prøv senere.', {timeout: 12000});
+  // The app knows the connection must be renewed, as without an account: no Publiser or Avpubliser.
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await menu(page);
+    await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Slett'], {timeout: 500});
+  }).toPass();
 });

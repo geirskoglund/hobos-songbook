@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {syncEngine} from '../src/sync/engine.ts';
 import {publicationError, publicationView} from '../src/sync/publication.ts';
-import {SyncFailure, failureCodes} from '../src/core/failure.ts';
+import {DeferredSync, PublicationInProgress, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {fixture} from './sync-fixture.mjs';
 
 // #185: setlister publiseres og avpubliseres fra radmenyen i Setlister, gjennom samme publisering som sangene.
@@ -112,4 +112,17 @@ test('#185: messages about a setlist do not mention songs or the Publisering pag
     publicationError(network),
     'Dropbox er utilgjengelig akkurat nå. Åpne Publisering på nytt når forbindelsen er tilbake.',
   );
+  // Every other failure from Publiser or Avpubliser has one message in Setlister; Publisering keeps its own.
+  const failures = [
+    new PublicationInProgress(),
+    new SyncFailure({code: failureCodes.throttled, stage: 'dropbox.move-batch'}, 'pause'),
+    new SyncFailure({code: failureCodes.authentication, stage: 'dropbox.token', action: 'reconnect'}, 'reconnect'),
+    new SyncFailure({code: failureCodes.permission, stage: 'dropbox.move-batch'}, 'permission'),
+    new DeferredSync('remote', 'unfinished'),
+    new Error('unexpected'),
+  ];
+  for (const failure of failures) {
+    assert.equal(publicationError(failure, 'setlists'), 'Publisering feilet. Prøv senere.', failure.message);
+    assert.notEqual(publicationError(failure), 'Publisering feilet. Prøv senere.', failure.message);
+  }
 });
