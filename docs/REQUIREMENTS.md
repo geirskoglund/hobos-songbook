@@ -189,7 +189,8 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 
 ### Innhold i setlistefilen
 
-- **[B]** Setlistefilen, også den publiserte, har navnet og elementene i rekkefølge. Hver sang har alltid tittel og toneart, uansett opphav, og sangens fil-ID i Dropbox. Pauser har varighet, og påminnelser har tekst. Sangtekster er ikke med (#128 F06).
+- **[B]** Setlistefilen, også den publiserte, har navnet og elementene i rekkefølge. Hver sang har alltid tittel og toneart, uansett opphav, og fil-ID og filnavn i Dropbox når sangen har en fil: for egne sanger filens, for importerte sanger kildens. Pauser har varighet, og påminnelser har tekst. Sangtekster er ikke med (#128 F06, F13).
+- **[B]** En sang i en mottatt setliste kobles ved hver Synkroniser til en sang mottakeren har, egen eller importert, i hvilken som helst sangbok: først på fil-ID, så på filnavn, så på tittel. Passer flere sanger på filnavn eller tittel, velges den som ligger samme sted som flest av setlistens andre sanger; står det likt, prøves neste trinn. Uten treff vises sangen som sang som mangler (#128 F11–F13).
 - **[B]** Bibliotekets nyeste sangversjon er autoritativ. En sang som mangler, vises med tittel og toneart fra setlisten, uten automatisk lokal sang i biblioteket og uten egen merking. Ingen automatisk sletting av private data.
 
 ## 7. Identitet
