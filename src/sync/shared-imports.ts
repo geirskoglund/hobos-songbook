@@ -9,7 +9,7 @@ import {DropboxError} from '../adapters/dropbox.ts';
 import {pathKey} from './remote.ts';
 import {clearRemovals, moveImports, readImports, type ImportList} from './imports.ts';
 import {markDeleted} from './removals.ts';
-import {fileKinds, namedKind, songKind, type FileKind, type FileLink, type Published} from './kinds.ts';
+import {fileKinds, namedKind, type FileKind, type FileLink, type Published} from './kinds.ts';
 import {same, storedTarget} from './model.ts';
 import type {Song} from '../core/song.ts';
 
@@ -597,11 +597,12 @@ export async function importsPending(s: SyncSession): Promise<boolean> {
 }
 
 /**
- * #101 F17, Slett import og innhold: before the libraries are merged, the songs of every
- * removed import become confirmed deletions, like copies deleted in Dropbox, and its copy
- * folder is deleted. Personal data and the songs on this device then go as for any deleted
- * song. The removal stays in the import list until the library without the songs is written
- * (`finishRemovals`), so an interrupted run is completed by the next Synkroniser.
+ * #101 F17, Slett import og innhold: before the libraries are merged, the songs and setlists of
+ * every removed import become confirmed deletions, like copies deleted in Dropbox, and its copy
+ * folder is deleted. Personal data and the items on this device then go as for any deleted song
+ * or setlist, by the same code for every kind that can be imported (#128 F15–F16). The removal
+ * stays in the import list until the library without the items is written (`finishRemovals`), so
+ * an interrupted run is completed by the next Synkroniser.
  */
 export async function removeImports(s: SyncSession, remote: Manifest) {
   if (!s.rawFiles.listShared) return;
@@ -612,16 +613,18 @@ export async function removeImports(s: SyncSession, remote: Manifest) {
   shared.removing = Object.fromEntries(removals.map(item => [item.id, true]));
   await s.save();
   const removing = new Set(removals.map(item => item.id));
+  const kinds = fileKinds.filter(kind => kind.imported),
+    sourceOf = (link: ImportedLink) => (link.origin?.kind === 'external' ? link.origin.sourceId : undefined);
   const folders = removals.flatMap((item: ImportRemoval) => {
     const book = s.state.folders[item.songbookId] ?? remote.books[item.songbookId],
       folder = book?.path && !book.deleted ? s.index.find(`${book.path}/Import/${item.name}`) : undefined;
     // A deleted songbook's folder is archived with the book. A registered import with the
-    // same name and songbook that already has songs there has taken the folder over.
+    // same name and songbook that already has songs or setlists there has taken the folder over.
     const taken = imports.some(
       other =>
         other.songbookId === item.songbookId &&
         pathKey(other.name) === pathKey(item.name) &&
-        Object.values(remote.songs).some(song => song.origin.kind === 'external' && song.origin.sourceId === other.id),
+        kinds.some(kind => Object.values(linksOf(kind, remote)).some(link => sourceOf(link) === other.id)),
     );
     return folder?.folder && folder.id && !taken
       ? [
@@ -636,17 +639,14 @@ export async function removeImports(s: SyncSession, remote: Manifest) {
         ]
       : [];
   });
-  // The removed imports' songs, and every song whose copy is in a folder being removed.
+  // The removed imports' songs and setlists, and every one whose copy is in a folder being removed.
   const inside = (fileId?: string) => {
     const path = fileId ? s.index.find(fileId)?.path : undefined;
     return Boolean(path && folders.some(folder => pathKey(path).startsWith(pathKey(folder.sourcePath) + '/')));
   };
-  for (const link of [...Object.values(s.state.manifest.songs), ...Object.values(remote.songs)])
-    if (
-      (link.origin.kind === 'external' && link.origin.sourceId && removing.has(link.origin.sourceId)) ||
-      inside(link.fileId)
-    )
-      markDeleted(songKind, remote, link);
+  for (const kind of kinds)
+    for (const link of [...Object.values(linksOf(kind, s.state.manifest)), ...Object.values(linksOf(kind, remote))])
+      if (removing.has(sourceOf(link) ?? '') || inside(link.fileId)) markDeleted(kind, remote, link);
   await s.namespace.remove(folders);
 }
 

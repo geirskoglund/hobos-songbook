@@ -202,6 +202,8 @@ test('#132 (#128 F15): Slett import og innhold removes the received setlists wit
   const [setlist] = received(f);
   f.change(d => d.setlists.push(duplicateSetlist(setlist, 'egen', 2)));
   await f.run();
+  // Dropbox lists the folders that hold the copies; this fixture makes only the import folder.
+  await f.files.folder(base);
   await removeImport(f.files, item(), true);
   await f.run();
   assert.deepEqual(received(f), []);
