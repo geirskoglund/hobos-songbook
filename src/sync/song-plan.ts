@@ -442,7 +442,7 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
   return {referenceRev, nextPerson, savedPerson, intents};
 }
 /** Mappen til sangboken koblingen peker på, slik enheten kjenner den. */
-export const bookFolder = (s: SyncSession, link: FileLink, books: Manifest['books']) =>
+const bookFolder = (s: SyncSession, link: FileLink, books: Manifest['books']) =>
   s.state.folders[link.songbookId]?.path ?? bookPath(books[link.songbookId].name);
 /**
  * Mappen filen skal ligge direkte i, for alle filtyper: filen beholder området innenfor samme sangbok,
