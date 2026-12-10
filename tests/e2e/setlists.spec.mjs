@@ -3028,6 +3028,15 @@ async function syncNow(page) {
   await page.locator('#dropbox-sync').click();
   await expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /, {timeout: 12000});
 }
+/** Opens the row menu once the publication has ended, and checks that it has `action` among its actions. */
+async function menuWith(page, action) {
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await menu(page);
+    await expect(page.getByRole('menuitem', {name: action, exact: true})).toBeEnabled({timeout: 500});
+  }).toPass();
+  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', action, 'Slett']);
+}
 /** Dropbox finishes the moves it had not confirmed, and says so at the next status check. */
 function finishMoveJobs(mock) {
   for (const job of mock.moveJobs.values()) job.checks = 0;
@@ -3070,17 +3079,15 @@ test('#185: Publiser and Avpubliser in the row menu move the file at once, and t
   expect(setlistFiles(mock)).toHaveLength(1);
   // The same publication as Publisering: one batched move.
   expect(mock.calls.slice(start).filter(call => call.endpoint.endsWith('/move_batch_v2'))).toHaveLength(1);
-  // No notice about the songs and no mark on the row.
-  await expect(page.locator('#setlists-status')).toHaveText('');
-  await expect(row).toHaveText(rowText);
-  await expect(page.locator('#setlist-list .row-statuses')).toHaveCount(0);
-
-  await menu(page);
-  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Avpubliser', 'Slett']);
+  await menuWith(page, 'Avpubliser');
   await expect(
     page.getByRole('menuitem', {name: 'Avpubliser', exact: true}).locator('svg.icon path').first(),
   ).toHaveAttribute('d', await iconPath('status-privat'));
   await page.keyboard.press('Escape');
+  // No notice about the songs and no mark on the row.
+  await expect(page.locator('#setlists-status')).toHaveText('');
+  await expect(row).toHaveText(rowText);
+  await expect(page.locator('#setlist-list .row-statuses')).toHaveCount(0);
 
   // After a reload without network the menu still shows Avpubliser, disabled.
   await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
@@ -3098,8 +3105,7 @@ test('#185: Publiser and Avpubliser in the row menu move the file at once, and t
   await expect.poll(() => mock.find(private_)?.id).toBe(fileId);
   expect(mock.find(shared)).toBeFalsy();
   expect(setlistFiles(mock)).toHaveLength(1);
-  await menu(page);
-  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Publiser', 'Slett']);
+  await menuWith(page, 'Publiser');
 });
 
 test('#185: a publication Dropbox has not confirmed shows the message in Setlister, and Publiser again finishes it without a second file', async ({
@@ -3132,8 +3138,7 @@ test('#185: a publication Dropbox has not confirmed shows the message in Setlist
   await expect(status).toHaveText('');
   await expect.poll(() => Boolean(mock.find(shared))).toBe(true);
   expect(setlistFiles(mock)).toHaveLength(1);
-  await menu(page);
-  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Avpubliser', 'Slett']);
+  await menuWith(page, 'Avpubliser');
 });
 
 test('#185: a publication Dropbox has not confirmed is finished by Synkroniser without a second file', async ({
