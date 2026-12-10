@@ -291,7 +291,7 @@ test('#130: a received setlist shows in Setlister with only Visning, and Duplise
     items: [
       {id: 'i1', type: 'song', songId: 'avsenderens-sang', title: 'Alfa', key: 'G'},
       {id: 'i2', type: 'pause', minutes: 15},
-      {id: 'i3', type: 'song', songId: 'privat', title: 'Privat sang', key: null},
+      {id: 'i3', type: 'song', songId: 'privat', title: 'Privat sang', key: 'D'},
     ],
   };
   mock.shareForeign(source, {
@@ -315,13 +315,26 @@ test('#130: a received setlist shows in Setlister with only Visning, and Duplise
   await expect(page.getByRole('menuitem')).toHaveText(['Dupliser']);
   await page.keyboard.press('Escape');
 
-  // F08: the setlist opens in Visning without Rediger; every song shows as missing, with title and key.
+  // F08: the setlist opens in Visning without Rediger.
   await rows.click();
   await expect(page.locator('#page-title')).toHaveText('Konsert');
   await expect(page.locator('#setlist-mode')).toBeHidden();
   await expect(page.locator('#add-setlist-item')).toBeHidden();
   await expect(page.locator('#setlist-items .row-title')).toHaveText(['Alfa', 'Pause · 15 min', 'Privat sang']);
-  await expect(page.locator('#setlist-items .row-metadata').first()).toHaveText('G');
+  // #131 (F12): the private song is missing, with the title and key in the setlist.
+  await expect(page.locator('#setlist-row-i3 .row-metadata')).toHaveText('D');
+  // #131 (F11): Alfa is linked to the imported song: it opens as a normal song, and the setlist steps on
+  // from it and back to it.
+  await page.locator('#setlist-row-i1').click();
+  await expect(page.locator('#song-content h1')).toHaveText('Alfa');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#setlist-entry-title')).toHaveText('Pause · 15 min');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#setlist-entry-title')).toHaveText('Privat sang');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#song-content h1')).toHaveText('Alfa');
+  await page.locator('#back').click();
   await page.locator('#back').click();
 
   // F08: Dupliser makes a normal own setlist in the same songbook, with Rediger and the full row menu.
