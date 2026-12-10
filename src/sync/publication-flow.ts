@@ -1,6 +1,7 @@
 import {parseChordPro} from '../domain/chordpro.ts';
-import {parseManifest, same, songLocation, type PublicationChoice, type PublicationResult} from './model.ts';
-import type {FileValue, MoveEntry} from '../core/sync-model.ts';
+import {parseManifest, same, type PublicationChoice, type PublicationResult} from './model.ts';
+import type {FileValue, MoveEntry, SetlistLink, SongLink} from '../core/sync-model.ts';
+import type {Song} from '../core/song.ts';
 import type {SyncState} from './state.ts';
 import {
   DeferredSync,
@@ -13,7 +14,15 @@ import {
 import {pathKey} from './remote.ts';
 import {SkippedFile} from '../core/limits.ts';
 import {numberedPath} from './filenames.ts';
-import {publicationCatalog, publicationError, publicationView} from './publication.ts';
+import {
+  choicesField,
+  publicationCatalog,
+  publicationError,
+  publicationMessage,
+  publicationView,
+  shownRecords,
+} from './publication.ts';
+import {kindAt, keyedKind, namedKind, type FileKind} from './kinds.ts';
 import type {SyncSession} from './session.ts';
 import {hasUnconfirmedNamespaceChanges} from './local-work.ts';
 import {run} from './run.ts';
@@ -32,7 +41,10 @@ export async function refreshPublication(s: SyncSession) {
   const catalog = await readPublicationInventory(s);
   const previous = s.state.publicationContent ?? {};
   const content: NonNullable<SyncState['publicationContent']> = {};
-  await s.parallel(Array.from(catalog.records.values()), async ({id, local, link, entry}) => {
+  await s.parallel(shownRecords(catalog), async record => {
+    const {id, entry} = record,
+      local = record.local as Song | undefined,
+      link = record.link as SongLink | undefined;
     if (!entry?.id || !entry.rev || !link) return;
     const basis = s.state.bases[id];
     if (local && (!basis || local.original !== basis.original || entry.rev === basis.contentRev)) return;
@@ -60,28 +72,36 @@ export async function refreshPublication(s: SyncSession) {
   await s.save();
   return view;
 }
+/**
+ * Fører flyttingene Dropbox har bekreftet inn i biblioteket, for alle filtyper. Kvitteringene står
+ * under filtypens nøkkel (`itemKey`), så en sangs kvittering lagret av eldre kode leses som før.
+ */
 async function savePublicationMoves(s: SyncSession) {
   const receipts = s.state.movedPublications ?? {};
   if (!Object.keys(receipts).length) return;
   const {manifest, records} = publicationCatalog(s.snapshot);
   const value = structuredClone(manifest);
-  const acknowledged: string[] = [];
-  for (const [id, receipt] of Object.entries(receipts)) {
-    const entry = records.get(id)?.entry,
-      link = value.songs[id];
-    if (link?.fileId !== receipt.fileId || !entry || entry.id !== receipt.fileId) continue;
-    value.songs[id] = {...link, path: entry.path};
-    acknowledged.push(id);
+  const acknowledged: {key: string; kind: FileKind; id: string}[] = [];
+  for (const [key, receipt] of Object.entries(receipts)) {
+    const kind = keyedKind(key, receipt.id),
+      entry = records.get(key)?.entry,
+      links = kind && (value[kind.field] ??= {}),
+      link = links?.[receipt.id];
+    if (!kind || link?.fileId !== receipt.fileId || !entry || entry.id !== receipt.fileId) continue;
+    links![receipt.id] = {...link, path: entry.path} as never;
+    acknowledged.push({key, kind, id: receipt.id});
   }
   if (!same(value, manifest)) {
     const text = JSON.stringify(value);
     parseManifest(text);
     await s.write(libraryPath, text, s.state.library?.rev ?? null);
   }
-  for (const id of acknowledged) {
-    if (s.state.manifest.songs[id]?.fileId === value.songs[id].fileId) s.state.manifest.songs[id] = value.songs[id];
-    s.state.reservations[id] = value.songs[id];
-    delete receipts[id];
+  for (const {key, kind, id} of acknowledged) {
+    const link = kind.links(value)[id],
+      known = kind.links(s.state.manifest);
+    if (known[id]?.fileId === link.fileId) known[id] = link;
+    kind.reservations(s.state)[id] = kind.plan.reserve(link);
+    delete receipts[key];
   }
   await s.save();
 }
@@ -102,17 +122,25 @@ export async function executePublication(
     acquired = false,
     conflict = false,
     failure: unknown;
-  const desired = () => new Map(choices.map(choice => [s.identities.wireId('songs', choice.id), choice.published]));
+  // The choices by the kind's key for the item's cloud ID. A choice without a kind is a song's.
+  const desired = () =>
+    new Map(
+      choices.map(choice => {
+        const kind = namedKind(choice.field)!,
+          id = s.identities.wireId(kind.field, choice.id);
+        return [kind.itemKey(id), {kind, id, published: choice.published}];
+      }),
+    );
   try {
     const preliminary = await readPublicationInventory(s);
     verified = true;
     const needsFirstUpload = [...desired()].some(
-      ([id, published]) =>
+      ([key, {kind, id, published}]) =>
         published &&
-        preliminary.records.get(id)?.local &&
-        !preliminary.manifest.songs[id] &&
-        !s.state.manifest.songs[id]?.fileId &&
-        !preliminary.manifest.deletedSongs?.[id],
+        preliminary.records.get(key)?.local &&
+        !kind.links(preliminary.manifest)[id] &&
+        !kind.links(s.state.manifest)[id]?.fileId &&
+        !preliminary.manifest[kind.deletedField]?.[id],
     );
     if (needsFirstUpload && !s.snapshot.journal.recoveryRequired && !s.state.namespaceJob) {
       // The ordinary, already authorized outbox prepares the initial Private
@@ -128,15 +156,16 @@ export async function executePublication(
     const {records, roots, find} = publicationCatalog(s.snapshot);
     const targets = new Set<string>();
     const moves: MoveEntry[] = [];
-    for (const [id, published] of desired()) {
-      const item = records.get(id),
+    for (const [key, {kind, id, published}] of desired()) {
+      const item = records.get(key),
         entry = item?.entry,
         link = item?.link;
       if (!entry?.id || !entry.rev || !link) continue;
-      const location = songLocation(entry.path)!;
+      const location = kind.locate(entry.path)!;
       const area = published ? 'Shared' : 'Private';
       if (location.area === area) {
-        if (link.path !== entry.path) (s.state.movedPublications ??= {})[id] = {...link, path: entry.path};
+        if (link.path !== entry.path)
+          (s.state.movedPublications ??= {})[key] = {...link, path: entry.path} as SongLink | SetlistLink;
         continue;
       }
       const root = roots.get(link.songbookId)!;
@@ -144,13 +173,18 @@ export async function executePublication(
       if (!parent?.folder || !parent.id) continue;
       if (
         Object.values(s.state.uploads ?? {}).some(
-          job => job.field === 'songs' && job.songId === id && job.kind === 'content' && job.status === 'committing',
+          job => job.field === kind.field && job.songId === id && job.kind === 'content' && job.status === 'committing',
         )
       )
         continue;
-      const basis = s.state.bases[id],
+      // A local change to the file not yet uploaded is moved only when the file in Dropbox has it, or is
+      // as the base. Only the file counts, not what only songs have beside it: a file whose text is the
+      // base's is unchanged, and otherwise the kind compares its content.
+      const basis = kind.bases(s.state)[id] as never,
         local = item.local;
-      if (local && (!basis || (local.original !== basis.original && entry.rev !== basis.contentRev))) {
+      const changed = (base: never) =>
+        kind.plan.text(local!) !== kind.plan.baseText(base, id) && !kind.plan.unchanged(s, local!, link, base);
+      if (local && (!basis || (changed(basis) && entry.rev !== kind.plan.rev(basis)))) {
         let current: FileValue | null;
         try {
           current = await s.read(entry.id);
@@ -164,7 +198,7 @@ export async function executePublication(
         if (
           current?.id !== entry.id ||
           current.rev !== entry.rev ||
-          (current.text !== local.original && current.text !== basis?.original)
+          (current.text !== kind.plan.text(local) && (!basis || current.text !== kind.plan.baseText(basis, id)))
         ) {
           conflict = true;
           continue;
@@ -176,12 +210,12 @@ export async function executePublication(
       while (targets.has(pathKey(target)) || find(target)) target = numberedPath(base, ++number);
       targets.add(pathKey(target));
       moves.push({
-        key: `publication:${id}`,
+        key: `publication:${key}`,
         from: entry.id,
         fileId: entry.id,
         to: target,
         toReference: `${parent.id}/${target.split('/').at(-1)}`,
-        link: {...link, path: target},
+        link: {...link, path: target} as MoveEntry['link'],
         publication: {sourcePath: entry.path, rev: entry.rev},
       });
     }
@@ -238,25 +272,28 @@ export async function executePublication(
   if (retryConflicts && failure instanceof RetrySync) throw failure;
   const {records} = publicationCatalog(s.snapshot);
   const completed = verified
-    ? choices
-        .filter(choice => {
-          const entry = records.get(s.identities.wireId('songs', choice.id))?.entry;
-          return entry && (songLocation(entry.path)?.area === 'Shared') === choice.published;
-        })
-        .map(choice => choice.id)
+    ? choices.flatMap(choice => {
+        const kind = namedKind(choice.field)!,
+          entry = records.get(kind.itemKey(s.identities.wireId(kind.field, choice.id)))?.entry;
+        return entry && (kind.locate(entry.path)?.area === 'Shared') === choice.published
+          ? [kind.itemKey(choice.id)]
+          : [];
+      })
     : [];
   const pending = s.state.namespaceJob;
   if (pending?.kind === 'move' && pending.reply && 'entries' in pending.reply) {
     pending.reply.entries.forEach((result, i) => {
-      const entry = pending.entries[i] as MoveEntry;
+      const entry = pending.entries[i] as MoveEntry,
+        kind = entry && kindAt(entry.to);
       if (
         entry?.publication &&
         entry.link &&
+        kind &&
         'value' in result &&
         result.value.id === entry.fileId &&
         pathKey(result.value.path) === pathKey(entry.to)
       ) {
-        confirmedMoves.add(s.identities.localId('songs', entry.link.id));
+        confirmedMoves.add(kind.itemKey(s.identities.localId(kind.field, entry.link.id)));
       }
     });
   }
@@ -265,12 +302,13 @@ export async function executePublication(
     [failureCodes.network, failureCodes.authentication, failureCodes.permission].some(
       code => code === failureInfo(failure).code,
     );
+  const field = choicesField(choices);
   const message = failure
-    ? publicationError(failure)
+    ? publicationError(failure, field)
     : conflict
-      ? 'Synkroniser og avklar sangversjonen før du prøver de gjenstående valgene igjen.'
+      ? publicationMessage(field, 'conflict')
       : completed.length !== choices.length
-        ? 'Kontroller tilkoblingen og at sangene er synkronisert, og prøv de gjenstående valgene igjen.'
+        ? publicationMessage(field, 'incomplete')
         : undefined;
   return {
     view: publicationView(s.snapshot, s.identities),

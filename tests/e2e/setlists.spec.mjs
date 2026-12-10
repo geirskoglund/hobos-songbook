@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 import {test, expect} from './fixtures.mjs';
 import {
   openMenu,
@@ -119,6 +120,7 @@ test('create, cancel, rename and confirmed deletion preserve IDs, order and unre
   await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Andre0 sanger', 'Første0 sanger']);
   const baseline = await read(page);
   await menu(page, 1);
+  // #185: without a Dropbox account the menu has neither Publiser nor Avpubliser.
   await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Slett']);
   await expect(page.locator('#setlists')).toBeVisible();
   await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
@@ -3014,4 +3016,203 @@ test('#126: a copy is uploaded to Dropbox as its own setlist', async ({page, con
   );
   expect(file('/Songbooks/Standard/Private/Øving.setlist').name).toBe('Øving');
   expect([...mock.entries.values()].filter(entry => entry.path_display?.endsWith('.setlist')).length).toBe(2);
+});
+
+/** #185: the setlist files in Dropbox, wherever they are. */
+const setlistFiles = mock => [...mock.entries.values()].filter(entry => entry.path_display?.endsWith('.setlist'));
+async function syncNow(page) {
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /, {timeout: 12000});
+}
+/** Opens the row menu once the publication has ended, and checks that it has `action` among its actions. */
+async function menuWith(page, action) {
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await menu(page);
+    await expect(page.getByRole('menuitem', {name: action, exact: true})).toBeEnabled({timeout: 500});
+  }).toPass();
+  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', action, 'Slett']);
+}
+/** Dropbox finishes the moves it had not confirmed, and says so at the next status check. */
+function finishMoveJobs(mock) {
+  for (const job of mock.moveJobs.values()) job.checks = 0;
+}
+async function publishedSetlist(page, context) {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Øving.setlist'))).toBe(true);
+  return mock;
+}
+
+test('#185: Publiser and Avpubliser in the row menu move the file at once, and the menu shows the opposite choice, also after an offline reload', async ({
+  page,
+  context,
+}) => {
+  const mock = await publishedSetlist(page, context);
+  const shared = '/Songbooks/Standard/Shared/Øving.setlist',
+    private_ = '/Songbooks/Standard/Private/Øving.setlist';
+  const {id: fileId} = mock.find(private_);
+  const row = page.locator('#setlist-list .row-choice').first();
+  const rowText = await row.textContent();
+  const iconPath = async name =>
+    (await readFile(`assets/ui-icons/${name}.svg`, 'utf8')).match(/<path[^>]* d="([^"]+)"/)[1];
+
+  // With a Dropbox account a private setlist has Publiser, with status-delt.svg, before Slett.
+  await menu(page);
+  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Publiser', 'Slett']);
+  const publish = page.getByRole('menuitem', {name: 'Publiser', exact: true});
+  await expect(publish).toBeEnabled();
+  await expect(publish.locator('svg.icon path').first()).toHaveAttribute('d', await iconPath('status-delt'));
+  const start = mock.calls.length;
+  await publish.click();
+  // At once, without confirmation: the file is moved to the songbook's Shared with the same identity.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() => mock.find(shared)?.id).toBe(fileId);
+  expect(mock.find(private_)).toBeFalsy();
+  expect(setlistFiles(mock)).toHaveLength(1);
+  // The same publication as Publisering: one batched move.
+  expect(mock.calls.slice(start).filter(call => call.endpoint.endsWith('/move_batch_v2'))).toHaveLength(1);
+  await menuWith(page, 'Avpubliser');
+  await expect(
+    page.getByRole('menuitem', {name: 'Avpubliser', exact: true}).locator('svg.icon path').first(),
+  ).toHaveAttribute('d', await iconPath('status-privat'));
+  await page.keyboard.press('Escape');
+  // No notice about the songs and no mark on the row.
+  await expect(page.locator('#setlists-status')).toHaveText('');
+  await expect(row).toHaveText(rowText);
+  await expect(page.locator('#setlist-list .row-statuses')).toHaveCount(0);
+
+  // After a reload without network the menu still shows Avpubliser, disabled.
+  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await context.setOffline(true);
+  await page.reload();
+  await goSetlists(page);
+  await menu(page);
+  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Avpubliser', 'Slett']);
+  await expect(page.getByRole('menuitem', {name: 'Avpubliser', exact: true})).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  await context.setOffline(false);
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Avpubliser', exact: true}).click();
+  await expect.poll(() => mock.find(private_)?.id).toBe(fileId);
+  expect(mock.find(shared)).toBeFalsy();
+  expect(setlistFiles(mock)).toHaveLength(1);
+  await menuWith(page, 'Publiser');
+});
+
+test('#185: a publication Dropbox has not confirmed shows the message in Setlister, and Publiser again finishes it without a second file', async ({
+  page,
+  context,
+}) => {
+  const mock = await publishedSetlist(page, context);
+  const shared = '/Songbooks/Standard/Shared/Øving.setlist';
+  const status = page.locator('#setlists-status');
+  mock.asyncMove(100);
+  const release = mock.hold('/move_batch_v2');
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
+  // While the publication runs, the choice is blocked in every row menu.
+  await menu(page);
+  await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeDisabled();
+  await page.keyboard.press('Escape');
+  release();
+  await expect(status).toHaveText('Publisering feilet. Prøv senere.', {
+    timeout: 12000,
+  });
+  // The block is released when the publication ends, also when it failed.
+  await menu(page);
+  await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();
+  finishMoveJobs(mock);
+  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
+  await expect(status).toHaveText('');
+  await expect.poll(() => Boolean(mock.find(shared))).toBe(true);
+  expect(setlistFiles(mock)).toHaveLength(1);
+  await menuWith(page, 'Avpubliser');
+});
+
+test('#185: a publication Dropbox has not confirmed is finished by Synkroniser without a second file', async ({
+  page,
+  context,
+}) => {
+  const mock = await publishedSetlist(page, context);
+  const shared = '/Songbooks/Standard/Shared/Øving.setlist';
+  mock.asyncMove(100);
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
+  await expect(page.locator('#setlists-status')).toHaveText('Publisering feilet. Prøv senere.', {timeout: 12000});
+  finishMoveJobs(mock);
+  await syncNow(page);
+  await expect.poll(() => Boolean(mock.find(shared))).toBe(true);
+  expect(setlistFiles(mock)).toHaveLength(1);
+  await goSetlists(page);
+  // The message is gone once Synkroniser has finished what it was about.
+  await expect(page.locator('#setlists-status')).toHaveText('');
+  await menu(page);
+  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Avpubliser', 'Slett']);
+});
+
+test('#185: without network Publiser is disabled, and an unreachable Dropbox gives a message that names no other page', async ({
+  page,
+  context,
+}) => {
+  const mock = await publishedSetlist(page, context);
+  await context.setOffline(true);
+  await menu(page);
+  await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await context.setOffline(false);
+  // Dropbox cannot be reached, though the browser has network.
+  await page.route('**://*.dropboxapi.com/**', route => route.abort('failed'));
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
+  await expect(page.locator('#setlists-status')).toHaveText('Dropbox utilgjengelig. Prøv senere.', {timeout: 12000});
+  expect(mock.find('/Songbooks/Standard/Private/Øving.setlist')).toBeTruthy();
+  await menu(page);
+  await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();
+});
+
+test('#185: when the Dropbox connection must be renewed during Publiser, the message is shown and the menu has no publication choice', async ({
+  page,
+  context,
+}) => {
+  await publishedSetlist(page, context);
+  await context.route('https://api.dropboxapi.com/2/files/move_batch_v2', route =>
+    route.fulfill({status: 401, json: {error: {'.tag': 'expired_access_token'}}}),
+  );
+  await context.route('https://api.dropboxapi.com/oauth2/token', route =>
+    route.fulfill({status: 400, json: {error: 'invalid_grant'}}),
+  );
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
+  await expect(page.locator('#setlists-status')).toHaveText('Publisering feilet. Prøv senere.', {timeout: 12000});
+  // The app knows the connection must be renewed, as without an account: no Publiser or Avpubliser.
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await menu(page);
+    await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Slett'], {timeout: 500});
+  }).toPass();
+});
+
+test('#185: a message about a setlist that is deleted goes away with it', async ({page, context}) => {
+  const mock = await publishedSetlist(page, context);
+  await create(page, 'Annen');
+  await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Annen.setlist'))).toBe(true);
+  await page.route('**://*.dropboxapi.com/**', route => route.abort('failed'));
+  const status = page.locator('#setlists-status');
+  await page.locator('#setlist-list .row-choice', {hasText: 'Øving'}).locator('..').locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
+  await expect(status).toHaveText('Dropbox utilgjengelig. Prøv senere.', {timeout: 12000});
+  await page.locator('#setlist-list .row-choice', {hasText: 'Øving'}).locator('..').locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+  await page.getByRole('button', {name: 'Slett', exact: true}).click();
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Annen0 sanger']);
+  await expect(status).toHaveText('');
 });

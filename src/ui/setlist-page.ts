@@ -6,6 +6,7 @@ import {
   changeNote,
   moveItem,
   noteTitle,
+  receivedSetlist,
   removeItem,
   setlistSongIds,
   type Setlist,
@@ -196,7 +197,9 @@ export function setlistPage(
       ? ''
       : editing
         ? 'Setlisten er tom. Bruk plussknappen for å legge til sanger.'
-        : 'Setlisten er tom. Velg Rediger for å legge til sanger.';
+        : receivedSetlist(setlist)
+          ? 'Setlisten er tom.'
+          : 'Setlisten er tom. Velg Rediger for å legge til sanger.';
   }
 
   function rowContents(setlist: Setlist) {
@@ -409,12 +412,19 @@ export function setlistPage(
 
   return {
     modeButton: mode,
-    /** F02: en tom setliste åpner i Rediger, en med innhold i Visning. */
+    /**
+     * F02: en tom setliste åpner i Rediger, en med innhold i Visning. En mottatt setliste har bare
+     * Visning (#128 F08).
+     */
     show(setlist: Setlist, edit: boolean) {
+      const received = receivedSetlist(setlist);
       draft = setlistDraft(setlist);
       marked = undefined;
-      mode.hidden = false;
-      setEditing(edit);
+      // The page shows its header action; a received setlist has none.
+      if (received) delete mode.dataset.pageAction;
+      else mode.dataset.pageAction = 'setlist';
+      mode.hidden = received;
+      setEditing(edit && !received);
       void options
         .files()
         .open('setlist', setlist.id, edit)

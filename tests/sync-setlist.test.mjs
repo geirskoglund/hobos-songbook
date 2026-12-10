@@ -2762,7 +2762,6 @@ for (const [name, setlists] of [
   ['the file ID is empty', {sl: setlistLink({fileId: ''})}],
   ['the file ID is not text', {sl: setlistLink({fileId: 7})}],
   ['the file is not a setlist file', {sl: setlistLink({path: '/Songbooks/Standard/Private/Øving.cho'})}],
-  ['the file is not in Private', {sl: setlistLink({path: '/Songbooks/Standard/Shared/Øving.setlist'})}],
   ['the file is below Private', {sl: setlistLink({path: '/Songbooks/Standard/Private/Gammel/Øving.setlist'})}],
   ['the file is outside the songbooks', {sl: setlistLink({path: '/Øving.setlist'})}],
   ['the path is missing', {sl: setlistLink({path: undefined})}],

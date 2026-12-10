@@ -51,7 +51,7 @@ export function publicationPage(
   bar.append(counts, perform);
 
   const chosen = new Map<string, boolean>();
-  let view: PublicationView = {songs: [], books: []};
+  let view: PublicationView = {songs: [], setlists: [], books: []};
   let active: Tab = 'unpublished',
     account: string | undefined,
     available = false,
@@ -266,7 +266,7 @@ export function publicationPage(
       account = id;
       ticket++;
       chosen.clear();
-      view = {songs: [], books: []};
+      view = {songs: [], setlists: [], books: []};
       resultText = '';
       available = checking = executing = false;
       status.textContent = '';

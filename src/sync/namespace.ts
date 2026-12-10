@@ -12,8 +12,7 @@ import {
   PublicationInProgress,
 } from '../core/failure.ts';
 import {metadataView, pathKey} from './remote.ts';
-import {ownSong, songLocation} from './model.ts';
-import {fileKinds} from './kinds.ts';
+import {fileKinds, kindAt} from './kinds.ts';
 import {bookPath, deletedFolder, isBookPath, personalPath, renameStagingPath, trashablePath} from '../core/paths.ts';
 import {
   type DeleteEntry,
@@ -86,7 +85,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
     return new RetrySync();
   }
   async function publicationTarget(entry: MoveEntry) {
-    const target = songLocation(entry.to)!,
+    const target = kindAt(entry.to)!.locate(entry.to)!,
       parent = await inspect(entry.toReference!.split('/')[0]);
     const book = knownBooks()[entry.link!.songbookId];
     if (!parent?.folder || !parent.path.toLowerCase().endsWith('/' + target.area.toLowerCase())) return null;
@@ -229,20 +228,27 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           throw invalid();
         if (publishing !== Boolean(entry.publication)) throw invalid();
         if (entry.publication) {
+          // The device's own item of the target's kind, for every file kind (#128 F16).
           const link = entry.link,
-            known = link && (manifest?.songs[link.id] ?? state.reservations[link.id] ?? state.manifest.songs[link.id]);
-          const source = songLocation(entry.publication.sourcePath),
-            target = songLocation(entry.to),
+            kind = kindAt(entry.to),
+            known =
+              link &&
+              kind &&
+              ((manifest && kind.links(manifest)[link.id]) ??
+                kind.reservations(state)[link.id] ??
+                kind.links(state.manifest)[link.id]);
+          const source = kind?.locate(entry.publication.sourcePath),
+            target = kind?.locate(entry.to),
             reference = entry.toReference?.split('/');
           if (
             entry.folder ||
             entry.book ||
             entry.archive ||
             !known ||
-            !ownSong(known) ||
+            !kind.own(known) ||
             known.fileId !== entry.fileId ||
-            known.songbookId !== link?.songbookId ||
-            !books[known.songbookId]?.folderId ||
+            (known as {songbookId?: string}).songbookId !== link?.songbookId ||
+            !books[link.songbookId]?.folderId ||
             !source ||
             !target ||
             source.area === target.area ||
@@ -332,8 +338,8 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         } else {
           // A file to Private in the songbook its link points to, on the same terms for every file kind
           // (#178): the kind is the target's, and the link is the device's own link of that kind, or the
-          // library's, with the file's ID, and the link has the fields links of that kind have and none that
-          // only links of another kind have. The source book is named, and checked before the move (#168).
+          // library's, with the file's ID, and the link has the fields that link has besides ID, book and file
+          // (its origin), and no others. The source book is named, and checked before the move (#168).
           const link = entry.link,
             kind = fileKinds.find(kind => kind.locate(entry.to)?.area === 'Private'),
             known =
@@ -346,11 +352,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             !link ||
             !kind ||
             known?.fileId !== entry.fileId ||
-            fileKinds.some(other =>
-              Object.keys(other.extra(known)).some(
-                field => field in link !== Object.keys(kind.extra(known)).includes(field),
-              ),
-            ) ||
+            Object.keys(kind.extra(known)).join() !== Object.keys(kind.extra(link)).join() ||
             !entry.sourceBookFolderId ||
             !books[link.songbookId] ||
             !entry.toReference
@@ -521,7 +523,11 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         if (publishing) {
           const target = await publicationTarget(move);
           if (actual?.id === move.fileId && !actual.folder && target && pathKey(actual.path) === pathKey(target.path))
-            hooks.moved(move, {id: move.fileId, path: actual.path});
+            hooks.moved(move, {
+              id: move.fileId,
+              path: actual.path,
+              ...('value' in result && result.value.rev ? {rev: result.value.rev} : {}),
+            });
           continue;
         }
         if (!actual) {
@@ -605,7 +611,8 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           actual = await inspect(entry.fileId);
         if (actual?.id === entry.fileId && !actual.folder && target && pathKey(actual.path) === pathKey(target.path)) {
           hooks.moved(entry, {id: entry.fileId, path: actual.path});
-          entries.push({value: {id: entry.fileId, path: actual.path, rev: actual.rev}});
+          // A rev seen afterwards is no proof of the move: the file may have been written since.
+          entries.push({value: {id: entry.fileId, path: actual.path}});
         }
       }
       if (entries.length === job.entries.length) return apply(job, {entries}, true);
@@ -692,7 +699,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           hooks.moved(entry, {id: entry.fileId, path: actual.path});
           continue;
         }
-        const source = songLocation(entry.publication!.sourcePath)!;
+        const source = kindAt(entry.to)!.locate(entry.publication!.sourcePath)!;
         const occupied = await inspect(target.path);
         if (
           !occupied &&

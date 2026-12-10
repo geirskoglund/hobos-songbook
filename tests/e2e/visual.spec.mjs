@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {openMenu, goSongs, openSettings} from './song-helpers.mjs';
+import {dropboxMock} from './dropbox-mock.mjs';
 
 // D22: appearance is guarded by reference images of the most important screens and components,
 // at 320, 768 and 1440 px, in the states rest, selected, keyboard focus and disabled where the control has it.
@@ -131,6 +132,28 @@ for (const width of [320, 768, 1440]) {
       await page.keyboard.press('Enter');
       await expect(page.getByRole('menuitem').first()).toBeFocused();
       await shot(page, `setlister-kontekstmeny-${width}`);
+    });
+
+    test('Setlister: H04 with Publiser and Avpubliser', async ({page, context}) => {
+      const mock = await dropboxMock(context);
+      await page.reload();
+      await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Fest.setlist'))).toBe(true);
+      await openMenu(page);
+      await button(page, 'Setlister').click();
+      const idle = async () => {
+        await expect(page.locator('#header-sync').locator('..')).not.toHaveAttribute('data-syncing');
+        await expect(page.getByRole('menuitem').first()).toBeFocused();
+      };
+      await page.locator('#setlist-menu-fest').click();
+      await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();
+      await idle();
+      await shot(page, `setlister-kontekstmeny-publiser-${width}`);
+      await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
+      await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Shared/Fest.setlist'))).toBe(true);
+      await page.locator('#setlist-menu-fest').click();
+      await expect(page.getByRole('menuitem', {name: 'Avpubliser', exact: true})).toBeEnabled();
+      await idle();
+      await shot(page, `setlister-kontekstmeny-avpubliser-${width}`);
     });
 
     test('Sangbøker: L01, H04 and D02/E03 name dialog', async ({page}) => {

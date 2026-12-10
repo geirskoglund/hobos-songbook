@@ -2,13 +2,14 @@ import type {Setlist} from '../domain/setlist.ts';
 import {same, validId} from './model.ts';
 import type {SetlistConflict, SetlistContent} from './state.ts';
 import type {PlanHooks} from './kinds.ts';
-import {bookFolder} from './song-plan.ts';
+import type {SetlistLink} from '../core/sync-model.ts';
 
 /**
- * Setlister i sangbokens Private-mappe, ført som sanger. Hver setliste er én fil, `<navn>.setlist`,
- * med sin egen ID og sangene referert med sky-ID. Filnavnet settes når filen lages; navnet inne i
- * filen gjelder. Koblingen (setliste, sangbok, fil) og slettemerket står i biblioteket, filen i
- * setlistens reservasjon og grunnlaget i setlistens grunnlag på enheten, etter sky-ID som for sanger.
+ * Setlister i sangbokens Private-mappe, eller i Shared når de er publisert, ført som sanger. Hver
+ * setliste er én fil, `<navn>.setlist`, med sin egen ID og sangene referert med sky-ID. Filnavnet
+ * settes når filen lages; navnet inne i filen gjelder. Koblingen (setliste, sangbok, fil) og
+ * slettemerket står i biblioteket, filen i setlistens reservasjon og grunnlaget i setlistens grunnlag
+ * på enheten, etter sky-ID som for sanger.
  *
  * Opplasting (#165, #177): gjennom sangenes kø, med filens versjonsmerke, så en fil som er endret i
  * Dropbox, aldri overskrives. En ny fil skrives først til mellomlageret og plasseres derfra, som for sanger.
@@ -97,6 +98,12 @@ function readFile(text: string): SetlistFile | undefined {
   }
 }
 
+/** Opprinnelsen en mottatt setliste har i biblioteket (#128 F07); en egen setliste har ingen. */
+const received = (link: object) => {
+  const {origin} = link as Pick<SetlistLink, 'origin'>;
+  return origin?.kind === 'external' ? {origin} : {};
+};
+
 /**
  * Setlistens del i planen og lagringen (#176): formatet i filen, og innholdet som sammenlignes, uten
  * tittel og toneart. Sangboken er koblingens, som for sanger, og sammenlignes ikke som innhold.
@@ -106,7 +113,7 @@ export const setlistPlan: PlanHooks = {
     const file = readFile(content.text);
     if (!file) return undefined;
     const {version: _version, ...rest} = file;
-    return {remote: {...rest, id: link.id, songbookId: link.songbookId}};
+    return {remote: {...rest, id: link.id, songbookId: link.songbookId, ...received(link)}};
   },
   layers(_, {link, local, read, basis}) {
     const songbookId = local?.songbookId ?? link.songbookId,
@@ -136,7 +143,8 @@ export const setlistPlan: PlanHooks = {
       generation: s.generation,
     };
   },
-  choose: async (_, {chosen}) => ({chosen}),
+  // A received setlist's origin comes from the library, as an imported song's (#107).
+  choose: async (_, {chosen, link}) => ({chosen: {...chosen, ...received(link)}}),
   text: item => fileText(item as Setlist),
   reserve: ({id, path, fileId}) => ({id, path, ...(fileId ? {fileId} : {})}) as never,
   store(state, plan, _, item) {
@@ -165,7 +173,6 @@ export const setlistPlan: PlanHooks = {
   // The base has no remembered titles; the plan compares without them.
   baseText: (base: {content?: SetlistContent}, id) =>
     base.content && JSON.stringify({version: 1, id, ...base.content, songbookId: undefined}),
-  destination: (s, link, books) => `${bookFolder(s, link, books)}/Private`,
   personal: false,
 };
 

@@ -9,16 +9,19 @@ import {DropboxError} from '../adapters/dropbox.ts';
 import {pathKey} from './remote.ts';
 import {clearRemovals, moveImports, readImports, type ImportList} from './imports.ts';
 import {markDeleted} from './removals.ts';
-import {songKind} from './kinds.ts';
+import {fileKinds, namedKind, songKind, type FileKind, type FileLink, type Published} from './kinds.ts';
 import {same, storedTarget} from './model.ts';
+import type {Song} from '../core/song.ts';
 
 /**
  * Henting fra importenes delte mapper ved manuell Synkroniser (#101 F09–F15).
  *
- * Hver import kopieres til `Import/<importnavn>/` i sin sangbok. Kopiene blir vanlige sanger i
- * biblioteket, så persondata, nedlasting til enhetene og sletting følger den vanlige synken.
- * `/.app/import-state.json` kobler kildens filer til sangene og holder en cursor per mappe,
- * fordi Dropbox ikke lister en delingslenke rekursivt. Uendret kilde koster ett kall per mappe.
+ * Hver import kopieres til `Import/<importnavn>/` i sin sangbok. Kopiene blir vanlige sanger og
+ * setlister i biblioteket, så persondata, nedlasting til enhetene og sletting følger den vanlige
+ * synken. Hentingen er den samme for alle filtyper som kan importeres (#128 F16); filtypens
+ * beskrivelse gir filendelsen, feltene i biblioteket og om elementet blir liggende når filen er borte
+ * fra kilden. `/.app/import-state.json` kobler kildens filer til elementene og holder en cursor per
+ * mappe, fordi Dropbox ikke lister en delingslenke rekursivt. Uendret kilde koster ett kall per mappe.
  */
 
 const validId = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -26,6 +29,16 @@ const unsafeKey = (id: string) => ['__proto__', 'constructor', 'prototype'].incl
 const parent = (path: string) => path.slice(0, path.lastIndexOf('/'));
 const record = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+/** The file kind of an entry in the import state; without one it is a song, as older code stored it. */
+const kindOf = (file: ImportSourceFile) => namedKind(file.field)!;
+/** The kind a file in the source is fetched as, by its extension: a kind that can be imported. */
+const importedKind = (name: string) =>
+  fileKinds.find(kind => kind.imported && name.toLowerCase().endsWith(`.${kind.extension}`));
+/** The kind as an entry names it: the kind older code stored without a name has none. */
+const kindField = (kind: FileKind) => (kind.unnamed ? {} : {field: kind.field});
+/** The library link of an imported song or a received setlist, with the import as its origin. */
+type ImportedLink = FileLink & {origin?: Song['origin']};
+const linksOf = (kind: FileKind, merged: Manifest) => kind.links(merged) as Record<string, ImportedLink>;
 
 function parseState(text: string): ImportStateFile {
   const value: unknown = JSON.parse(text);
@@ -41,6 +54,7 @@ function parseState(text: string): ImportStateFile {
         !record(file) ||
         typeof file.songId !== 'string' ||
         !validId.test(file.songId) ||
+        (file.field !== undefined && !fileKinds.some(kind => kind.imported && kind.field === file.field)) ||
         typeof file.path !== 'string' ||
         !file.path.startsWith('/') ||
         typeof file.hash !== 'string' ||
@@ -111,7 +125,7 @@ async function listFolder(s: SyncSession, item: SharedImport, path: string, curs
 async function scan(s: SyncSession, item: SharedImport, source: ImportSource): Promise<ImportSource> {
   const next: ImportSource = {files: structuredClone(source.files), folders: {}};
   const removed = new Set<string>(),
-    unknown: {id: string; path: string; hash: string}[] = [],
+    unknown: {id: string; path: string; hash: string; kind: FileKind}[] = [],
     queue = [''],
     seen = new Set<string>();
   const knownChildren = (path: string) =>
@@ -149,9 +163,10 @@ async function scan(s: SyncSession, item: SharedImport, source: ImportSource): P
         removed.delete(pathKey(child));
         queue.push(child);
       } else if (entry.kind === 'file') {
-        const file = next.files[entry.id];
-        // F10: only .cho files within the size limit are fetched.
-        if (!/\.cho$/i.test(entry.name) || entry.size > maxFileBytes) {
+        const file = next.files[entry.id],
+          kind = importedKind(entry.name);
+        // F10, #128 F07: only files of a kind that can be imported, within the size limit, are fetched.
+        if (!kind || entry.size > maxFileBytes || (file && kindOf(file) !== kind)) {
           if (file) file.gone = true;
           continue;
         }
@@ -160,7 +175,7 @@ async function scan(s: SyncSession, item: SharedImport, source: ImportSource): P
           file.path = child;
           file.hash = entry.hash;
           delete file.gone;
-        } else unknown.push({id: entry.id, path: child, hash: entry.hash});
+        } else unknown.push({id: entry.id, path: child, hash: entry.hash, kind});
       }
     }
     if (!prior || listing.reset) {
@@ -173,16 +188,16 @@ async function scan(s: SyncSession, item: SharedImport, source: ImportSource): P
   }
   for (const key of removed)
     for (const file of Object.values(next.files)) if (pathKey(file.path).startsWith(key + '/')) file.gone = true;
-  // F13: a new file with the name of a removed one in the same folder is the same song.
+  // F13: a new file with the name of a removed one in the same folder is the same song or setlist.
   for (const file of unknown) {
     const match = Object.entries(next.files).find(
-      ([, known]) => known.gone && pathKey(known.path) === pathKey(file.path),
+      ([, known]) => known.gone && kindOf(known) === file.kind && pathKey(known.path) === pathKey(file.path),
     );
     if (match) {
       delete next.files[match[0]];
       const {gone: _gone, ...kept} = match[1];
       next.files[file.id] = {...kept, path: file.path, hash: file.hash};
-    } else next.files[file.id] = {songId: '', path: file.path, hash: file.hash};
+    } else next.files[file.id] = {songId: '', path: file.path, hash: file.hash, ...kindField(file.kind)};
   }
   return next;
 }
@@ -259,29 +274,30 @@ async function move(s: SyncSession, entries: MoveEntry[]) {
 }
 
 /**
- * A song left in the import folder by a deleted import, or by this import without a source
- * file: an imported song whose import is not registered, or this import's own (#107).
+ * A song or setlist left in the import folder by a deleted import, or by this import without a
+ * source file: an imported item whose import is not registered, or this import's own (#107).
  */
-function keptSong(work: ImportWork, merged: Manifest, active: Set<string>, fileId?: string) {
+function keptItem(kind: FileKind, work: ImportWork, merged: Manifest, active: Set<string>, fileId?: string) {
   if (!fileId) return undefined;
-  const link = Object.values(merged.songs).find(song => song.fileId === fileId);
-  const source = link?.origin.kind === 'external' ? link.origin.sourceId : undefined;
+  const link = Object.values(linksOf(kind, merged)).find(link => link.fileId === fileId);
+  const source = link?.origin?.kind === 'external' ? link.origin.sourceId : undefined;
   return source && (source === work.item.id || !active.has(source)) ? link : undefined;
 }
 
 /**
- * #107: a new import with the name of a deleted one in the same songbook takes over the songs
- * left in its folder. They keep their identity and personal adaptations and become this
- * import's songs, so Slett import og innhold removes them with the folder.
+ * #107: a new import with the name of a deleted one in the same songbook takes over the songs and
+ * setlists left in its folder. They keep their identity and personal adaptations and become this
+ * import's, so Slett import og innhold removes them with the folder.
  */
 function adoptKept(s: SyncSession, work: ImportWork, merged: Manifest, active: Set<string>) {
   const inside = pathKey(work.base) + '/';
-  for (const link of Object.values(merged.songs)) {
-    const entry = link.fileId ? s.index.find(link.fileId) : undefined;
-    if (!entry || !pathKey(entry.path).startsWith(inside)) continue;
-    if (link.origin.kind !== 'external' || link.origin.sourceId === work.item.id) continue;
-    if (keptSong(work, merged, active, link.fileId)) link.origin = {...link.origin, sourceId: work.item.id};
-  }
+  for (const kind of fileKinds)
+    for (const link of Object.values(linksOf(kind, merged))) {
+      const entry = link.fileId ? s.index.find(link.fileId) : undefined;
+      if (!entry || !pathKey(entry.path).startsWith(inside)) continue;
+      if (link.origin?.kind !== 'external' || link.origin.sourceId === work.item.id) continue;
+      if (keptItem(kind, work, merged, active, link.fileId)) link.origin = {...link.origin, sourceId: work.item.id};
+    }
 }
 
 /** One import in this run: its scanned source and whether every file arrived. */
@@ -300,15 +316,16 @@ function planCopies(s: SyncSession, work: ImportWork, merged: Manifest, active: 
     copies = new Set(Object.values(next.files).flatMap(file => (file.own ? [file.own.id] : []))),
     mapped = new Set(Object.values(next.files).map(file => file.songId));
   for (const [id, file] of Object.entries(next.files)) {
-    // A kept song at the same path in the import folder is the same song (#107, as F13).
+    const kind = kindOf(file);
+    // A kept item at the same path in the import folder is the same song or setlist (#107, as F13).
     if (!file.songId && !file.gone) {
-      const kept = keptSong(work, merged, active, s.index.find(work.base + file.path)?.id);
+      const kept = keptItem(kind, work, merged, active, s.index.find(work.base + file.path)?.id);
       if (kept && !mapped.has(kept.id)) {
         file.songId = kept.id;
         mapped.add(kept.id);
       }
     }
-    if (!file.songId || merged.deletedSongs?.[file.songId]) file.songId = crypto.randomUUID();
+    if (!file.songId || merged[kind.deletedField]?.[file.songId]) file.songId = crypto.randomUUID();
     if (file.gone) continue;
     const target = work.base + file.path,
       own = file.own && s.index.find(file.own.id);
@@ -393,31 +410,65 @@ async function moveCopies(s: SyncSession, work: ImportWork) {
   }
 }
 
-/** Adds or updates the library link of every copy; songs whose copy is gone leave the mapping. */
-function linkSongs(s: SyncSession, item: SharedImport, next: ImportSource, merged: Manifest, added: Set<string>) {
+/**
+ * #128 F10: an item of a kind that is not kept when its file is gone from the source (`keptWhenGone`)
+ * is removed. Its copy leaves the import folder, so the name is free for a new file in the source
+ * (#183), and the item gets a deletion mark, with the file already gone. A copy changed since is
+ * left for the next Synkroniser.
+ */
+async function removeGone(s: SyncSession, work: ImportWork, merged: Manifest) {
+  const next = work.next!,
+    inside = pathKey(work.base) + '/';
   for (const [id, file] of Object.entries(next.files)) {
+    const kind = kindOf(file);
+    if (!file.gone || kind.keptWhenGone) continue;
     const own = file.own && s.index.find(file.own.id);
+    if (own && !own.folder && own.rev && pathKey(own.path).startsWith(inside)) {
+      if (!s.index.files.deleteFile) {
+        work.complete = false;
+        continue;
+      }
+      try {
+        await guarded(s, () => s.index.files.deleteFile!(own.path, own.rev!));
+      } catch (error) {
+        if (!(error instanceof DropboxError && error.status === 409)) throw error;
+        work.complete = false;
+        continue;
+      }
+    }
+    const link = linksOf(kind, merged)[file.songId];
+    if (link) markDeleted(kind, merged, link, true);
+    delete next.files[id];
+  }
+}
+
+/** Adds or updates the library link of every copy; items whose copy is gone leave the mapping. */
+function linkCopies(s: SyncSession, item: SharedImport, next: ImportSource, merged: Manifest, added: Published) {
+  for (const [id, file] of Object.entries(next.files)) {
+    const kind = kindOf(file),
+      deleted = merged[kind.deletedField],
+      own = file.own && s.index.find(file.own.id);
     if (!own || own.folder || !own.id) {
       // F14: a copy deleted by hand with its file gone from the source leaves the library.
-      if (file.gone || merged.deletedSongs?.[file.songId]) delete next.files[id];
+      if (file.gone || deleted?.[file.songId]) delete next.files[id];
       continue;
     }
-    if (merged.deletedSongs?.[file.songId]) {
+    if (deleted?.[file.songId]) {
       if (file.gone) {
         delete next.files[id];
         continue;
       }
       file.songId = crypto.randomUUID();
     }
-    const link = merged.songs[file.songId];
+    const link = linksOf(kind, merged)[file.songId];
     if (link) {
       link.fileId = own.id;
       link.path = own.path;
-      if (link.origin.kind === 'external' && link.origin.sourceId !== item.id)
+      if (link.origin?.kind === 'external' && link.origin.sourceId !== item.id)
         link.origin = {...link.origin, sourceId: item.id};
       continue;
     }
-    merged.songs[file.songId] = {
+    ((merged as unknown as Record<FileKind['field'], Record<string, ImportedLink>>)[kind.field] ??= {})[file.songId] = {
       id: file.songId,
       songbookId: item.songbookId,
       origin: {
@@ -430,7 +481,7 @@ function linkSongs(s: SyncSession, item: SharedImport, next: ImportSource, merge
       fileId: own.id,
       path: own.path,
     };
-    added.add(file.songId);
+    added[kind.field].add(file.songId);
   }
 }
 
@@ -456,10 +507,10 @@ async function followDeletedBooks(s: SyncSession, merged: Manifest, imports: Sha
 
 /**
  * Manuell Synkroniser: henter hver import til sangboken og legger kopiene inn i det flettede
- * biblioteket. Svarer med ID-ene til nye sanger, som ennå ikke har persondata i Dropbox.
+ * biblioteket. Svarer med ID-ene til nye elementer for hver filtype, som ennå ikke har persondata i Dropbox.
  */
-export async function fetchImports(s: SyncSession, merged: Manifest): Promise<Set<string>> {
-  const added = new Set<string>();
+export async function fetchImports(s: SyncSession, merged: Manifest): Promise<Published> {
+  const added = Object.fromEntries(fileKinds.map(kind => [kind.field, new Set<string>()])) as Published;
   if (!s.rawFiles.listShared || !s.rawFiles.readShared) return added;
   const imports = await followDeletedBooks(s, merged, (await registeredImports(s)).imports);
   const status = (s.state.sharedImports ??= {status: {}}).status;
@@ -487,13 +538,14 @@ export async function fetchImports(s: SyncSession, merged: Manifest): Promise<Se
   });
   const scanned = works.filter(work => !work.failed);
   const active = new Set(imports.map(item => item.id));
+  for (const work of scanned) await removeGone(s, work, merged);
   for (const work of scanned) planCopies(s, work, merged, active);
   await copyFiles(s, scanned);
   for (const work of works) {
     if (!work.failed)
       try {
         await moveCopies(s, work);
-        linkSongs(s, work.item, work.next!, merged, added);
+        linkCopies(s, work.item, work.next!, merged, added);
         adoptKept(s, work, merged, active);
         value.imports[work.item.id] = work.next!;
       } catch (error) {

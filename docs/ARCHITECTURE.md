@@ -109,7 +109,7 @@ Begge Dropbox-appene er App Folder med `account_info.read`, `files.metadata.read
 /.app/uploads/<operasjons-ID>.cho         midlertidig fil før plassering
 /.app/sync-errors.json                    opplastede diagnoserapporter
 /.app/imports.json                        registrerte importer: navn, delingslenke og sangbok-ID; importer slettet med innhold som ikke er fjernet ennå
-/.app/import-state.json                   per import: kildens fil-ID-er koblet til sang-ID og kopi, og en cursor per kildemappe
+/.app/import-state.json                   per import: kildens fil-ID-er koblet til sang- eller setliste-ID og kopi, og en cursor per kildemappe
 ```
 
 - Sangens ID og personlige lag skrives aldri inn i `.cho`-filen.
@@ -158,10 +158,10 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 
 **Import**
 
-17. Importerte sanger står i manifestet som andre sanger, med `origin.kind: external` og import-ID som `sourceId`. Synken laster dem ned og synker personlig lag, men laster aldri opp innholdet og flytter dem aldri. Bare hentingen skriver i og flytter kopier til `Import/<import>/`. En import i en sangbok som er slettet med målbok, får målboken i `imports.json` ved manuell Synkroniser, og hentingen flytter kopiene dit som ved flytting i kilden. Arkiveringen av boken venter på det; en automatisk kjøring venter uten nytt forsøk.
+17. Importerte sanger og mottatte setlister står i manifestet som andre sanger og setlister, med `origin.kind: external` og import-ID som `sourceId`. Synken laster dem ned og synker sangenes personlige lag, men laster aldri opp innholdet og flytter dem aldri. Bare hentingen skriver i og flytter kopier til `Import/<import>/`. En import i en sangbok som er slettet med målbok, får målboken i `imports.json` ved manuell Synkroniser, og hentingen flytter kopiene dit som ved flytting i kilden. Arkiveringen av boken venter på det; en automatisk kjøring venter uten nytt forsøk.
 18. Henting skjer bare ved manuell Synkroniser, under skrivevernet, etter at sangbokmappene finnes og før sangene synkes. Hver kildemappe fortsettes fra sin cursor, fordi Dropbox ikke lister en delingslenke rekursivt. Uendret kilde gir ett kall per mappe og ingen nedlasting.
 19. En kopi er oppdatert når kildens `content_hash` og kopiens rev er de samme som da appen skrev den. Ellers lastes kildefilen ned og skrives med forventet rev eller streng add.
-20. Kildens fil-ID følger filen ved navneendring og flytting. En ny fil med samme sti som en fjernet fil får samme sang-ID. En fil som forsvinner fra kilden, beholdes.
+20. Kildens fil-ID følger filen ved navneendring og flytting. En ny fil med samme sti som en fjernet fil får samme sang- eller setliste-ID. En sang som forsvinner fra kilden, beholdes. En setliste som forsvinner, fjernes med kopien i importmappen.
 21. `import-state.json` skrives før manifestet, så et avbrudd aldri gir to sanger for samme kildefil.
 22. Svar fra delingslenken stopper bare den ene importen. Nett-, tilgangs- og ratefeil stopper synken som ellers.
 23. Sletting av en import fjerner den fra `imports.json`, og ingen enhet henter den mer. Slettes den med innhold, står den i `removals` til en manuell Synkroniser har fjernet innholdet. Synken gjør da sangene med importens `sourceId` til bekreftet slettede før flettingen, sletter `Import/<import>/` med innhold som en egen sletteoppføring i navneromskøen, og fjerner oppføringen fra `removals` først etter at manifestet er skrevet. Et avbrudd fullføres av neste manuelle Synkroniser på hvilken som helst enhet. Er mappen omdøpt eller flyttet, blir den liggende.

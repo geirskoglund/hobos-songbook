@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {openMenu, goSongs, beginCreate, importAndOpenSong} from './song-helpers.mjs';
+import {dropboxMock} from './dropbox-mock.mjs';
 
 // Expectations come from DESIGN's source-linked table and the original SVGs.
 // Never derive them from runtime CSS tokens or update them to match a regression.
@@ -85,6 +86,56 @@ async function field(box) {
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
 });
+
+// #185: with a Dropbox account the setlist H04 has Publiser or Avpubliser before Slett, one H04 row each.
+for (const width of [320, 768, 1440])
+  test(`setlist H04 with Publiser and Avpubliser at ${width}px`, async ({page, context}) => {
+    await page.setViewportSize({width, height: 900});
+    const mock = await dropboxMock(context);
+    await page.goto(url);
+    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+    await go(page, 'Setlister');
+    await page.locator('#add-setlist').click();
+    await button(dialog(page, 'Opprett i sangbok'), 'Fortsett').click();
+    await page.getByLabel('Navn', {exact: true}).fill('Øving');
+    await button(dialog(page, 'Ny setliste'), 'Lagre').click();
+    await page.locator('#back').click();
+    await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Øving.setlist'))).toBe(true);
+    for (const [action, next] of [
+      ['Publiser', 'Avpubliser'],
+      ['Avpubliser', 'Publiser'],
+    ]) {
+      await page.locator('#setlist-list .row-menu').first().click();
+      const menu = page.locator('.context-menu');
+      await expect(menu.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', action, 'Slett']);
+      await expect(menu).toHaveCSS('background-color', 'rgb(64, 56, 49)');
+      await expect(menu).toHaveCSS('border-radius', '16px');
+      await weakBackdrop(menu);
+      expect((await menu.boundingBox()).width).toBeCloseTo(265, 0);
+      // H04 grows by one row per action: Endre info, Dupliser, Publiser or Avpubliser, and Slett.
+      expect(await height(menu)).toBeCloseTo(276, 0);
+      for (const item of await menu.getByRole('menuitem').all()) {
+        await expect(item).toHaveCSS('font-size', '17px');
+        const columns = await item.evaluate(n => {
+          const r = n.getBoundingClientRect(),
+            i = n.querySelector('.icon').getBoundingClientRect();
+          return [i.left - r.left, n.querySelector('span').getBoundingClientRect().left - i.right];
+        });
+        expect(columns[0]).toBeCloseTo(23, 0);
+        expect(columns[1]).toBeCloseTo(17, 0);
+      }
+      await menu.getByRole('menuitem', {name: action, exact: true}).click();
+      const area = action === 'Publiser' ? 'Shared' : 'Private';
+      await expect.poll(() => Boolean(mock.find(`/Songbooks/Standard/${area}/Øving.setlist`))).toBe(true);
+      // The menu shows the opposite choice once the publication has ended.
+      await expect(async () => {
+        await page.keyboard.press('Escape');
+        await page.locator('#setlist-list .row-menu').first().click();
+        await expect(page.getByRole('menuitem', {name: next, exact: true})).toBeEnabled({timeout: 500});
+      }).toPass();
+      await page.keyboard.press('Escape');
+    }
+  });
 
 for (const width of [320, 768, 1440])
   test(`shared design contracts at ${width}px`, async ({page}) => {

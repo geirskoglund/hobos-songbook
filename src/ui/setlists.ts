@@ -1,7 +1,7 @@
 import type {songStorage} from '../storage/songs.ts';
 import type {Song} from '../core/song.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
-import {setlistName, setlistSongCount, type Setlist, type SetlistItem} from '../domain/setlist.ts';
+import {receivedSetlist, setlistName, setlistSongCount, type Setlist, type SetlistItem} from '../domain/setlist.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
 import {nameDialog} from './name-dialog.ts';
@@ -13,6 +13,8 @@ import {setlistPage} from './setlist-page.ts';
 import {listReturn, returnToList, restoreUpdateView, type UpdateView} from './update-view.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
 import type {SongLibrary} from './song-library.ts';
+import type {PublicationChoice, PublicationResult, PublicationView} from '../sync/model.ts';
+import {publicationError} from '../sync/publication.ts';
 
 /**
  * Setlisteoversikten. Sangbokfilteret (D09) deler lagret valg med Sanger og Publisering, og en ny
@@ -58,6 +60,12 @@ export function startSetlists(
     refresh: () => Promise<boolean>;
     /** En setliste er slettet; biblioteket viser det. */
     deleted: (id: string) => void;
+    /** Dropbox-kontoen: Publiser og Avpubliser vises bare med konto, som Kopier delingslenke. */
+    account: () => string | undefined;
+    /** Publiseringsstatus slik enheten har den lagret, også uten nett. */
+    publication: () => Promise<PublicationView>;
+    /** Samme publisering som Utfør i Publisering (#128 F16). */
+    publish: (choices: PublicationChoice[]) => Promise<PublicationResult>;
   },
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -71,6 +79,14 @@ export function startSetlists(
   /** Det radene i oversikten sist ble tegnet med. */
   let drawn = '';
   let writing: Promise<void> | undefined, nameEditor: ReturnType<typeof nameDialog> | undefined;
+  /**
+   * #185: meldingen fra siste Publiser eller Avpubliser, valget den gjelder, og om en publisering
+   * pågår. Meldingen står til valget er fullført, også når Synkroniser fullfører det.
+   */
+  let notice = '',
+    unfinished: {id: string; published: boolean} | undefined,
+    publishing = false,
+    opening = false;
   const filter = songbookFilter('setlist-songbook-filter', 'setlists', options.books, options.selected, options.select);
   const add = floatingAction('Ny setliste', () => {
     void options.chooseNew('Opprett i sangbok', add, id => edit(add, undefined, id));
@@ -122,9 +138,9 @@ export function startSetlists(
       delete returnView.anchor;
     }
     selected = id;
-    // #119 F02: en tom setliste åpner i Rediger, også en som finnes fra før.
+    // #119 F02: en tom setliste åpner i Rediger, også en som finnes fra før. En mottatt har bare Visning.
     const setlist = items().find(item => item.id === id)!;
-    detail.show(setlist, !setlist.items.length);
+    detail.show(setlist, !setlist.items.length && !receivedSetlist(setlist));
     showPage('setlist');
     query('setlist-title').focus({preventScroll: true});
     window.scrollTo(0, 0);
@@ -143,6 +159,11 @@ export function startSetlists(
       status.classList.remove('empty-library');
       status.textContent = error ?? '';
       return;
+    }
+    // #185: meldingen om en setliste som ikke lenger finnes, forsvinner med den.
+    if (unfinished && !all.some(item => item.id === unfinished!.id)) {
+      unfinished = undefined;
+      notice = '';
     }
     const book = options.selected();
     const visible = [...all]
@@ -165,7 +186,7 @@ export function startSetlists(
     }
     const bookName = options.books().find(known => known.id === book)?.name ?? 'Alle';
     status.textContent = visible.length
-      ? ''
+      ? notice
       : all.length
         ? `Ingen setlister i ${bookName}. Velg en annen sangbok, eller bruk plussknappen for å opprette en setliste.`
         : 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.';
@@ -177,21 +198,74 @@ export function startSetlists(
       title: item.name,
       details,
       choose: () => openSetlist(item.id),
-      menu: opener =>
-        contextMenu(
-          opener,
-          [
-            {name: 'Endre info', icon: 'rediger', run: () => edit(opener, item)},
-            {name: 'Dupliser', icon: 'dupliser', run: () => void duplicate(item)},
-            {name: 'Slett', icon: 'slett', run: () => remove(opener, item)},
-          ],
-          'below',
-        ),
+      menu: opener => void openMenu(opener, item),
     });
     main.id = `setlist-${item.id}`;
     main.dataset.setlistId = item.id;
     more.id = `setlist-menu-${item.id}`;
     return row;
+  }
+  /**
+   * Radmenyen. Med Dropbox-konto har den Publiser på private setlister og Avpubliser på publiserte
+   * (#128 F02), etter publiseringsstatusen enheten har lagret. Uten nett og mens en publisering
+   * pågår er valget deaktivert. En mottatt setliste har bare Dupliser (#128 F08).
+   */
+  async function openMenu(opener: HTMLButtonElement, item: Setlist) {
+    if (receivedSetlist(item)) {
+      contextMenu(opener, [{name: 'Dupliser', icon: 'dupliser', run: () => void duplicate(item)}], 'below');
+      return;
+    }
+    if (opening) return;
+    opening = true;
+    let publication: {name: string; icon: string; run: () => void; disabled: boolean}[] = [];
+    try {
+      const account = options.account();
+      const view = account ? await options.publication().catch(() => undefined) : undefined;
+      if (account && options.account() !== account) return;
+      const published = view?.setlists.find(setlist => setlist.id === item.id)?.published;
+      if (account)
+        publication = [
+          {
+            name: published ? 'Avpubliser' : 'Publiser',
+            icon: published ? 'status-privat' : 'status-delt',
+            disabled: !navigator.onLine || publishing,
+            run: () => void publish(item, !published),
+          },
+        ];
+    } finally {
+      opening = false;
+    }
+    contextMenu(
+      opener,
+      [
+        {name: 'Endre info', icon: 'rediger', run: () => edit(opener, item)},
+        {name: 'Dupliser', icon: 'dupliser', run: () => void duplicate(item)},
+        ...publication,
+        {name: 'Slett', icon: 'slett', run: () => remove(opener, item)},
+      ],
+      'below',
+    );
+  }
+  /**
+   * #128 F02, F17: Publiser og Avpubliser utføres med en gang, gjennom samme publisering som
+   * Publisering. Kan den ikke bekreftes, står meldingen i statuslinjen øverst.
+   */
+  async function publish(item: Setlist, published: boolean) {
+    if (publishing) return;
+    publishing = true;
+    notice = '';
+    unfinished = undefined;
+    draw();
+    try {
+      const result = await options.publish([{id: item.id, published, field: 'setlists'}]);
+      notice = result.message ?? '';
+    } catch (cause) {
+      notice = publicationError(cause, 'setlists');
+    } finally {
+      if (notice) unfinished = {id: item.id, published};
+      publishing = false;
+      draw();
+    }
   }
   retry.addEventListener('click', () => {
     void options.refresh();
@@ -200,6 +274,18 @@ export function startSetlists(
   function shown() {
     draw();
     showOpen();
+    void settled();
+  }
+  /** Meldingen forsvinner når setlisten har fått publiseringsstatusen valget gjaldt. */
+  async function settled() {
+    const waiting = unfinished;
+    if (!waiting || publishing) return;
+    const view = await options.publication().catch(() => undefined);
+    const done = view?.setlists.find(setlist => setlist.id === waiting.id)?.published === waiting.published;
+    if (!done || unfinished !== waiting) return;
+    unfinished = undefined;
+    notice = '';
+    draw();
   }
   /** Åpen setliste viser lagret innhold og bibliotekets gjeldende sanger. */
   function showOpen() {

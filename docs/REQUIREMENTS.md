@@ -70,10 +70,10 @@ Ved manuell filinnlesing med et allerede importert filnavn, inkludert filendelse
 
 ### Arbeidskopi, publisering og konflikt
 
-Ekstern arbeidskopimarkering og separat fileksport leveres i #21; privat Dropbox-synk er implementert i #37. Lokal autosparing og Råtekst-Lagre skriver til enheten. Ferdige endringer av egne sanger lastes automatisk opp til den bekreftede plasseringen i Private eller Shared etter avsluttet sangøkt. Publiseringsstatus for egne sanger endres gjennom Publisering eller ved bekreftet boksletting etter §2 og §8.
+Ekstern arbeidskopimarkering og separat fileksport leveres i #21; privat Dropbox-synk er implementert i #37. Lokal autosparing og Råtekst-Lagre skriver til enheten. Ferdige endringer av egne sanger lastes automatisk opp til den bekreftede plasseringen i Private eller Shared etter avsluttet sangøkt. Publiseringsstatus for egne sanger endres gjennom Publisering, for egne setlister fra radmenyen i Setlister (§6), og for begge ved bekreftet boksletting etter §2 og §8.
 
 - **[B]** Redigering av sang fra delt Dropbox-kilde oppretter automatisk privat arbeidskopi. «Rediger» åpner direkte med lokal autosparing som beskrevet over. Den lagrede arbeidskopien har diskret markering av upubliserte endringer. «Publiser» er en separat handling og utføres ikke av «Lagre» eller ved avslutning av redigering.
-- **[B]** Kilden endres ikke før brukeren eksplisitt eksporterer/publiserer via OS/Dropbox utenfor lesebasert kildesynk. Synk overskriver ikke upubliserte arbeidskopier.
+- **[B]** Appen endrer aldri en delt kilde; kildesynken er lesende. Synk overskriver ikke upubliserte arbeidskopier.
 - **[B]** Dersom originalen er endret etter opprettelse av arbeidskopien, varsles konflikt med sammenligning av opprinnelig kilde, oppdatert kilde og arbeidskopi. Ingen versjon overskrives automatisk. Brukeren bestemmer og kan utsette håndtering.
 
 ### Refreng og eldre markører
@@ -179,19 +179,18 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 - **[B]** Pauser og påminnelser flyttes som sanger.
 - **[B]** Oversikten har nyeste setliste først og tillater manuell omorganisering. Automatisk gjenåpning av sist brukte setliste er ikke prioritert/krevd i v1; brukeren velger fra oversikten.
 
-### Privat arbeidsversjon og publisering
+### Publisering
 
-- **[B]** Setlister kan opprettes, redigeres og lagres fullt offline. De beholdes lokalt, lastes automatisk opp til privat App folder når nett finnes, og hentes på andre enheter ved Synkroniser (#119 F29). Publisering til felles Dropbox-mappe er separat fileksport/OS-deling, ikke direkte API-skriving.
-- **[B]** Publisert setliste kan videre redigeres privat som arbeidsversjon. Privat lagring endrer ikke publisert `.setlist` før ny eksplisitt publisering. Synk overskriver ikke upubliserte endringer.
-- **[B]** Samtidig endret publisert fil og privat arbeidsversjon gir samme konfliktflyt som sang: varsel, sammenligning og brukerbeslutning før erstatning; kan utsettes.
+- **[B]** Setlister kan opprettes, redigeres og lagres fullt offline. De beholdes lokalt, lastes automatisk opp til privat App folder når nett finnes, og hentes på andre enheter ved Synkroniser (#119 F29).
+- **[B]** En setliste publiseres gjennom sangboken den hører til: publisering flytter setlistefilen fra bokens `Private` til `Shared`, og avpublisering flytter den tilbake, med samme identitet. Brukeren publiserer og avpubliserer setlister fra radmenyen i Setlister, ikke fra Publisering (#128 F01, F02, F17).
+- **[B]** Endringer i en publisert setliste lastes opp til `Shared` etter de samme reglene som for private setlister. Det finnes ingen egen arbeidsversjon og ingen ny publisering for å oppdatere filen (#128 F03).
+- **[B]** Publisering gir ingen varsel om private eller utilgjengelige sanger; appen holder ikke rede på om sangene er tilgjengelige for andre. Publiserte setlister merkes ikke på raden (#128 F04, F05).
 - **[B]** Duplisering gir ny selvstendig setlisteidentitet og gjenbruker sangreferanser uten å kopiere sanginnhold. Samme sangoppføring tillates bare én gang per setliste. Like titler fra ulike kilder er fortsatt ulike oppføringer.
 
-### Transport, reserve og import – tre ulike situasjoner
+### Innhold i setlistefilen
 
-- **[B] Transport:** `.setlist` er selvforsynt JSON med setliste, referanser og full tekst for alle sanger, delbar via e-post, Messenger, Dropbox osv. Publisert fil er et øyeblikksbilde av sangtekst ved publisering.
-- **[B] Senere synk/manglende kilde:** bibliotekets/kildens nyeste tilgjengelige sangversjon er autoritativ. Innebygd tekst låser ikke til gammel versjon; den er reserve når kilde mangler. Ved slettet/utilgjengelig kilde beholdes reservekopien i aktuell setliste, uten automatisk lokal sang i biblioteket. Raden vises som en sang som mangler, uten egen merking. Brukeren kan velge lokal gjenoppretting/import. Ingen automatisk sletting av private data.
-- **[B] Førstegangsimport:** gjenbruk sangoppføringer når mulig. Tilgjengelig, men ennå ikke synkronisert kilde gir tilbud om kildekobling/synk. Utilgjengelig kilde gir lokal import av sanginnhold uten kildesynk; dette kan eksporteres som fil. Appen antar ikke automatisk hvorfor en sang mangler. Denne importregelen er ikke samme situasjon som senere mistet kilde ovenfor.
-- **[TEKNISK/TEST]** Setlister tilhører ikke nødvendigvis en kilde. ID-/innholdskonflikter, publiseringsfeil og referanseintegritet klargjøres senere etter disse reglene. Reell systemdeling fra iPad/Android må prøves før v1.
+- **[B]** Setlistefilen, også den publiserte, har navnet og elementene i rekkefølge. Hver sang har alltid tittel og toneart, uansett opphav, og sangens fil-ID i Dropbox. Pauser har varighet, og påminnelser har tekst. Sangtekster er ikke med (#128 F06).
+- **[B]** Bibliotekets nyeste sangversjon er autoritativ. En sang som mangler, vises med tittel og toneart fra setlisten, uten automatisk lokal sang i biblioteket og uten egen merking. Ingen automatisk sletting av private data.
 
 ## 7. Identitet
 
@@ -208,7 +207,7 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 - **[B]** Fullt lokalt bibliotek, redigering, annotering og setlister fungerer uten Dropbox-konto. Vanlig oppstart åpner direkte uten ny innlogging, også etter tidligere tilkobling. Et utløpt tilgangstoken fornyes automatisk når Dropbox kan fornye det. Ved bekreftet tapt ordinær tilgang vises den eksisterende Koble til Dropbox-handlingen, og lokalt bibliotek beholdes. Dette gjelder også når tapet oppdages under Publisering eller Kopier delingslenke. En avvist delingsgodkjenning håndteres i Kopier delingslenke med ordinær tilkobling beholdt. Offline krever ingen gyldig Dropbox-økt; autentisering skjer ved behov for Dropbox-handlinger.
 - **[B]** Dropbox kan kobles til senere uten lokalt datatap. Førstegangstilkobling sammenligner lokale og skydata før sammenslåing: nye/identiske data håndteres trygt; avvik varsles og krever eksplisitt avgjørelse, aldri automatisk overskriving. Ny enhet kan hente kildeoppsett/private data ved første tilkobling, deretter hentes fjernendringer manuelt; private lokale endringer lastes opp etter reglene nedenfor.
 - **[B]** Frakobling beholder synkroniserte sanger/private data lokalt. Kilder merkes frakoblet og kan ikke synkes før ny tilkobling. Tilgangstoken og eventuelt refresh-token tilbakekalles, lagrede autentiseringsopplysninger fjernes fra enheten, og ny tilkobling krever ny OAuth-godkjenning. Et utløpt tilgangstoken fornyes før tilbakekallingen. Frakobling viser aldri melding, heller ikke uten nett eller når Dropbox avviser tilbakekallingen. Uten Dropbox tilbys backup-påminnelse.
-- **[B]** Delte lenker er **lesende** sangkilder. Fra andres mapper skal bare .cho innenfor 10 MB hentes ned; andre filtyper ignoreres og kilden endres aldri. Privat App folder er les-/skrivbar for settings, kilderegistrering, egne sanger, notater og setlister. Lokal vedvarende kopi trengs offline. Skriveretten brukes ikke til publisering i eksterne mapper.
+- **[B]** Delte lenker er **lesende** sang- og setlistekilder. Fra andres mapper skal bare .cho og .setlist innenfor 10 MB hentes ned; andre filtyper ignoreres og kilden endres aldri. Privat App folder er les-/skrivbar for settings, kilderegistrering, egne sanger, notater og setlister. Lokal vedvarende kopi trengs offline. Skriveretten brukes ikke til publisering i eksterne mapper.
 
 ### Privat Dropbox-synk, konflikter og offline-klarhet (#37)
 
@@ -265,4 +264,4 @@ Se [CLAUDE.md](../CLAUDE.md) og [TESTING](TESTING.md) for full rolle- og publise
 
 **[TEKNISK]** Administrasjon av eksterne kilder, originaleditorens konvertering, setlisteinnhold, eksport/backup, skjermvåkenhet, full formatstøtte, ekstern identitetsmatching og kildesynk, `.setlist`-transport/publiseringsstatus og backup-manifest gjenstår.
 
-**[TEST]** Kontroller publisering og leselenker med ekte Dropbox og fysisk enhet etter TESTING. Før v1 må rekursiv lesing fra eksterne delte mapper, fil-/kildeidentitet mellom Dropbox-kontoer, negativ tilgangstest, offline på iPad og systemdeling av `.setlist` til Dropbox fra mobil/nettbrett verifiseres. Se [TESTING](TESTING.md). Produktkravene er i hovedsak avklart; ingen nye serieintervjuer om hypotetiske unntak kreves.
+**[TEST]** Kontroller publisering og leselenker med ekte Dropbox og fysisk enhet etter TESTING. Før v1 må rekursiv lesing fra eksterne delte mapper, fil-/kildeidentitet mellom Dropbox-kontoer, negativ tilgangstest og offline på iPad verifiseres. Se [TESTING](TESTING.md). Produktkravene er i hovedsak avklart; ingen nye serieintervjuer om hypotetiske unntak kreves.
