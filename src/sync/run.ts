@@ -402,10 +402,18 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: str
         name: s.state.renames?.[claim.book.id] ? claim.book.name : folder.path.split('/').at(-1)!,
       };
   }
-  if (s.identities.reconcile(remote)) {
+  // A file of this device's that the library links under another ID, as when another device placed this
+  // device's first upload (#171 4), has the library's link as its basis from now on, in this run too: a
+  // change made here since is merged as a change, for every file kind.
+  const reconcile = async () => {
+    if (!s.identities.reconcile(remote)) return;
     s.snapshot = s.identities.project();
+    for (const kind of fileKinds)
+      for (const [id, link] of Object.entries(kind.reserved(s.state)))
+        ((base[kind.field] ??= {}) as Record<string, FileLink>)[id] ??= structuredClone(link);
     await s.save();
-  }
+  };
+  await reconcile();
   // For every file kind, the IDs the library or this device's confirmed library has.
   const publishedIds = Object.fromEntries(
     fileKinds.map(kind => [
@@ -419,10 +427,7 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: str
   for (const kind of fileKinds)
     for (const [id, link] of Object.entries(s.confirmedLinks[kind.field] ?? {}))
       ((base[kind.field] ??= {}) as Record<string, FileLink>)[id] ??= structuredClone(link);
-  if (s.identities.reconcile(remote)) {
-    s.snapshot = s.identities.project();
-    await s.save();
-  }
+  await reconcile();
   await inspectRemovals(s, remote);
   s.state.skipped = {};
   if (manual) await refreshBookNames(s, remote);

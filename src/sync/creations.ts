@@ -1,4 +1,11 @@
-import {DeferredSync, RetrySync, SyncFailure, BatchStatusUnconfirmed, failureCodes} from '../core/failure.ts';
+import {
+  DeferredSync,
+  RetrySync,
+  SyncFailure,
+  BatchStatusUnconfirmed,
+  failureCodes,
+  type FailureInfo,
+} from '../core/failure.ts';
 import {numberedPath} from './filenames.ts';
 import {metadataView, pathKey} from './remote.ts';
 import {stagingFolder, stagingPath} from '../core/paths.ts';
@@ -462,22 +469,31 @@ export function creationQueue(
    * Places the first uploads of a device whose lock this device took over (#171 4). A file still in
    * staging is moved where its claim says, in the songbook folder with the claim's folder ID, as this
    * device's own placement: moved, never copied, so a late move by its owner finds nothing to move. A file
-   * elsewhere or gone is left. The answer is the staging paths of the placements done.
+   * elsewhere or gone is left. The answer is the staging paths that are settled: the placements done and
+   * the claims whose file is no longer in staging or has no songbook folder. A placement Dropbox refuses is
+   * kept for the next run, and its failure is in the answer.
    */
   async function adopt(claims: UploadClaim[]) {
-    const group = Object.values(jobs).filter(adopted);
+    const group = Object.values(jobs).filter(adopted),
+      settled: string[] = [];
     const inspectMeta = claims.length ? await metadata() : undefined;
     for (const claim of claims) {
       if (jobs[adoptKey(claim.operationId)]) continue;
       await hooks.check();
       const staged = await files.read(claim.stagePath);
       await hooks.check();
-      if (staged?.id !== claim.fileId) continue;
+      if (staged?.id !== claim.fileId) {
+        settled.push(claim.stagePath);
+        continue;
+      }
       const root = await inspectMeta!(claim.book.folderId!),
         parent = root?.folder
           ? await inspectMeta!(`${root.path}/${claim.role === 'content' ? 'Private' : 'Originals'}`)
           : null;
-      if (!parent?.folder || !parent.id) continue;
+      if (!parent?.folder || !parent.id) {
+        settled.push(claim.stagePath);
+        continue;
+      }
       const path = `${parent.path}/${claim.target.split('/').at(-1)}`;
       const job: UploadJob = (jobs[adoptKey(claim.operationId)] = {
         key: adoptKey(claim.operationId),
@@ -503,10 +519,21 @@ export function creationQueue(
     }
     for (const job of group) if (job.creation?.collision) choose(job, true);
     await hooks.save();
-    if (group.length) await place(group);
-    for (const job of group) delete jobs[job.key];
+    const results = group.length ? await place(group) : new Map<string, UploadResult>();
+    let failure: FailureInfo | undefined;
+    for (const job of group) {
+      const result = results.get(job.key);
+      if (result && 'failure' in result) {
+        // Tried again by the next run, from staging, with its claim kept.
+        failure ??= result.failure;
+        delete job.creation!.failure;
+        continue;
+      }
+      settled.push(job.creation!.path);
+      delete jobs[job.key];
+    }
     await hooks.save();
-    return group.map(job => job.creation!.path);
+    return {settled, failure};
   }
   async function sweep() {
     if (!state.abandoned?.length) return;

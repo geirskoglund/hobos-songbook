@@ -24,8 +24,8 @@ function parse(text: string): Lock {
 }
 /** All cooperating devices acquire this CAS fence before reading their working
  * library and mutating its namespace. The same durable owner resumes after interruption,
- * through manifest commit. A run renews the lock about every minute, conditional on its own
- * revision; a failed renewal means another device has taken over, and the run stops at once
+ * through manifest commit, and renews its own lock at once when it takes it again. A run renews the
+ * lock about every minute, conditional on its own revision; a failed renewal means another device has taken over, and the run stops at once
  * without changing Dropbox again (#171 4). Every step of the run first waits for a renewal under way,
  * and sends one that is due, so a device that wakes acts on nothing it read after it was taken over.
  * Another device notes the lock's revision and when it first saw it; unchanged for 3 minutes,
@@ -160,8 +160,12 @@ export function mutationFence(
     }
     delete state.mutationSeen;
     if (lock?.owner === state.mutationOwner) {
+      // Our own lock from a run that never ended, as when the app was closed: it is renewed before
+      // anything else, so a «Ta over» based on an older observation loses. Lost, this device is taken
+      // over and the run stops without changing Dropbox.
       hold(current!.rev, lock);
       state.mutationFileId = current!.id;
+      await renew();
       await hooks.save();
       return false;
     }

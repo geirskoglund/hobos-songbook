@@ -301,13 +301,15 @@ export function uploadQueue(
   }
   /**
    * The first uploads of a device whose lock this device took over (#171 4), and any such placement an
-   * earlier run left: a file still in staging is placed where its claim says. The claims are removed
-   * either way; the answer is their staging paths.
+   * earlier run left: a file still in staging is placed where its claim says. A claim is removed when its
+   * file is placed or no longer in staging; the answer is their staging paths. A placement Dropbox refuses
+   * keeps its claim, is tried again by the next run, and stops this one with its failure.
    */
   async function adopt(claims: UploadClaim[]) {
-    const placed = await creations.adopt(claims),
-      paths = new Set([...claims.map(claim => claim.stagePath), ...placed]);
+    const {settled, failure} = await creations.adopt(claims),
+      paths = new Set(settled);
     if (paths.size) await bridge.forget(paths);
+    if (failure) throw new SyncFailure(failure, 'En fil ble ikke overført.');
     return paths;
   }
   /**

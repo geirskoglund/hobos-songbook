@@ -937,3 +937,171 @@ for (const [name, kind] of Object.entries(kinds)) {
       }
     });
 }
+
+/** Before «Ta over»: the device's new item waits, by `how`, for a device that is gone. */
+async function abandon(t, a, b, kind, how) {
+  let w, running;
+  if (how === 'uploads') await failedFirstUpload(a, kind, 'a2');
+  else {
+    w = wrap(a.files);
+    const asleep = w.sleepAt('moveBatch');
+    a.change(d => kind.add(d, 'a2'));
+    running = outcome(engine(a, w.files).run(true));
+    await asleep;
+  }
+  b.change(d => kind.add(d, 'b2'));
+  if (how === 'uploads') await unfinished(b, a);
+  else await waits(b, a);
+  t.mock.timers.tick(3 * minute);
+  await settle();
+  return {
+    rev: await offer(b, a),
+    async wake() {
+      if (!w) return;
+      await w.wake();
+      await running;
+    },
+  };
+}
+const takeovers = [
+  ['its lock', 'lock'],
+  ['its first upload after the lock was released', 'uploads'],
+];
+
+for (const [name, kind] of Object.entries(kinds)) {
+  for (const [situation, how] of takeovers)
+    test(`#171 2/3/23: «Ta over» of ${situation}, with a ${name} that Dropbox refuses to place, keeps the claim: the run stops with a failure, and the next Synkroniser places the ${name}`, async t => {
+      t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+      const {a, b} = await devices();
+      const gone = await abandon(t, a, b, kind, how);
+      let refused = 0;
+      const throttled = {
+        ...a.files,
+        async moveBatch(entries) {
+          refused++;
+          return {
+            entries: entries.map(() => ({
+              failure: {
+                code: failureCodes.throttled,
+                stage: 'dropbox.move-batch',
+                status: 200,
+                limitReason: 'too_many_write_operations',
+              },
+            })),
+          };
+        },
+      };
+      const {error} = await outcome(sync(b, throttled, {takeover: gone.rev}));
+      assert.ok(refused > 0, 'placement tried');
+      assert.ok(error instanceof SyncFailure && error.info.code === failureCodes.throttled, String(error));
+      // Nothing is lost: the claim and the staged file are still there.
+      assert.equal(claims(a).length, 1);
+      assert.ok(a.entries.get(claims(a)[0].stagePath.toLowerCase()));
+      assert.equal(lock(a).owner, null);
+      // The next Synkroniser places it, without a dialog and without a failure.
+      const state = await sync(b, a.files);
+      assert.equal(state.failure, undefined);
+      assert.equal(state.pending, false);
+      assert.deepEqual(claims(a), []);
+      once(a, kind, 'a2', [b]);
+      once(a, kind, 'b2', [b]);
+      await gone.wake();
+      await comesBack(a, b, kind);
+      once(a, kind, 'a2', [a, b]);
+      once(a, kind, 'b2', [a, b]);
+    });
+
+  for (const [situation, how] of takeovers)
+    test(`#171 2/22: a device whose new ${name} another device took over with ${situation}, and that moves it to another songbook before it comes back, finishes within two Synkroniser, with the ${name} once in the songbook it moved it to`, async t => {
+      t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+      const {a, b} = await devices();
+      const gone = await abandon(t, a, b, kind, how);
+      const taken = await sync(b, a.files, {takeover: gone.rev});
+      assert.equal(taken.failure, undefined);
+      assert.equal(taken.pending, false);
+      await gone.wake();
+      // Only this device moves it: its move applies, by the usual rule for concurrent changes.
+      a.change(d => (kind.items(d, 'a2')[0].songbookId = 'band'));
+      for (let i = 0; i < 2; i++) {
+        assert.equal((await sync(a, a.files)).failure, undefined);
+        // The other device took it in without the personal settings: the device is asked which ones apply.
+        for (const conflict of a.data.state.conflicts) {
+          assert.equal(conflict.kind, 'personal');
+          assert.equal((await engine(a, a.files).run(true, {conflict, choice: 'local'})).failure, undefined);
+        }
+      }
+      assert.equal(a.data.state.pending, false);
+      assert.equal((await sync(b, a.files)).failure, undefined);
+      assert.equal(b.data.state.pending, false);
+      once(a, kind, 'a2', [a, b], 'Band');
+      for (const device of [a, b]) assert.equal(kind.items(device.data, 'a2')[0].songbookId, 'band');
+      once(a, kind, 'b2', [a, b]);
+      assert.deepEqual(claims(a), []);
+    });
+
+  /** Device A goes away in a run with a new item, holding the lock, and B is offered the takeover. */
+  async function killed(t) {
+    t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+    const {a, b} = await devices();
+    const w = wrap(a.files),
+      asleep = w.sleepAt('commitBatch');
+    a.change(d => kind.add(d, 'a2'));
+    // The app is closed: this run never answers.
+    void outcome(engine(a, w.files).run(true));
+    await asleep;
+    b.change(d => kind.add(d, 'b2'));
+    await waits(b, a);
+    t.mock.timers.tick(3 * minute);
+    await settle();
+    return {a, b, rev: await offer(b, a)};
+  }
+
+  test(`#171 21: a device opened again with its own lock and a new ${name} writes the lock before anything else, so a «Ta over» from an older observation does not happen and no dialog follows`, async t => {
+    const {a, b, rev} = await killed(t);
+    const again = wrap(a.files),
+      busy = again.hold('commitBatch');
+    const running = outcome(engine(a, again.files).run(true));
+    await busy.reaching;
+    assert.equal(lock(a).owner, a.data.state.mutationOwner);
+    assert.notEqual(a.entries.get(mutationPath).rev, rev);
+    const {error} = await outcome(sync(b, a.files, {takeover: rev}));
+    assert.ok(error instanceof DeferredSync && !offered(error) && !(error instanceof RetrySync), String(error));
+    assert.equal(b.data.state.failure, undefined);
+    assert.equal(lock(a).owner, a.data.state.mutationOwner);
+    busy.release();
+    const {value, error: failed} = await running;
+    assert.equal(failed, undefined);
+    assert.equal(value.pending, false);
+    for (const device of [b, a]) assert.equal((await sync(device, a.files)).failure, undefined);
+    once(a, kind, 'a2', [a, b]);
+    once(a, kind, 'b2', [a, b]);
+  });
+
+  test(`#171 22: a device opened again with its own lock and a new ${name}, whose lock write loses to a «Ta over», is taken over and changes nothing in Dropbox`, async t => {
+    const {a, b, rev} = await killed(t);
+    // The device read its own lock before the takeover reached Dropbox.
+    const stale = structuredClone(a.entries.get(mutationPath));
+    assert.equal((await sync(b, a.files, {takeover: rev})).failure, undefined);
+    let first = true;
+    const again = wrap({
+      ...a.files,
+      async read(path) {
+        if (path !== mutationPath || !first) return a.files.read(path);
+        first = false;
+        return structuredClone(stale);
+      },
+    });
+    const {error} = await outcome(engine(a, again.files).run(true));
+    assert.ok(error instanceof DeferredSync && !offered(error) && !(error instanceof RetrySync), String(error));
+    assert.equal(a.data.state.failure, undefined);
+    assert.deepEqual(again.changesAfterRenewalFailed(), []);
+    assert.deepEqual(
+      again.log.filter(entry => entry.path !== mutationPath && changing.includes(entry.name)),
+      [],
+      'no change in Dropbox',
+    );
+    await comesBack(a, b, kind);
+    once(a, kind, 'a2', [a, b]);
+    once(a, kind, 'b2', [a, b]);
+  });
+}
