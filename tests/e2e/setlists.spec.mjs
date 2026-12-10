@@ -119,7 +119,7 @@ test('create, cancel, rename and confirmed deletion preserve IDs, order and unre
   await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Andre0 sanger', 'Første0 sanger']);
   const baseline = await read(page);
   await menu(page, 1);
-  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Slett']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Slett']);
   await expect(page.locator('#setlists')).toBeVisible();
   await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
   await expect(page.getByLabel('Navn', {exact: true})).toHaveValue('Første');
