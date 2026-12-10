@@ -315,18 +315,15 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean) {
   s.claims = Object.values((await s.uploads.claims()).entries).filter(claim => !claimReady(claim, published));
   // A confirmed folder is a real component basis even before the first
   // manifest commit. Capture it before fresh remote bindings/names replace it.
-  // A book folder this device has moved is a basis only for a book the library has not confirmed: for one
-  // it has, the library's name stays the basis until the library has the new one, so a move whose answer
-  // was lost does not turn the name this device chose into a change in Dropbox (#171 1).
   // For every file kind, the files this device has written or taken in, and the links the library
   // confirmed (#176).
   const base: Manifest = structuredClone({
     ...s.state.manifest,
     books: {
       ...Object.fromEntries(Object.entries(s.state.folders).filter(([, book]) => book.folderId)),
-      ...s.state.movedBooks,
       ...s.state.manifest.books,
       ...s.state.createdBooks,
+      ...s.state.movedBooks,
     },
     ...Object.fromEntries(
       fileKinds.map(kind => [kind.field, {...kind.reserved(s.state), ...kind.links(s.state.manifest)}]),

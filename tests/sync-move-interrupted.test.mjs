@@ -400,81 +400,144 @@ for (const [name, kind] of Object.entries(kinds)) {
   });
 }
 
-/** Book A with a song and a setlist, renamed A2 here. */
-async function renamed(options) {
+/** Book A with a song and a setlist. */
+async function bookA() {
   const f = await connected(kinds.song);
   f.change(d => kinds.setlist.add(d));
   await sync(f);
-  const folder = folderId(f, '/Songbooks/A'),
-    move = interrupt(f, entry => Boolean(entry.book) && entry.fileId === folder, options);
-  f.change(d => (d.songbooks.find(book => book.id === 'a').name = 'A2'));
-  await assert.rejects(f.run(), /svaret uteble/);
-  return {f, folder, move};
+  return {f, folder: folderId(f, '/Songbooks/A')};
 }
-/** The folder has the new name, and the song and the setlist in it are each once there (#171 3). */
-function renamedOnce(f, folder) {
-  assert.equal(f.entries.get('/songbooks/a2')?.id, folder);
-  assert.equal(f.entries.get('/songbooks/a'), undefined);
+const rename = (f, name) => f.change(d => (d.songbooks.find(book => book.id === 'a').name = name));
+/**
+ * The folder has the name, and the song and the setlist in it are each once there, with the library and
+ * the device pointing there (#171 3).
+ */
+function renamedOnce(f, folder, name) {
+  const path = `/Songbooks/${name}`;
+  assert.equal(f.entries.get(path.toLowerCase())?.id, folder);
+  assert.equal(f.entries.get(path.toLowerCase()).path, path);
+  assert.equal([...f.entries.values()].filter(entry => entry.id === folder).length, 1);
   const value = library(f);
-  assert.equal(value.books.a.name, 'A2');
+  assert.equal(value.books.a.name, name);
   for (const kind of Object.values(kinds)) {
-    const files = filesOf(f, kind).filter(entry => /^\/Songbooks\/A2?\//.test(entry.path));
+    const files = filesOf(f, kind).filter(entry => !/^\/Songbooks\/(Standard|B)\//.test(entry.path));
     assert.equal(files.length, 1, kind.field);
-    assert.ok(files[0].path.startsWith('/Songbooks/A2/Private/'), files[0].path);
+    assert.ok(files[0].path.startsWith(`${path}/Private/`), files[0].path);
     assert.equal(value[kind.field][kind.id].path, files[0].path);
     assert.equal(value[kind.field][kind.id].fileId, files[0].id);
     assert.equal(kind.items(f.data).length, 1);
     assert.equal(kind.item(f.data).songbookId, 'a');
   }
-  assert.equal(f.data.songbooks.find(book => book.id === 'a').name, 'A2');
+  assert.equal(f.data.songbooks.find(book => book.id === 'a').name, name);
 }
 
-test('#171 4: a songbook folder rename that lost its answer and was not carried out is sent again at the next Synkroniser', async () => {
-  const {f, folder, move} = await renamed();
-  assert.equal((await sync(f)).failure, undefined);
-  await done(f);
-  assert.equal(move.sent.length, 2);
-  renamedOnce(f, folder);
-});
+// A new name moves the folder in one step; a name that only changes upper and lower case moves it through
+// a staging folder first, and then to the name. The rule holds for every step.
+const renames = [
+  ['a rename', 'A2', folder => entry => Boolean(entry.book) && entry.fileId === folder],
+  ['the first step of a case-only rename', 'a', () => entry => entry.to === '/Songbooks/.rename-a'],
+  ['the second step of a case-only rename', 'a', () => entry => Boolean(entry.book) && entry.to === '/Songbooks/a'],
+];
+for (const [label, name, step] of renames) {
+  const interrupted = async options => {
+    const {f, folder} = await bookA(),
+      move = interrupt(f, step(folder), options);
+    rename(f, name);
+    await assert.rejects(f.run(), /svaret uteble/);
+    return {f, folder, move};
+  };
 
-test('#171 5: a songbook folder rename that lost its answer but was carried out is not sent again', async () => {
-  const {f, folder, move} = await renamed({moved: true});
-  assert.equal((await sync(f)).failure, undefined);
-  await done(f);
-  assert.equal(move.sent.length, 1);
-  renamedOnce(f, folder);
-});
-
-for (const when of ['after', 'before'])
-  test(`#171 6: Dropbox carrying out the first songbook folder rename late, ${when} the new one is sent, leaves one folder and no failure`, async () => {
-    const {f, folder, move} = await renamed({before: when === 'before'});
+  test(`#171 4: ${label} of a songbook folder that lost its answer and was not carried out is sent again at the next Synkroniser`, async () => {
+    const {f, folder, move} = await interrupted();
     assert.equal((await sync(f)).failure, undefined);
-    if (when === 'after') await move.late();
     await done(f);
-    renamedOnce(f, folder);
+    assert.equal(move.sent.length, 2);
+    renamedOnce(f, folder, name);
   });
 
-test('#171 7: after a songbook folder rename is sent again, another device can synchronise at once', async () => {
-  const a = await connected(kinds.song);
-  a.change(d => kinds.setlist.add(d));
-  await sync(a);
-  const b = fixture(),
-    folder = folderId(a, '/Songbooks/A');
-  b.data = a.data;
-  delete b.data.state.mutationOwner;
-  delete b.data.state.mutationPending;
-  delete b.data.state.mutationRelease;
-  b.change(d => (d.personal.find(item => item.songId === 'one').capo = 7));
-  interrupt(a, entry => Boolean(entry.book) && entry.fileId === folder);
-  a.change(d => (d.songbooks.find(book => book.id === 'a').name = 'A2'));
-  await assert.rejects(a.run(), /svaret uteble/);
-  await assert.rejects(sync(b, a), error => error.reason === 'remote');
-  assert.equal((await sync(a)).failure, undefined);
-  assert.equal(lock(a).owner, null);
-  assert.equal((await sync(b, a)).failure, undefined);
-  await done(b, a);
-  assert.equal(b.data.songbooks.find(book => book.id === 'a').name, 'A2');
-  renamedOnce(a, folder);
+  test(`#171 5: ${label} of a songbook folder that lost its answer but was carried out is not sent again`, async () => {
+    const {f, folder, move} = await interrupted({moved: true});
+    assert.equal((await sync(f)).failure, undefined);
+    await done(f);
+    assert.equal(move.sent.length, 1);
+    renamedOnce(f, folder, name);
+  });
+
+  for (const when of ['after', 'before'])
+    test(`#171 6: Dropbox carrying out ${label} of a songbook folder late, ${when} the new one is sent, leaves one folder and no failure`, async () => {
+      const {f, folder, move} = await interrupted({before: when === 'before'});
+      assert.equal((await sync(f)).failure, undefined);
+      if (when === 'after') await move.late();
+      await done(f);
+      renamedOnce(f, folder, name);
+    });
+
+  test(`#171 7: after ${label} of a songbook folder is sent again, another device can synchronise at once`, async () => {
+    const {f: a, folder} = await bookA(),
+      b = fixture();
+    b.data = a.data;
+    delete b.data.state.mutationOwner;
+    delete b.data.state.mutationPending;
+    delete b.data.state.mutationRelease;
+    b.change(d => (d.personal.find(item => item.songId === 'one').capo = 7));
+    interrupt(a, step(folder));
+    rename(a, name);
+    await assert.rejects(a.run(), /svaret uteble/);
+    await assert.rejects(sync(b, a), error => error.reason === 'remote');
+    assert.equal((await sync(a)).failure, undefined);
+    assert.equal(lock(a).owner, null);
+    assert.equal((await sync(b, a)).failure, undefined);
+    await done(b, a);
+    assert.equal(b.data.songbooks.find(book => book.id === 'a').name, name);
+    renamedOnce(a, folder, name);
+  });
+}
+
+// The folder is renamed in Dropbox and the answer comes, but the library is not written; the book is then
+// given another name here before the next Synkroniser.
+for (const [label, again] of [
+  ['a new name', 'A3'],
+  ['its old name back', 'A'],
+])
+  test(`#171 1: a songbook renamed in Dropbox whose library write was lost, and then given ${label} here, gets it at the next Synkroniser`, async () => {
+    const {f, folder} = await bookA(),
+      write = f.files.write;
+    let lostOnce = false;
+    f.files.write = async (path, ...rest) => {
+      if (path === libraryPath && !lostOnce) {
+        lostOnce = true;
+        throw lost();
+      }
+      return write(path, ...rest);
+    };
+    rename(f, 'A2');
+    await assert.rejects(f.run(), /svaret uteble/);
+    assert.equal(f.entries.get('/songbooks/a2')?.id, folder);
+    rename(f, again);
+    assert.equal((await sync(f)).failure, undefined);
+    await done(f);
+    renamedOnce(f, folder, again);
+  });
+
+test('#171 8: the first step of a case-only rename that was never sent and is not authorised is dropped, and the next run finishes', async () => {
+  const {f, folder} = await bookA(),
+    sent = [],
+    move = f.files.moveBatch;
+  f.files.moveBatch = async entries => {
+    sent.push(structuredClone(entries));
+    return move(entries);
+  };
+  // A folder no book has: the authorisation refuses it.
+  f.data.state.namespaceJob = {
+    id: crypto.randomUUID(),
+    kind: 'move',
+    attempt: 0,
+    entries: [{key: 'book:a:case', from: 'id:bogus', fileId: 'id:bogus', to: '/Songbooks/.rename-a', folder: true}],
+  };
+  await done(f);
+  assert.equal(f.data.state.namespaceJob, undefined);
+  assert.deepEqual(sent, []);
+  renamedOnce(f, folder, 'A');
 });
 
 test('#171 8: a songbook folder rename that was never sent and is not authorised is dropped, and the next run finishes', async () => {

@@ -36,12 +36,19 @@ export async function refreshBookNames(s: SyncSession, remote: Manifest) {
       );
     const intent = s.state.renames?.[book.id];
     if (intent) {
-      if ([intent.from, intent.to, renameStagingPath(book.id)].includes(current.path)) continue;
-      throw new SyncFailure(
-        {code: failureCodes.bookChanges, stage: 'sync.book-state'},
-        'Sangbokmappen er endret under en uferdig navneendring.',
-      );
+      if (![intent.from, intent.to, renameStagingPath(book.id)].includes(current.path))
+        throw new SyncFailure(
+          {code: failureCodes.bookChanges, stage: 'sync.book-state'},
+          'Sangbokmappen er endret under en uferdig navneendring.',
+        );
+      // A folder already at its new name has the name in Dropbox, as any book folder below, also when the
+      // answer to its move was lost (#171 1).
+      if (current.path !== intent.to) continue;
     }
+    // A late first step of a name that only changes upper and lower case can leave the folder at its
+    // staging path after the rename is done: the book keeps its name, and the folder is moved back to it
+    // (#171 1).
+    else if (current.path === renameStagingPath(book.id)) continue;
     if (!isBookPath(current.path))
       throw new SyncFailure(
         {code: failureCodes.bookChanges, stage: 'sync.book-state'},
