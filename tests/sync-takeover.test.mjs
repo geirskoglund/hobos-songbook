@@ -120,8 +120,22 @@ function once(cloud, kind, id, devices, book = 'Standard') {
 /**
  * Device files that record each call. `sleepAt(name)` puts the device to sleep at its first call to
  * `name`: that call and every later one wait until `wake()`, as a device whose network stops. `wake()`
- * lets the lock writes through first, then the rest in order.
+ * lets the lock writes through first, then the rest in order. `wake({answers})` lets them through last
+ * instead, as when the answer to the renewal comes late: the device's other calls go through first, and
+ * the lock writes when `answers` calls made after waking are answered, or when nothing more happens.
  */
+const changing = [
+  'write',
+  'commitBatch',
+  'beginUpload',
+  'moveBatch',
+  'move',
+  'deleteBatch',
+  'deleteFile',
+  'createFoldersBatch',
+  'folder',
+  'removeEmpty',
+];
 function wrap(base) {
   const log = [],
     queue = [];
@@ -129,8 +143,16 @@ function wrap(base) {
     sleepName = '',
     slept,
     sleeping = new Promise(resolve => (slept = resolve)),
-    renewalFailed = -1;
-  const holds = new Map();
+    renewalFailed = -1,
+    wokeAt = -1,
+    late,
+    answered = 0;
+  const holds = new Map(),
+    lockQueue = [];
+  const letLocks = () => {
+    late = undefined;
+    for (const resolve of lockQueue.splice(0)) resolve();
+  };
   const files = new Proxy(base, {
     get(target, name) {
       const value = target[name];
@@ -143,6 +165,12 @@ function wrap(base) {
           slept();
         }
         if (asleep) await new Promise(resolve => queue.push({resolve, lock: entry.path === mutationPath}));
+        else if (late !== undefined && entry.path === mutationPath)
+          await new Promise(resolve => lockQueue.push(resolve));
+        else if (late !== undefined)
+          return value.apply(target, args).finally(() => {
+            if (late !== undefined && ++answered >= late) letLocks();
+          });
         const hold = holds.get(name);
         if (hold) {
           holds.delete(name);
@@ -165,12 +193,27 @@ function wrap(base) {
       sleepName = name;
       return sleeping;
     },
-    async wake() {
+    async wake({answers} = {}) {
       asleep = false;
-      for (const item of queue.filter(item => item.lock)) item.resolve();
-      await settle();
-      for (const item of queue.filter(item => !item.lock)) item.resolve();
-      queue.length = 0;
+      wokeAt = log.length;
+      if (answers === undefined) {
+        for (const item of queue.filter(item => item.lock)) item.resolve();
+        await settle();
+        for (const item of queue.filter(item => !item.lock)) item.resolve();
+        queue.length = 0;
+        return;
+      }
+      late = answers;
+      for (const item of queue.splice(0)) {
+        if (item.lock) lockQueue.push(item.resolve);
+        else item.resolve();
+      }
+      await settle(60);
+      letLocks();
+    },
+    /** The calls that change Dropbox, made after the device woke. Its lock writes are conditional. */
+    changesAfterWake() {
+      return log.slice(wokeAt).filter(entry => entry.path !== mutationPath && changing.includes(entry.name));
     },
     /** Holds the next call to `name` until `release()`; `reached` resolves when it is made. */
     hold(name) {
@@ -184,22 +227,7 @@ function wrap(base) {
     /** The calls that change Dropbox, made after the device learnt that its lock renewal failed. */
     changesAfterRenewalFailed() {
       if (renewalFailed < 0) return null;
-      return log
-        .slice(renewalFailed)
-        .filter(entry =>
-          [
-            'write',
-            'commitBatch',
-            'beginUpload',
-            'moveBatch',
-            'move',
-            'deleteBatch',
-            'deleteFile',
-            'createFoldersBatch',
-            'folder',
-            'removeEmpty',
-          ].includes(entry.name),
-        );
+      return log.slice(renewalFailed).filter(entry => changing.includes(entry.name));
     },
   };
 }
@@ -428,6 +456,55 @@ for (const [name, kind] of Object.entries(kinds)) {
     for (const device of [a, b]) assert.equal(kind.items(device.data, 'm1')[0].songbookId, 'band');
     once(a, kind, 'b2', [a, b]);
   });
+
+  for (const [change, at, edit] of [
+    ['renamed a songbook', 'moveBatch', d => (d.songbooks.find(book => book.id === 'band').name = 'Band X')],
+    [
+      `made a new songbook with a new ${name}`,
+      'createFoldersBatch',
+      d => {
+        d.songbooks.push({id: 'ny', name: 'Ny'});
+        kind.add(d, 'a2', 'ny');
+      },
+    ],
+  ])
+    for (const answers of [1, 2, 3, 8])
+      for (const fired of [true, false])
+        test(`#171 3/22: a device that ${change} and wakes after the takeover, with ${answers} answers before the one to its renewal${fired ? '' : ', whose timer has not fired yet'}, changes nothing more in Dropbox and has the other device's new ${name} once when it comes back`, async t => {
+          t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+          const {a, b} = await devices(d => kind.add(d, 'm1'));
+          const w = wrap(a.files),
+            asleep = w.sleepAt(at);
+          a.change(edit);
+          const running = outcome(engine(a, w.files).run(true));
+          await asleep;
+          b.change(d => kind.add(d, 'b2'));
+          await waits(b, a);
+          // A device that sleeps runs no timers: on waking, its renewal may be due without being sent.
+          if (fired) t.mock.timers.tick(3 * minute);
+          else t.mock.timers.setTime(Date.now() + 3 * minute);
+          await settle();
+          const taken = await sync(b, a.files, {takeover: await offer(b, a)});
+          assert.equal(taken.failure, undefined);
+          assert.equal(taken.pending, false);
+          // A wakes, and the answer to its renewal comes after the answers to what it does next.
+          await w.wake({answers});
+          const {error} = await running;
+          assert.ok(error instanceof DeferredSync, String(error));
+          assert.deepEqual(w.changesAfterWake(), []);
+          for (const device of [a, b, a, b]) assert.equal((await sync(device, a.files)).failure, undefined);
+          for (const device of [a, b]) {
+            assert.equal(device.data.state.pending, false);
+            assert.deepEqual(device.data.state.conflicts, []);
+          }
+          once(a, kind, 'b2', [a, b]);
+          once(a, kind, 'm1', [a, b]);
+          if (at === 'moveBatch')
+            for (const device of [a, b]) assert.ok(device.data.songbooks.some(book => book.name === 'Band X'));
+          else once(a, kind, 'a2', [a, b], 'Ny');
+          assert.deepEqual(claims(a), []);
+          assert.equal(lock(a).owner, null);
+        });
 
   test(`#171 4: a renewal under way when a run with a moved ${name} ends holding the lock writes nothing more, and another device is offered the takeover`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});

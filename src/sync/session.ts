@@ -82,6 +82,9 @@ export class SyncSession {
   }
   async check() {
     if (this.interruption) throw this.interruption;
+    // A renewal under way or due is answered before the run goes on: a failed one stops it here (#171 4).
+    await this.fence?.fresh();
+    if (this.interruption) throw this.interruption;
     if (!this.valid()) throw new PausedSync();
     const latest = this.storage.status ? await this.storage.status() : await this.storage.snapshot(this.accountId);
     if (latest.journal.recoveryRequired && !this.manualRecovery)

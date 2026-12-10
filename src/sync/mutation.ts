@@ -26,9 +26,10 @@ function parse(text: string): Lock {
  * library and mutating its namespace. The same durable owner resumes after interruption,
  * through manifest commit. A run renews the lock about every minute, conditional on its own
  * revision; a failed renewal means another device has taken over, and the run stops at once
- * without changing Dropbox again (#171 4). Another device notes the lock's revision and when it
- * first saw it; unchanged for 3 minutes, Synkroniser offers to take it over, conditional on that
- * revision. The same holds for another device's unfinished first uploads seen with the lock free: unchanged
+ * without changing Dropbox again (#171 4). Every step of the run first waits for a renewal under way,
+ * and sends one that is due, so a device that wakes acts on nothing it read after it was taken over.
+ * Another device notes the lock's revision and when it first saw it; unchanged for 3 minutes,
+ * Synkroniser offers to take it over, conditional on that revision. The same holds for another device's unfinished first uploads seen with the lock free: unchanged
  * for 3 minutes, Synkroniser offers to place them, conditional on the lock held here and the claims as they
  * were offered. A run stops renewing when it ends, whenever a renewal's answer comes. Clocks on different
  * devices are never compared, and nothing is taken over by itself. Dropbox cannot cancel a delayed
@@ -44,6 +45,8 @@ export function mutationFence(
     revision: string | undefined,
     value: Lock | undefined,
     timer: ReturnType<typeof setTimeout> | undefined,
+    /** When the next renewal is due, by this device's clock. */
+    due = 0,
     renewing: Promise<void> | undefined,
     /** The lock is renewed while an operation runs, and never after it has ended. */
     renewal = false;
@@ -58,12 +61,25 @@ export function mutationFence(
   }
   function schedule() {
     if (timer !== undefined) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = undefined;
-      renewing = renew().finally(() => {
-        renewing = undefined;
-      });
-    }, renewInterval);
+    due = Date.now() + renewInterval;
+    timer = setTimeout(send, renewInterval);
+  }
+  function send() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    renewing = renew().finally(() => {
+      renewing = undefined;
+    });
+  }
+  /**
+   * Before each new step of the run: a renewal under way is answered first, and one that is due is sent
+   * now, also when its timer has not fired yet, as on a device that wakes. Nothing read or decided after
+   * the device was taken over is acted on (#171 4).
+   */
+  async function fresh() {
+    if (!held || !renewal) return;
+    if (!renewing && Date.now() >= due) send();
+    if (renewing) await renewing;
   }
   /**
    * Stops renewing when the operation ends; the lock stays as it is. A renewal already sent is not
@@ -256,5 +272,5 @@ export function mutationFence(
     if (result?.id === state.mutationFileId && result.rev) state.mutationRelease = {rev: result.rev, libraryRev};
     await hooks.save();
   }
-  return {acquire, release, stop, uploads};
+  return {acquire, fresh, release, stop, uploads};
 }

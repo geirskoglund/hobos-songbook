@@ -1105,6 +1105,8 @@ async function clearReceipts(s: SyncSession, merged: Manifest) {
 }
 
 async function recordFailure(s: SyncSession, error: unknown) {
+  // The run has ended: it renews no more, and recording its outcome waits for no renewal (#171 4).
+  s.fence.stop();
   delete s.state.error;
   s.state.pending = true;
   if (error instanceof DeferredSync) {
