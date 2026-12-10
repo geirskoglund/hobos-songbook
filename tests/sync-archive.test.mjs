@@ -278,13 +278,20 @@ test('archive: an unknown launch cannot replay or be overtaken before a late ser
   await assert.rejects(run(a));
   const b = stale(old);
   assert.equal(a.data.state.namespaceJob.submitted, true);
-  await assert.rejects(run(a), e => e.info?.action === 'check-move');
   await assert.rejects(run(b, a.files), e => e.reason === 'remote');
   assert.equal(launches, 1);
+  // #171 1: the folder still lies at its source, so the next run sends the archive move again, and the
+  // late first server effect changes nothing.
+  a.files.moveBatch = async entries => {
+    if (entries.some(e => e.archive)) launches++;
+    return move(entries);
+  };
+  await run(a);
+  assert.equal(launches, 2);
   await move(plan);
   await run(a);
   await run(b, a.files);
-  assert.equal(launches, 1);
+  assert.equal(launches, 2);
   assert.equal(manifest(a).books.old.archive.done, true);
   assert.equal(b.data.state.pending, false);
 });

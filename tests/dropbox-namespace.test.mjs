@@ -446,7 +446,8 @@ for (const status of [500, 408])
     f.change(d => {
       d.songs[0].songbookId = 'target';
     });
-    const generation = f.data.journal.generation;
+    const generation = f.data.journal.generation,
+      move = f.files.moveBatch;
     let launched = 0;
     await adapterTest(
       async url => {
@@ -467,13 +468,17 @@ for (const status of [500, 408])
         if (f.data.journal.generation !== generation) throw new DeferredSync('changed', 'new generation');
       },
     );
-    f.files.moveBatch = async () => {
+    // #171 1: the file still lies in its source book, so the next run checks that and sends the move again.
+    f.files.moveBatch = async entries => {
       launched++;
-      throw Error('Unexpected ID replay');
+      return move(entries);
     };
-    await assert.rejects(f.run(), error => error.info?.action === 'check-move');
+    await assert.rejects(f.run(), RetrySync);
+    assert.equal(f.data.state.namespaceJob, undefined);
     assert.equal(launched, 1);
-    assert.equal(f.data.state.pending, true);
+    await f.run();
+    assert.equal(launched, 2);
+    assert.equal(JSON.parse(f.entries.get('/.app/library.json').text).songs.one.songbookId, 'target');
   });
 
 test('#107: an import folder is deleted with its content only while its import is being removed', async () => {
