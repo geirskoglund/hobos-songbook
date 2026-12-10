@@ -3156,6 +3156,8 @@ test('#185: a publication Dropbox has not confirmed is finished by Synkroniser w
   await expect.poll(() => Boolean(mock.find(shared))).toBe(true);
   expect(setlistFiles(mock)).toHaveLength(1);
   await goSetlists(page);
+  // The message is gone once Synkroniser has finished what it was about.
+  await expect(page.locator('#setlists-status')).toHaveText('');
   await menu(page);
   await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Avpubliser', 'Slett']);
 });
