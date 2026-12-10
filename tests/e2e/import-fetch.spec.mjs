@@ -309,7 +309,7 @@ test('#130: a received setlist shows in Setlister with only Visning, and Duplise
   // F07: the setlist is in Setlister, in the import's songbook.
   await go(page, 'Setlister');
   const rows = page.locator('#setlist-list .row-choice');
-  await expect(rows).toHaveText(['Konsert2 sanger']);
+  await expect(rows).toHaveText(['KonsertStandard2 sanger']);
   // F08: the row menu has only Dupliser.
   await page.locator('#setlist-list .row-menu').click();
   await expect(page.getByRole('menuitem')).toHaveText(['Dupliser']);
@@ -328,7 +328,7 @@ test('#130: a received setlist shows in Setlister with only Visning, and Duplise
   await page.locator('#setlist-list .row-menu').click();
   await page.getByRole('menuitem', {name: 'Dupliser', exact: true}).click();
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toHaveText('Konsert (kopi)2 sanger');
+  await expect(rows.first()).toHaveText('Konsert (kopi)Standard2 sanger');
   await rows.first().click();
   await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Rediger');
   await page.locator('#back').click();

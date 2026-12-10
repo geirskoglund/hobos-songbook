@@ -1,7 +1,7 @@
 import type {songStorage} from '../storage/songs.ts';
 import type {Song} from '../core/song.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
-import {setlistName, setlistSongCount, type Setlist, type SetlistItem} from '../domain/setlist.ts';
+import {receivedSetlist, setlistName, setlistSongCount, type Setlist, type SetlistItem} from '../domain/setlist.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
 import {nameDialog} from './name-dialog.ts';
@@ -138,9 +138,9 @@ export function startSetlists(
       delete returnView.anchor;
     }
     selected = id;
-    // #119 F02: en tom setliste åpner i Rediger, også en som finnes fra før.
+    // #119 F02: en tom setliste åpner i Rediger, også en som finnes fra før. En mottatt har bare Visning.
     const setlist = items().find(item => item.id === id)!;
-    detail.show(setlist, !setlist.items.length);
+    detail.show(setlist, !setlist.items.length && !receivedSetlist(setlist));
     showPage('setlist');
     query('setlist-title').focus({preventScroll: true});
     window.scrollTo(0, 0);
@@ -208,9 +208,13 @@ export function startSetlists(
   /**
    * Radmenyen. Med Dropbox-konto har den Publiser på private setlister og Avpubliser på publiserte
    * (#128 F02), etter publiseringsstatusen enheten har lagret. Uten nett og mens en publisering
-   * pågår er valget deaktivert.
+   * pågår er valget deaktivert. En mottatt setliste har bare Dupliser (#128 F08).
    */
   async function openMenu(opener: HTMLButtonElement, item: Setlist) {
+    if (receivedSetlist(item)) {
+      contextMenu(opener, [{name: 'Dupliser', icon: 'dupliser', run: () => void duplicate(item)}], 'below');
+      return;
+    }
     if (opening) return;
     opening = true;
     let publication: {name: string; icon: string; run: () => void; disabled: boolean}[] = [];
