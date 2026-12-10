@@ -72,6 +72,7 @@ async function devices() {
       {id: 'rock', name: 'Rock'},
       {id: 'jazz', name: 'Jazz'},
       {id: 'pop', name: 'Pop'},
+      {id: 'folk', name: 'Folk'},
     );
   });
   await sync(a);
@@ -130,6 +131,9 @@ function onceIn(a, b, kind, name) {
   if (kind.field === 'songs') for (const device of [a, b]) assert.ok(device.data.personal.some(p => p.songId === 's1'));
 }
 
+/** The user moves the item to the book by hand. */
+const moveTo = (f, kind, name) => f.change(d => kind.items(d).forEach(item => (item.songbookId = bookId(f, name))));
+
 for (const [name, kind] of Object.entries(kinds)) {
   test(`#171 14: a ${name} B moved on through its own deletions of Band and Rock follows the target A stored first`, async () => {
     const {a, b} = await inBand(kind);
@@ -174,7 +178,7 @@ for (const [name, kind] of Object.entries(kinds)) {
 
   test(`#171 14: a ${name} each device moved by hand to Pop between its own deletions follows the target stored first for Pop`, async () => {
     const {a, b} = await inBand(kind);
-    const toPop = f => f.change(d => kind.items(d).forEach(item => (item.songbookId = bookId(f, 'Pop'))));
+    const toPop = f => moveTo(f, kind, 'Pop');
     // A deletes Band with Jazz as target, moves the item to Pop by hand, and deletes Pop with Rock as target.
     deleteBook(a, 'Band', 'Jazz');
     toPop(a);
@@ -189,6 +193,42 @@ for (const [name, kind] of Object.entries(kinds)) {
     await finishes(a);
     onceIn(a, b, kind, 'Rock');
   });
+
+  for (const [order, steps] of [
+    ['before', ['hand', 'Rock', 'Band']],
+    ['after', ['Band', 'hand', 'Rock']],
+  ])
+    test(`#171 14: a ${name} A moved by hand to Rock ${order} deleting Band, and then deleted Rock with Pop as target, stays in Pop where Dropbox has it`, async () => {
+      const {a, b} = await inBand(kind);
+      for (const step of steps)
+        if (step === 'hand') moveTo(a, kind, 'Rock');
+        else if (step === 'Rock') deleteBook(a, 'Rock', 'Pop');
+        else deleteBook(a, 'Band', 'Jazz');
+      await sync(a);
+      await sync(a);
+      deleteBook(b, 'Band', 'Rock');
+      deleteBook(b, 'Rock', 'Standard');
+      await finishes(b, a);
+      await finishes(a);
+      onceIn(a, b, kind, 'Pop');
+    });
+
+  for (const uploaded of [true, false])
+    test(`#171 14: a ${name} ${uploaded ? 'uploaded' : 'never uploaded'} that B moved by hand to Pop after two deletions, and then deleted Pop, ${uploaded ? 'stays where Dropbox has it' : 'follows the target stored first for Pop'}`, async () => {
+      const {a, b} = uploaded ? await inBand(kind) : await devices();
+      if (!uploaded) b.change(d => kind.add(d, bookId(b, 'Band')));
+      deleteBook(a, 'Band', 'Jazz');
+      deleteBook(a, 'Pop', 'Folk');
+      await sync(a);
+      await sync(a);
+      deleteBook(b, 'Band', 'Rock');
+      deleteBook(b, 'Rock', 'Standard');
+      moveTo(b, kind, 'Pop');
+      deleteBook(b, 'Pop', 'Standard');
+      await finishes(b, a);
+      await finishes(a);
+      onceIn(a, b, kind, uploaded ? 'Jazz' : 'Folk');
+    });
 
   test(`#171 15: two devices deleting Band with different targets, with a ${name} in it, keep the target stored first`, async () => {
     const {a, b} = await inBand(kind);

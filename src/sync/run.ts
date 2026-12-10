@@ -124,7 +124,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (named) await answerName(s, remote, base, named);
     await markDeletedHere(s, remote);
     confirmTrashed(s, remote);
-    await followStoredTargets(s, remote, manual);
+    await followStoredTargets(s, remote, base, manual);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, published, manual);
     awaitChoices(s, merged);
     await reservePaths(s, merged);
