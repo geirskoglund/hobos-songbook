@@ -752,3 +752,132 @@ test('#108: a song kept after its file left the source follows the import to the
   assert.equal(await read(f, `${base}/Viser/Beta.cho`), '{t: Beta}\nB igjen');
   assert.equal(imported(f).length, 2);
 });
+
+// #183: sanger og setlister som har mistet kilden, ligger i importmappen uten at noen har ansvaret.
+const setlistFile = JSON.stringify({version: 1, id: 'avsenderens', name: 'Øving', createdAt: 1, items: []});
+const receivedIn = f => f.data.setlists.filter(setlist => setlist.origin?.kind === 'external');
+/** Bandet in Band with a received setlist, then Slett import: the songs and the setlist stay in Band. */
+async function deletedImportInBand() {
+  const {f, source, alpha, beta} = await importInBand();
+  source.put('/Konserter/Øving.setlist', setlistFile);
+  await synkroniser(f);
+  const setlist = receivedIn(f)[0].id;
+  await removeImport(f.files, {id: 'bandet', ...bandet, songbookId: 'band'}, false);
+  await synkroniser(f);
+  assert.equal(await read(f, `${bandBase}/Alpha.cho`), '{t: Alpha}\nA');
+  assert.equal(await read(f, `${bandBase}/Konserter/Øving.setlist`), setlistFile);
+  return {f, source, alpha, beta, setlist};
+}
+/** The songs and the setlist stand in the target's Import folder with the same path, identity and adaptations. */
+async function inTarget(f, {alpha, beta, setlist}) {
+  assert.equal(await read(f, `${base}/Alpha.cho`), '{t: Alpha}\nA');
+  assert.equal(await read(f, `${base}/Viser/Beta.cho`), '{t: Beta}\nB');
+  assert.equal(await read(f, `${base}/Konserter/Øving.setlist`), setlistFile);
+  assert.equal(f.entries.get('/songbooks/band'), undefined);
+  const library = await libraryOf(f);
+  assert.equal(library.books.band.archive?.done, true);
+  assert.equal(library.songs[alpha].path, `${base}/Alpha.cho`);
+  assert.equal(library.songs[beta].path, `${base}/Viser/Beta.cho`);
+  assert.equal(library.setlists[setlist].path, `${base}/Konserter/Øving.setlist`);
+  assert.equal(byTitle(f, 'Alpha').id, alpha);
+  assert.equal(byTitle(f, 'Alpha').songbookId, 'standard');
+  assert.equal(byTitle(f, 'Beta').id, beta);
+  assert.deepEqual(
+    receivedIn(f).map(item => [item.id, item.songbookId]),
+    [[setlist, 'standard']],
+  );
+  assert.equal(f.data.personal.find(p => p.songId === alpha).capo, 3);
+  assert.equal(JSON.parse(await read(f, `/.app/songs/${alpha}.json`)).data.capo, 3);
+  assert.equal(imported(f).length, 2);
+}
+
+test('#183: after Slett import, Slett sangbok with a target finishes Synkroniser and archives the book', async () => {
+  const ids = await deletedImportInBand(),
+    {f} = ids;
+  deleteBand(f);
+  let state = await synkroniser(f);
+  if (state.pending) state = await synkroniser(f);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  await inTarget(f, ids);
+  // A new import with the same name in the target takes them over (#107).
+  await register(f, {igjen: {...bandet}});
+  ids.source.put('/Gamma.cho', '{t: Gamma}\nG');
+  await synkroniser(f);
+  assert.equal(byTitle(f, 'Alpha').id, ids.alpha);
+  assert.equal(byTitle(f, 'Alpha').origin.sourceId, 'igjen');
+  assert.equal(receivedIn(f)[0].origin.sourceId, 'igjen');
+  assert.equal(f.data.state.sharedImports.status.igjen.failed, undefined);
+});
+
+test('#183: an automatic sync moves the files of a deleted import; they do not hold the archiving back', async () => {
+  const ids = await deletedImportInBand(),
+    {f} = ids;
+  deleteBand(f);
+  for (let attempt = 0; attempt < 3; attempt++)
+    try {
+      const automatic = await f.run(false);
+      assert.equal(automatic.failure, undefined);
+      if (!automatic.pending) break;
+    } catch (error) {
+      if (!(error instanceof RetrySync) || attempt === 2) throw error;
+    }
+  await inTarget(f, ids);
+});
+
+/** Alfa and Beta fetched into Standard; Alfa is then gone from the source and kept (F12). */
+async function keptAlfa() {
+  const f = fixture();
+  await f.run();
+  const source = sharedFolder(f);
+  source.put('/Alfa.cho', '{t: Alfa}\nA');
+  source.put('/Beta.cho', '{t: Beta}\nB');
+  await register(f, {bandet: {...bandet}});
+  await f.run();
+  const alfa = byTitle(f, 'Alfa').id,
+    beta = byTitle(f, 'Beta').id;
+  source.remove('/Alfa.cho');
+  await synkroniser(f);
+  assert.equal(await read(f, `${base}/Alfa.cho`), '{t: Alfa}\nA');
+  assert.equal(byTitle(f, 'Alfa').id, alfa);
+  return {f, source, alfa, beta};
+}
+/** The source's file has the name: Beta's copy is there, and the kept Alfa is gone. */
+async function sourceWins(f, {alfa, beta}) {
+  for (let i = 0; i < 2; i++) {
+    const state = await synkroniser(f);
+    assert.equal(state.failure, undefined);
+    assert.equal(f.data.state.sharedImports.status.bandet.failed, undefined);
+    assert.equal(await read(f, `${base}/Alfa.cho`), '{t: Beta}\nB');
+    assert.equal(await read(f, `${base}/Beta.cho`), undefined);
+    assert.equal(byTitle(f, 'Beta').id, beta);
+    assert.equal(byTitle(f, 'Alfa'), undefined);
+    assert.deepEqual(
+      imported(f).map(song => song.id),
+      [beta],
+    );
+    const library = await libraryOf(f);
+    assert.equal(library.songs[alfa], undefined);
+    assert.ok(library.deletedSongs[alfa]);
+    assert.equal(library.songs[beta].path, `${base}/Alfa.cho`);
+    const copies = [...f.entries.values()].filter(entry => !entry.folder && entry.path.endsWith('.cho'));
+    assert.deepEqual(
+      copies.map(entry => entry.path),
+      [`${base}/Alfa.cho`],
+    );
+  }
+}
+
+test('#183: when the source gives a file the name of a kept song, the source file gets the name', async () => {
+  const ids = await keptAlfa();
+  ids.source.move('/Beta.cho', '/Alfa.cho');
+  await sourceWins(ids.f, ids);
+});
+
+test('#183: the same when the kept song was moved by hand and the import moves it back', async () => {
+  const ids = await keptAlfa(),
+    {f} = ids;
+  await f.files.move(`${base}/Alfa.cho`, '/Songbooks/Standard/Private/Alfa.cho');
+  ids.source.move('/Beta.cho', '/Alfa.cho');
+  await sourceWins(f, ids);
+});
