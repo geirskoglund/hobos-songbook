@@ -170,10 +170,14 @@ export async function executePublication(
         )
       )
         continue;
-      // A local change not yet uploaded is moved only when the file in Dropbox has it, or is as the base.
+      // A local change to the file not yet uploaded is moved only when the file in Dropbox has it, or is
+      // as the base. Only the file counts, not what only songs have beside it: a file whose text is the
+      // base's is unchanged, and otherwise the kind compares its content.
       const basis = kind.bases(s.state)[id] as never,
         local = item.local;
-      if (local && (!basis || (!kind.plan.unchanged(s, local, link, basis) && entry.rev !== kind.plan.rev(basis)))) {
+      const changed = (base: never) =>
+        kind.plan.text(local!) !== kind.plan.baseText(base, id) && !kind.plan.unchanged(s, local!, link, base);
+      if (local && (!basis || (changed(basis) && entry.rev !== kind.plan.rev(basis)))) {
         let current: FileValue | null;
         try {
           current = await s.read(entry.id);
