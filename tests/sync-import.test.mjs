@@ -729,3 +729,26 @@ test('#108: renaming the songbook needs no change to the import; it is fetched t
   assert.equal(await read(f, '/Songbooks/Gruppa/Import/Bandet/Gamma.cho'), '{t: Gamma}\nG');
   assert.equal(f.data.state.sharedImports.status.bandet.failed, undefined);
 });
+
+test('#108: a song kept after its file left the source follows the import to the target too', async () => {
+  const {f, source, beta} = await importInBand();
+  // F12: Beta is gone from the source; its copy and song stay.
+  source.remove('/Viser/Beta.cho');
+  await synkroniser(f);
+  assert.equal(await read(f, `${bandBase}/Viser/Beta.cho`), '{t: Beta}\nB');
+  deleteBand(f);
+  const state = await synkroniser(f);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  assert.equal(await read(f, `${base}/Viser/Beta.cho`), '{t: Beta}\nB');
+  assert.equal(await read(f, `${bandBase}/Viser/Beta.cho`), undefined);
+  assert.equal((await libraryOf(f)).books.band.archive?.done, true);
+  assert.equal(byTitle(f, 'Beta').id, beta);
+  assert.equal((await libraryOf(f)).songs[beta].path, `${base}/Viser/Beta.cho`);
+  // Back in the source, it is still the same song, at the new place.
+  source.put('/Viser/Beta.cho', '{t: Beta}\nB igjen', 'src:tilbake');
+  await synkroniser(f);
+  assert.equal(byTitle(f, 'Beta').id, beta);
+  assert.equal(await read(f, `${base}/Viser/Beta.cho`), '{t: Beta}\nB igjen');
+  assert.equal(imported(f).length, 2);
+});

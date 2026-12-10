@@ -371,12 +371,15 @@ async function copyFiles(s: SyncSession, works: ImportWork[]) {
   });
 }
 
-/** Moves copies whose file has a new name or folder in the source (#101 F13). */
+/**
+ * Moves copies whose file has a new name or folder in the source (#101 F13), and every copy, also one
+ * kept after its file left the source, to a new songbook's import folder (#108).
+ */
 async function moveCopies(s: SyncSession, work: ImportWork) {
   const next = work.next!,
     moves: MoveEntry[] = [];
   for (const [id, file] of Object.entries(next.files)) {
-    const own = !file.gone && file.own && s.index.find(file.own.id),
+    const own = file.own && s.index.find(file.own.id),
       target = work.base + file.path;
     if (own && !own.folder && own.id && pathKey(own.path) !== pathKey(target))
       moves.push({key: `import:${id}`, from: own.id, to: target, fileId: own.id});
