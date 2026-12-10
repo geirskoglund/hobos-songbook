@@ -353,7 +353,8 @@ export async function discover(s: SyncSession, remote: Manifest, published: Publ
 /**
  * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). Sangene og
  * setlistene enhetens egen sletting flyttet, og som ennå står i enhetens eget mål, flyttes dit,
- * også de som aldri er lastet opp. Annet innhold i boken røres ikke. Det skjer én gang per sletting;
+ * også de som aldri er lastet opp, og de enhetens egne senere slettinger har flyttet videre (#171 3).
+ * Annet innhold i boken røres ikke. Det skjer én gang per sletting;
  * senere flyttinger er brukerens egne. Har enheten selv slettet målboken, følges dens egen sletting
  * videre. Er målboken ny for enheten, tar enheten flyttingen inn når Synkroniser har hentet boken.
  * Gjelder sanger og setlister likt.
@@ -379,7 +380,17 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, man
   // device has that book. An item in a book the device does not have is placed in another book when
   // the app reads it: the run follows the target, and the device takes the move in when Synkroniser has
   // fetched the book.
-  const moves = new Map<string, {from: string; to: string; store: boolean}>();
+  // The books the item can stand in after this device's deletion moved it to `book`: that book, and the
+  // books its own later deletions moved it on to, as long as each of them moved the item (#171 3).
+  const onward = (kind: FileKind, itemId: string, book: string) => {
+    const books = [book];
+    for (let next = own[book]; next?.target && next.moved?.[kind.field].includes(itemId); next = own[next.target]) {
+      if (books.includes(next.target)) break;
+      books.push(next.target);
+    }
+    return books;
+  };
+  const moves = new Map<string, {from: string[]; to: string; store: boolean}>();
   for (const [id, book] of Object.entries(own)) {
     if (followed.has(id) || !library.books[id]?.deleted) continue;
     const to = target(id),
@@ -387,14 +398,21 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, man
     if (store) followed.add(id);
     if (!book.target || !book.moved || !to || to === book.target) continue;
     for (const kind of fileKinds)
-      for (const itemId of book.moved[kind.field]) moves.set(kind.itemKey(itemId), {from: book.target, to, store});
+      for (const itemId of book.moved[kind.field]) {
+        const key = kind.itemKey(itemId),
+          from = onward(kind, itemId, book.target);
+        // The deletion that moved the item first, and covers the longest chain, decides.
+        if ((moves.get(key)?.from.length ?? 0) < from.length) moves.set(key, {from, to, store});
+      }
   }
   const changes = Object.fromEntries(
     fileKinds.map(kind => [
       kind.field,
       kind.items(s.snapshot).flatMap(item => {
         const move = moves.get(kind.itemKey(item.id));
-        return move && item.songbookId === move.from ? [{item: {...item, songbookId: move.to}, store: move.store}] : [];
+        return move && move.from.includes(item.songbookId)
+          ? [{item: {...item, songbookId: move.to}, store: move.store}]
+          : [];
       }),
     ]),
   ) as Record<FileKind['field'], {item: {id: string; songbookId: string}; store: boolean}[]>;
