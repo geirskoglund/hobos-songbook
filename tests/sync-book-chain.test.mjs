@@ -172,6 +172,24 @@ for (const [name, kind] of Object.entries(kinds)) {
     onceIn(a, b, kind, 'Jazz');
   });
 
+  test(`#171 14: a ${name} each device moved by hand to Pop between its own deletions follows the target stored first for Pop`, async () => {
+    const {a, b} = await inBand(kind);
+    const toPop = f => f.change(d => kind.items(d).forEach(item => (item.songbookId = bookId(f, 'Pop'))));
+    // A deletes Band with Jazz as target, moves the item to Pop by hand, and deletes Pop with Rock as target.
+    deleteBook(a, 'Band', 'Jazz');
+    toPop(a);
+    deleteBook(a, 'Pop', 'Rock');
+    await sync(a);
+    await sync(a);
+    // B does the same with Rock and Standard as targets: its last deletion moved the item, and decides.
+    deleteBook(b, 'Band', 'Rock');
+    toPop(b);
+    deleteBook(b, 'Pop', 'Standard');
+    await finishes(b, a);
+    await finishes(a);
+    onceIn(a, b, kind, 'Rock');
+  });
+
   test(`#171 15: two devices deleting Band with different targets, with a ${name} in it, keep the target stored first`, async () => {
     const {a, b} = await inBand(kind);
     await deletedOnA(a);

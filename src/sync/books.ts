@@ -390,7 +390,7 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, man
     }
     return books;
   };
-  const moves = new Map<string, {from: string[]; to: string; store: boolean}>();
+  const moves = new Map<string, {from: string[]; to: string; store: boolean}[]>();
   for (const [id, book] of Object.entries(own)) {
     if (followed.has(id) || !library.books[id]?.deleted) continue;
     const to = target(id),
@@ -399,20 +399,24 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, man
     if (!book.target || !book.moved || !to || to === book.target) continue;
     for (const kind of fileKinds)
       for (const itemId of book.moved[kind.field]) {
-        const key = kind.itemKey(itemId),
-          from = onward(kind, itemId, book.target);
-        // The deletion that moved the item first, and covers the longest chain, decides.
-        if ((moves.get(key)?.from.length ?? 0) < from.length) moves.set(key, {from, to, store});
+        const key = kind.itemKey(itemId);
+        moves.set(key, [...(moves.get(key) ?? []), {from: onward(kind, itemId, book.target), to, store}]);
       }
   }
   const changes = Object.fromEntries(
     fileKinds.map(kind => [
       kind.field,
       kind.items(s.snapshot).flatMap(item => {
-        const move = moves.get(kind.itemKey(item.id));
-        return move && move.from.includes(item.songbookId)
-          ? [{item: {...item, songbookId: move.to}, store: move.store}]
-          : [];
+        // Of the deletions that brought the item where it stands, the one that moved it first, with the
+        // longest chain, decides; of equal chains, the last.
+        const move = moves
+          .get(kind.itemKey(item.id))
+          ?.filter(move => move.from.includes(item.songbookId))
+          .reduce<{from: string[]; to: string; store: boolean} | undefined>(
+            (best, move) => (best && best.from.length > move.from.length ? best : move),
+            undefined,
+          );
+        return move ? [{item: {...item, songbookId: move.to}, store: move.store}] : [];
       }),
     ]),
   ) as Record<FileKind['field'], {item: {id: string; songbookId: string}; store: boolean}[]>;
