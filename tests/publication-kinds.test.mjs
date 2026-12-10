@@ -306,3 +306,15 @@ test('#129 (#159): after Utfør, moved songs only in Dropbox show title, key and
   assert.deepEqual(shown(withdrawn.view), alfa(false));
   assert.deepEqual(shown(publicationView(await b.storage.snapshot())), alfa(false));
 });
+
+test('#129: a song with personal changes not yet uploaded is moved as before when its file has changed in Dropbox', async () => {
+  const f = fixture();
+  await f.run();
+  const link = f.data.state.manifest.songs.one,
+    file = physical(f, link.fileId);
+  await f.files.write(file.path, '{t: Endret i Dropbox}\nNy tekst', file.rev);
+  f.change(d => (d.personal[0].capo = 5));
+  const result = await engine(f).executePublication([{id: 'one', published: true}]);
+  assert.deepEqual(result.completed, ['one'], result.message);
+  assert.equal(physical(f, link.fileId).path, '/Songbooks/Standard/Shared/en.cho');
+});
