@@ -12,7 +12,7 @@ import type {
   UploadResult,
   DeleteEntry,
 } from '../core/sync-model.ts';
-import type {SyncState} from './state.ts';
+import type {SyncState, UploadClaim} from './state.ts';
 import {fileKind, fileKinds} from './kinds.ts';
 
 /** New user-visible files commit first to an app-owned, never-reused path.
@@ -30,6 +30,11 @@ export function creationQueue(
 ) {
   const jobs = (state.uploads ??= {});
   const inspect = (path: string) => (files.inspectFile ?? files.read)(path);
+  /** A placement of another device's first upload (#171 4) is no upload of this device's own. */
+  const adoptKey = (operationId: string) => `adopt:${operationId}`;
+  const record = (job: UploadJob, value: FileValue) => {
+    if (!job.key.startsWith(adoptKey(''))) hooks.record(job, value);
+  };
   async function metadata(): Promise<(path: string) => Promise<RemoteEntry | null>> {
     await hooks.check();
     if (files.metadataSnapshot) {
@@ -44,7 +49,7 @@ export function creationQueue(
     // cleanup uses ID/path/rev alone, independent of file size or decodability.
     const receipt = job.creation?.file ?? (await inspect(entry.id!));
     await hooks.check();
-    if (receipt) hooks.record(job, {...receipt, path: entry.path});
+    if (receipt) record(job, {...receipt, path: entry.path});
   }
   const isNew = (job: UploadJob) => job.rev === null && (job.kind === 'content' || job.kind === 'original');
   // The reservation of the file's own kind follows the path (#177).
@@ -206,7 +211,7 @@ export function creationQueue(
         if (pathKey(path) !== pathKey(entry.to)) {
           job.value = job.creation.file;
           job.status = 'done';
-          hooks.record(job, job.creation.file);
+          record(job, job.creation.file);
           changed = true;
         }
         if (result.value.rev && result.value.rev !== job.creation.file.rev) {
@@ -217,7 +222,7 @@ export function creationQueue(
             const receipt = {...job.creation.file, ...(current ? {path: current.path} : {})};
             job.value = receipt;
             job.status = 'done';
-            hooks.record(job, receipt);
+            record(job, receipt);
             changed = true;
           }
         }
@@ -230,7 +235,7 @@ export function creationQueue(
           if (pathKey(receipt.path) !== pathKey(entry.to)) {
             job.value = receipt;
             job.status = 'done';
-            hooks.record(job, receipt);
+            record(job, receipt);
             changed = true;
           }
         } else job.creation.failure = result.failure;
@@ -382,7 +387,7 @@ export function creationQueue(
     if (result && 'value' in result) {
       old.value = result.value;
       old.status = 'done';
-      hooks.record(old, result.value);
+      record(old, result.value);
       await hooks.save();
     }
     throw new RetrySync();
@@ -448,6 +453,56 @@ export function creationQueue(
   async function discard(field: UploadJob['field'], songId: string, role?: 'original') {
     return (await discardMany(field, [songId], role)).has(songId);
   }
+  /**
+   * Places the first uploads of a device whose lock this device took over (#171 4). A file still in
+   * staging is moved where its claim says, in the songbook folder with the claim's folder ID, as this
+   * device's own placement: moved, never copied, so a late move by its owner finds nothing to move. A file
+   * elsewhere or gone is left. The answer is the staging paths of the placements done.
+   */
+  async function adopt(claims: UploadClaim[]) {
+    const group = Object.values(jobs).filter(job => job.key.startsWith(adoptKey('')));
+    const inspectMeta = claims.length ? await metadata() : undefined;
+    for (const claim of claims) {
+      if (jobs[adoptKey(claim.operationId)]) continue;
+      await hooks.check();
+      const staged = await files.read(claim.stagePath);
+      await hooks.check();
+      if (staged?.id !== claim.fileId) continue;
+      const root = await inspectMeta!(claim.book.folderId!),
+        parent = root?.folder
+          ? await inspectMeta!(`${root.path}/${claim.role === 'content' ? 'Private' : 'Originals'}`)
+          : null;
+      if (!parent?.folder || !parent.id) continue;
+      const path = `${parent.path}/${claim.target.split('/').at(-1)}`;
+      const job: UploadJob = (jobs[adoptKey(claim.operationId)] = {
+        key: adoptKey(claim.operationId),
+        field: claim.field,
+        kind: claim.role,
+        songId: claim.song.id,
+        path,
+        text: staged.text,
+        rev: null,
+        status: 'planned',
+        link: claim.song,
+        creation: {
+          path: claim.stagePath,
+          basePath: path,
+          number: 1,
+          file: staged,
+          folderId: parent.id,
+          book: {...claim.book, path: root!.path},
+        },
+      });
+      choose(job);
+      group.push(job);
+    }
+    for (const job of group) if (job.creation?.collision) choose(job, true);
+    await hooks.save();
+    if (group.length) await place(group);
+    for (const job of group) delete jobs[job.key];
+    await hooks.save();
+    return group.map(job => job.creation!.path);
+  }
   async function sweep() {
     if (!state.abandoned?.length) return;
     const inspectMeta = await metadata();
@@ -471,5 +526,5 @@ export function creationQueue(
     }
     state.abandoned = keep;
   }
-  return {prepare, request, ready, accept, recover, resume, place, replace, discard, discardMany, sweep, isNew};
+  return {prepare, request, ready, accept, recover, resume, place, replace, discard, discardMany, sweep, isNew, adopt};
 }

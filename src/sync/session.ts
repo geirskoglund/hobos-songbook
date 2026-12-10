@@ -202,7 +202,15 @@ export class SyncSession {
         ]);
       },
     };
-    this.fence = mutationFence(rawFiles, this.state, {check, save});
+    this.fence?.stop();
+    this.fence = mutationFence(rawFiles, this.state, {
+      check,
+      save,
+      // A failed renewal stops the run at its next step (#171 4).
+      interrupt: error => {
+        this.interruption ??= error;
+      },
+    });
     this.uploads = uploadQueue(this.files, this.state, {
       check,
       save,

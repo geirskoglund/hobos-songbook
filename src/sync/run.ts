@@ -73,7 +73,7 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 7. Fullfør arkivering og navneendringer, og skriv kvitteringene for flyttingen til Deleted sammen med
  *    dem.
  */
-export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
+export async function run(s: SyncSession, manual: boolean, resolution?: Resolution, takeover?: string) {
   // The answer about content in a deleted songbook (#170), about a songbook with two names (#171 2), or a
   // song conflict choice. The answers about songbooks are given at Synkroniser and are processed as
   // Synkroniser.
@@ -110,6 +110,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       cleanState &&
       manual &&
       !resolution &&
+      !takeover &&
       !hasLocalWork(s) &&
       s.state.remote &&
       !s.state.conflicts.length &&
@@ -117,7 +118,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       (await confirmUnchanged(s, library))
     )
       return s.state;
-    const {manifestFile, remote, base, published} = await readRemoteLibrary(s, manual);
+    const {manifestFile, remote, base, published} = await readRemoteLibrary(s, manual, takeover);
     holdFirstJoinMatches(s);
     // The answer sees where the files lie now: inspectRemovals has run.
     if (answer) await answerChoice(s, remote, answer);
@@ -308,21 +309,40 @@ async function confirmUnchanged(s: SyncSession, library: Manifest) {
  * Tar den delte låsen og leser biblioteket i Dropbox. Svarer med bibliotekfilen, det fjerne
  * biblioteket etter sletting og kobling av identiteter, flettegrunnlaget og ID-ene som var publisert.
  */
-async function readRemoteLibrary(s: SyncSession, manual: boolean) {
+async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: string) {
   // Taken straight from our own release, the lock proves no device has changed the namespace
   // since this run's index refresh: the index is still current and needs no second listing.
-  if (!((await s.fence.acquire()) && s.indexFresh)) await s.step(() => s.index.refresh());
+  if (!((await s.fence.acquire(takeover)) && s.indexFresh)) await s.step(() => s.index.refresh());
   // A current index names the library's rev; the stored copy at that rev needs no download.
   const manifestFile = await s.read(libraryPath);
   if (manifestFile)
     s.state.library = {id: manifestFile.id, rev: manifestFile.rev, value: parseManifest(manifestFile.text)};
   if (!manifestFile && s.state.library)
     throw new SyncFailure({code: failureCodes.manifest, stage: 'sync.manifest'}, 'Kjent bibliotekmetadata mangler.');
+  // Another device took over this device's lock (#171 4): its unfinished jobs and claims are discarded
+  // rather than continued. Local data stays, and everything is planned again from Dropbox as it is now.
+  if (s.state.mutationLost) {
+    delete s.state.namespaceJob;
+    delete s.state.placement;
+    await s.save();
+    await s.uploads.forsake();
+    delete s.state.mutationLost;
+    await s.save();
+  }
   await s.namespace.recover();
   const remote = manifestFile ? parseManifest(manifestFile.text) : emptyManifest();
   const published = structuredClone(remote);
   s.uploads.observeManifest(published);
   s.claims = Object.values((await s.uploads.claims()).entries).filter(claim => !claimReady(claim, published));
+  // The first uploads of the device whose lock was taken over (#171 4), by the owner in the claim: a file
+  // in staging is placed where the claim says and taken in as a new file; the claim goes either way.
+  const abandoned = s.state.mutationTakenFrom,
+    forgotten = await s.uploads.adopt(abandoned ? s.claims.filter(claim => claim.owner === abandoned) : []);
+  s.claims = s.claims.filter(claim => !forgotten.has(claim.stagePath));
+  if (abandoned) {
+    delete s.state.mutationTakenFrom;
+    await s.save();
+  }
   // A confirmed folder is a real component basis even before the first
   // manifest commit. Capture it before fresh remote bindings/names replace it.
   // For every file kind, the files this device has written or taken in, and the links the library

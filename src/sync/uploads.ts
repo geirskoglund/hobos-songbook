@@ -2,10 +2,10 @@ import {RetrySync, SyncFailure, failureCodes} from '../core/failure.ts';
 import {checkSize, maxBatchAppendBytes, textBytes, SkippedFile} from '../core/limits.ts';
 import {same} from './model.ts';
 import type {FileValue, RemoteFiles, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
-import {type SyncState, emptyManifest, type Manifest} from './state.ts';
+import {type SyncState, emptyManifest, type Manifest, type UploadClaim} from './state.ts';
 import {creationQueue} from './creations.ts';
 import {uploadBridge, claimReady} from './bridge.ts';
-import {fileKind, namedKind, songKind, type FileKind} from './kinds.ts';
+import {fileKind, fileKinds, namedKind, songKind, type FileKind} from './kinds.ts';
 
 const batchSize = 100,
   sessionLifetime = 7 * 24 * 60 * 60 * 1000;
@@ -282,6 +282,32 @@ export function uploadQueue(
     await bridge.release(Object.values(journal).filter(job => job.field === field && released.has(job.songId)));
     return released;
   }
+  /**
+   * Another device took over this device's lock (#171 4): its own unfinished first uploads, of every file
+   * kind, are discarded with their staged files and claims rather than continued, as when a song is joined
+   * elsewhere. A file already placed is kept as its receipt.
+   */
+  async function forsake() {
+    for (const kind of fileKinds) {
+      const ids = new Set(
+        Object.values(journal)
+          .filter(job => job.field === kind.field && job.creation && !job.creation.discarded)
+          .map(job => job.songId),
+      );
+      if (ids.size) await discardMany(kind.field, [...ids]);
+    }
+  }
+  /**
+   * The first uploads of a device whose lock this device took over (#171 4), and any such placement an
+   * earlier run left: a file still in staging is placed where its claim says. The claims are removed
+   * either way; the answer is their staging paths.
+   */
+  async function adopt(claims: UploadClaim[]) {
+    const placed = await creations.adopt(claims),
+      paths = new Set([...claims.map(claim => claim.stagePath), ...placed]);
+    if (paths.size) await bridge.forget(paths);
+    return paths;
+  }
   async function discard(field: FileKind['field'], id: string) {
     return (await discardMany(field, [id])).has(id);
   }
@@ -300,6 +326,8 @@ export function uploadQueue(
     discard,
     discardMany,
     discardOriginal,
+    forsake,
+    adopt,
     claims: bridge.load,
     observeManifest: (manifest: Manifest) => {
       published = manifest;

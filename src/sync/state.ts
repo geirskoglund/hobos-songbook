@@ -223,6 +223,14 @@ export interface SyncState {
   mutationPending?: boolean;
   /** The lock file as this device released it. While its rev is current, nobody has taken the lock since. */
   mutationRelease?: {rev: string; libraryRev: string | null};
+  /** This device has written the lock with itself as owner and not released it (#171 4). */
+  mutationHeld?: boolean;
+  /** The lock was held here and has another owner now: own unfinished work is discarded before the plan. */
+  mutationLost?: boolean;
+  /** Another device's lock as this device first saw it, by its own clock: unchanged for 3 minutes, its owner is gone. */
+  mutationSeen?: {rev: string; since: number};
+  /** The owner of the lock this device took over, whose first uploads are completed or discarded. */
+  mutationTakenFrom?: string;
   movedSongs?: Record<string, SongLink>;
   movedSetlists?: Record<string, SetlistLink>;
   movedPublications?: Record<string, SongLink>;
@@ -287,6 +295,8 @@ export interface UploadClaim {
   target: string;
   fileId: string;
   rev: string;
+  /** The lock owner of the device that uploads the file (#171 4). Older code wrote claims without one. */
+  owner?: string;
 }
 export interface UploadIndex {
   version: 1;
