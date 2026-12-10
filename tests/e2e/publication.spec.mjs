@@ -285,10 +285,7 @@ test('AK39-01–03: shared components, paginated refresh, scoped selection, mixe
   expect(mock.find('/Songbooks/Standard/Private/withdraw.cho')).toBeTruthy();
   expect(mock.calls.some(call => call.endpoint.includes('/sharing/'))).toBe(false);
   await page.screenshot({path: 'work/publication/etter-utfør-1440.png'});
-  // #159: the moved songs only in Dropbox show their file names after «Utfør», so the expectation that
-  // Alfa is listed as «Alfa, G, 3/4» and can be chosen here is taken out until #159 is fixed. A song on
-  // the device shows the selection instead.
-  const next = root.getByRole('button', {name: 'Sang 00, G, 3/4'});
+  const next = root.getByRole('button', {name: 'Alfa, G, 3/4'});
   await next.click();
   await expect(selected).toHaveText('0 valgt for publisering · 1 for avpublisering');
   await next.click();
