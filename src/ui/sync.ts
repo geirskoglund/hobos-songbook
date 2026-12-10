@@ -287,14 +287,17 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
               ? `Sangen "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
               : conflict.kind === 'setlist'
                 ? `Setlisten "${conflict.name}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
-                : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`;
+                : conflict.kind === 'book-name'
+                  ? `Sangboken "${conflict.name}" heter "${conflict.remote}" i Dropbox og "${conflict.local}" her lokalt. Hvilket navn skal gjelde?`
+                  : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`;
           const finish = (choice: 'local' | 'dropbox' | 'copy' | null) => {
             lifecycle.close();
             resolve(choice);
           };
           const actions: DialogAction[] = [
             {id: 'local', label: 'Lokal versjon', run: () => finish('local')},
-            // A setlist conflict is built as the personal one: two buttons, Dropbox the primary.
+            // A setlist conflict and a songbook with two names (#171 2) are built as the personal one: two
+            // buttons, Dropbox the primary.
             {id: 'dropbox', label: 'Dropbox', primary: conflict.kind !== 'content', run: () => finish('dropbox')},
           ];
           if (conflict.kind === 'content')

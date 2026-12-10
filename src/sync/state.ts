@@ -103,24 +103,42 @@ export interface DeletedBookConflict {
   songs: string[];
   setlists: string[];
 }
-export type Conflict = SongConflict | SetlistConflict | DeletedBookConflict;
+/**
+ * En sangbok som har fått ett navn på enheten og et annet i Dropbox siden sist de var enige (#171 2).
+ * Til brukeren har valgt, gjelder Dropbox-navnet i biblioteket, og navnet på enheten står urørt.
+ */
+export interface BookNameConflict {
+  kind: 'book-name';
+  /** Sky-ID-en til sangboken. */
+  songbookId: string;
+  /** Navnet enheten og Dropbox sist var enige om. */
+  name: string;
+  local: string;
+  remote: string;
+}
+export type Conflict = SongConflict | SetlistConflict | DeletedBookConflict | BookNameConflict;
 /**
  * Brukerens valg i en konfliktdialog, gitt til kjøringen. For innhold i en slettet sangbok (#170) er
  * valget sletting eller en sangbok (lokal ID).
  */
 export type Resolution =
-  SongDecision | SetlistDecision | {conflict: DeletedBookConflict; choice: 'delete' | {songbookId: string}};
+  | SongDecision
+  | SetlistDecision
+  | {conflict: DeletedBookConflict; choice: 'delete' | {songbookId: string}}
+  | BookNameDecision;
+/** Valget for en sangbok med to navn (#171 2): navnet på enheten eller navnet i Dropbox. */
+export type BookNameDecision = {conflict: BookNameConflict; choice: 'local' | 'dropbox'};
 /** Valget for en sang, lagret i `decisions` til det er utført. */
 export type SongDecision = {conflict: SongConflict; choice: 'local' | 'dropbox' | 'copy'};
 /** Valget for en setliste (#134), lagret i `decisions` under `<id>:setlist` til det er utført. */
 export type SetlistDecision = {conflict: SetlistConflict; choice: 'local' | 'dropbox'};
 /**
  * Konflikten kontrolleren åpner en dialog for: den første i listen, sang eller setliste (#134). Posten
- * for innhold i en slettet sangbok står bak de andre konfliktene, og spørsmålet stilles bare etter
- * Synkroniser (`manual`, #170).
+ * for innhold i en slettet sangbok står bak de andre konfliktene. Den og en sangbok med to navn
+ * (#171 2) spørres bare om etter Synkroniser (`manual`, #170).
  */
 export const offeredConflict = (conflicts: Conflict[], manual = false) =>
-  conflicts.find(conflict => conflict.kind !== 'deleted-book' || manual);
+  conflicts.find(conflict => (conflict.kind !== 'deleted-book' && conflict.kind !== 'book-name') || manual);
 /** Konfliktlisten med nye sang- eller setlistekonflikter foran postene for slettede sangbøker (#170). */
 export const withConflicts = (conflicts: Conflict[], added: Conflict[]) => [
   ...conflicts.filter(conflict => conflict.kind !== 'deleted-book'),

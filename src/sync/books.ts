@@ -1,6 +1,6 @@
 import {songbookName} from '../domain/songbook.ts';
 import type {BookLink, MoveEntry, FolderEntry} from '../core/sync-model.ts';
-import type {Manifest} from './state.ts';
+import type {BookNameDecision, Manifest} from './state.ts';
 import {failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {maxFileBytes} from '../core/limits.ts';
@@ -69,6 +69,29 @@ export async function refreshBookNames(s: SyncSession, remote: Manifest) {
     s.state.folders[book.id] = {...book};
     await s.save();
   }
+}
+/**
+ * Svaret på en sangbok med to navn (#171 2), tatt inn før flettingen. Svaret gjelder bare navnene
+ * dialogen viste: er boken slettet eller har fått et annet navn siden, gjelder det ikke, og flettingen
+ * spør på nytt om det trengs. «Lokal versjon» bruker Dropbox-navnet som grunnlag, så navnet på enheten
+ * blir en vanlig navneendring. «Dropbox» gir boken Dropbox-navnet på enheten.
+ */
+export async function answerName(
+  s: SyncSession,
+  remote: Manifest,
+  base: Manifest,
+  {conflict, choice}: BookNameDecision,
+) {
+  const id = conflict.songbookId,
+    book = remote.books[id],
+    local = s.snapshot.songbooks.find(item => item.id === id);
+  if (!book || book.deleted || !local || book.name !== conflict.remote || local.name !== conflict.local) return;
+  if (choice === 'local') {
+    base.books[id] = {...book, ...base.books[id], name: book.name};
+    return;
+  }
+  local.name = book.name;
+  await s.save({books: [local]});
 }
 export async function ensureBooks(s: SyncSession, merged: Manifest) {
   await s.namespace.folders([appFolder, personalFolder, songbooksFolder].map(path => ({key: path, path})));

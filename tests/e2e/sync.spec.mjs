@@ -479,3 +479,94 @@ test('AK37-01: local songs remain usable without the browser capability used to 
   await expect(page.locator('#song-title')).toHaveText('Bare lokalt');
   await expect(page.locator('.song-metadata')).toContainText('Capo 2');
 });
+
+/**
+ * #171 2: another device has named Standard «Band A» in Dropbox (the folder and the library, as its run
+ * leaves them), and the book is named «Band B» here. The automatic run after the rename here shows no
+ * dialog and no failure.
+ */
+async function twoBookNames(page, context) {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await syncPage(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  const library = JSON.parse(mock.find('/.app/library.json').text),
+    book = library.books.standard;
+  mock.rename(book.folderId, '/Songbooks/Band A');
+  book.name = 'Band A';
+  book.path = '/Songbooks/Band A';
+  mock.put('/.app/library.json', JSON.stringify(library));
+  // The other device took the lock and released it with the library it wrote.
+  mock.put(
+    '/.app/mutation.json',
+    JSON.stringify({version: 1, owner: null, libraryRev: mock.find('/.app/library.json').rev}),
+  );
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Sangbøker', exact: true}).click();
+  await page.locator('#songbook-menu-standard').click();
+  await page.getByRole('menuitem', {name: 'Endre navn', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Band B');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  const account = async () => (await state(page)).sync.find(record => record.id.startsWith('private-account-v1'));
+  await expect
+    .poll(async () => (await account()).conflicts.map(({kind, local, remote}) => [kind, local, remote]))
+    .toEqual([['book-name', 'Band B', 'Band A']]);
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await expect(dialog).toHaveCount(0);
+  await syncPage(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
+  expect(JSON.parse(mock.find('/.app/library.json').text).books.standard.name).toBe('Band A');
+  return {mock, dialog};
+}
+const bookNameText = 'Sangboken "Standard" heter "Band A" i Dropbox og "Band B" her lokalt. Hvilket navn skal gjelde?';
+
+test('#171 9/11/12/13: Synkroniser asks which name a songbook named on two devices gets; Escape postpones, and Lokal versjon names the Dropbox folder', async ({
+  page,
+  context,
+}) => {
+  const {mock, dialog} = await twoBookNames(page, context);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(bookNameText);
+  await expect(dialog.getByRole('heading', {name: 'Synkroniseringskonflikt'})).toBeFocused();
+  await expect(dialog.locator('.dialog-footer button')).toHaveText(['Lokal versjon', 'Dropbox']);
+  await expect(dialog.getByRole('button')).toHaveCount(2);
+  await expect(dialog.getByRole('button', {name: 'Dropbox', exact: true})).toHaveClass('primary');
+  await expect(dialog.getByRole('button', {name: 'Lokal versjon', exact: true})).toHaveClass('secondary');
+  // Escape postpones without a change and without a failure; Synkroniser asks again.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
+  expect(JSON.parse(mock.find('/.app/library.json').text).books.standard.name).toBe('Band A');
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(bookNameText);
+  await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => JSON.parse(mock.find('/.app/library.json').text).books.standard.name).toBe('Band B');
+  expect(mock.find('/Songbooks/Band B')).toBeTruthy();
+  expect(mock.find('/Songbooks/Band A')).toBeUndefined();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
+  expect((await state(page)).songbooks.find(book => book.id === 'standard').name).toBe('Band B');
+});
+
+test('#171 10: Dropbox in the songbook name conflict gives the book the name from Dropbox here', async ({
+  page,
+  context,
+}) => {
+  const {mock, dialog} = await twoBookNames(page, context);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(bookNameText);
+  await dialog.getByRole('button', {name: 'Dropbox', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect.poll(async () => (await state(page)).songbooks.find(book => book.id === 'standard').name).toBe('Band A');
+  await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
+  expect(JSON.parse(mock.find('/.app/library.json').text).books.standard.name).toBe('Band A');
+  expect(mock.find('/Songbooks/Band A')).toBeTruthy();
+});

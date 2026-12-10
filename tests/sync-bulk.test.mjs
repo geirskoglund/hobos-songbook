@@ -373,7 +373,13 @@ for (const change of ['remote', 'local', 'both'])
       });
     f.files.commitBatch = commit;
     if (change === 'both') {
-      await assert.rejects(f.run(), error => error.info?.code === failureCodes.bookChanges);
+      // #171 2: the user chooses the name; until then the local name and the Dropbox folder stand.
+      const state = await f.run();
+      assert.equal(state.failure, undefined);
+      assert.deepEqual(
+        state.conflicts.map(({kind, local, remote}) => ({kind, local, remote})),
+        [{kind: 'book-name', local: 'Local name', remote: 'Remote name'}],
+      );
       assert.equal(f.data.songbooks[0].name, 'Local name');
       assert.ok(f.entries.has('/songbooks/remote name'));
       assert.equal(f.entries.has('/songbooks/standard'), false);
