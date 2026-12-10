@@ -35,6 +35,8 @@ interface PublicationSong {
 }
 export interface PublicationView {
   songs: PublicationSong[];
+  /** Egne setlister og om de er publisert, for radmenyen i Setlister (#185). */
+  setlists: {id: string; songbookId: string; published: boolean}[];
   books: {id: string; name: string}[];
 }
 /** Brukerens valg for ett element. Uten filtype er valget en sang. */

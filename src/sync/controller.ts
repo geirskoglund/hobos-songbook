@@ -5,7 +5,7 @@ import {syncStorage} from './store.ts';
 import type {ApiEvent} from '../core/sync-model.ts';
 import {offeredConflict, type Conflict, type Resolution, type SyncState} from './state.ts';
 import type {PublicationChoice, PublicationResult} from './model.ts';
-import {publicationError, publicationView} from './publication.ts';
+import {choicesField, publicationError, publicationView} from './publication.ts';
 import {
   AbandonedSync,
   DeferredSync,
@@ -464,7 +464,7 @@ export function syncController(
   }
   async function cachedPublication() {
     const user = account();
-    return user ? publicationView(await syncStore.snapshot(user.id)) : {books: [], songs: []};
+    return user ? publicationView(await syncStore.snapshot(user.id)) : {books: [], songs: [], setlists: []};
   }
   async function readPublication() {
     try {
@@ -484,7 +484,7 @@ export function syncController(
         view: await cachedPublication(),
         completed: [],
         moved: [],
-        message: publicationError(error),
+        message: publicationError(error, choicesField(choices)),
         unavailable: true,
       };
     }

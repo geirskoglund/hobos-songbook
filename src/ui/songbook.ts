@@ -83,6 +83,9 @@ export function startSongbook() {
     reading: library.reading,
     refresh: library.refresh,
     deleted: id => library.deleted('setlists', id),
+    account: () => cloud.account()?.id,
+    publication: () => cloud.cachedPublication(),
+    publish: choices => cloud.publish(choices),
   });
   const entryPage = setlistEntryPage();
   /**

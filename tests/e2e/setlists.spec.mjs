@@ -3028,6 +3028,10 @@ async function syncNow(page) {
   await page.locator('#dropbox-sync').click();
   await expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /, {timeout: 12000});
 }
+/** Dropbox finishes the moves it had not confirmed, and says so at the next status check. */
+function finishMoveJobs(mock) {
+  for (const job of mock.moveJobs.values()) job.checks = 0;
+}
 async function publishedSetlist(page, context) {
   const mock = await dropboxMock(context);
   await page.goto(url);
@@ -3114,13 +3118,16 @@ test('#185: a publication Dropbox has not confirmed shows the message in Setlist
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeDisabled();
   await page.keyboard.press('Escape');
   release();
-  await expect(status).toHaveText('Dropbox har ennå ikke bekreftet alle flyttingene. Prøv igjen for å kontrollere status.', {
-    timeout: 12000,
-  });
+  await expect(status).toHaveText(
+    'Dropbox har ennå ikke bekreftet alle flyttingene. Prøv igjen for å kontrollere status.',
+    {
+      timeout: 12000,
+    },
+  );
   // The block is released when the publication ends, also when it failed.
   await menu(page);
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();
-  mock.finishMoves();
+  finishMoveJobs(mock);
   await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
   await expect(status).toHaveText('');
   await expect.poll(() => Boolean(mock.find(shared))).toBe(true);
@@ -3139,7 +3146,7 @@ test('#185: a publication Dropbox has not confirmed is finished by Synkroniser w
   await menu(page);
   await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
   await expect(page.locator('#setlists-status')).toHaveText(/^Dropbox har ennå ikke bekreftet/, {timeout: 12000});
-  mock.finishMoves();
+  finishMoveJobs(mock);
   await syncNow(page);
   await expect.poll(() => Boolean(mock.find(shared))).toBe(true);
   expect(setlistFiles(mock)).toHaveLength(1);
@@ -3158,13 +3165,15 @@ test('#185: without network Publiser is disabled, and an unreachable Dropbox giv
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeDisabled();
   await page.keyboard.press('Escape');
   await context.setOffline(false);
-  mock.fault('/list_folder', 0, 0, {repeat: 20});
+  // Dropbox cannot be reached, though the browser has network.
+  await page.route('**://*.dropboxapi.com/**', route => route.abort('failed'));
   await menu(page);
   await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
   await expect(page.locator('#setlists-status')).toHaveText(
     'Dropbox er utilgjengelig akkurat nå. Prøv igjen når forbindelsen er tilbake.',
     {timeout: 12000},
   );
-  mock.clearFault();
   expect(mock.find('/Songbooks/Standard/Private/Øving.setlist')).toBeTruthy();
+  await menu(page);
+  await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();
 });

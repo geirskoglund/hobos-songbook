@@ -14,7 +14,14 @@ import {
 import {pathKey} from './remote.ts';
 import {SkippedFile} from '../core/limits.ts';
 import {numberedPath} from './filenames.ts';
-import {publicationCatalog, publicationError, publicationView, shownRecords} from './publication.ts';
+import {
+  choicesField,
+  publicationCatalog,
+  publicationError,
+  publicationMessage,
+  publicationView,
+  shownRecords,
+} from './publication.ts';
 import {kindAt, keyedKind, namedKind, type FileKind} from './kinds.ts';
 import type {SyncSession} from './session.ts';
 import {hasUnconfirmedNamespaceChanges} from './local-work.ts';
@@ -295,12 +302,13 @@ export async function executePublication(
     [failureCodes.network, failureCodes.authentication, failureCodes.permission].some(
       code => code === failureInfo(failure).code,
     );
+  const field = choicesField(choices);
   const message = failure
-    ? publicationError(failure)
+    ? publicationError(failure, field)
     : conflict
-      ? 'Synkroniser og avklar sangversjonen før du prøver de gjenstående valgene igjen.'
+      ? publicationMessage(field, 'conflict')
       : completed.length !== choices.length
-        ? 'Kontroller tilkoblingen og at sangene er synkronisert, og prøv de gjenstående valgene igjen.'
+        ? publicationMessage(field, 'incomplete')
         : undefined;
   return {
     view: publicationView(s.snapshot, s.identities),
