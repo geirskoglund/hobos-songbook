@@ -841,7 +841,7 @@ test('AK39-04: cancel leaves both songs in place, confirmed offline deletion mov
   async function deleteBook() {
     await action(page, 'Handlinger for Standard').click();
     await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
-    await expect(dialog.getByText(/Egne sanger blir private i målboken/)).toBeVisible();
+    await expect(dialog.getByText(/Egne sanger og setlister blir private i målboken\./)).toBeVisible();
     await dialog.getByRole('button', {name: /Sangbok: Velg sangbok/}).click();
     await dialog.getByRole('option', {name: 'Mål', exact: true}).click();
   }

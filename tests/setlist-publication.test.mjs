@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {syncEngine} from '../src/sync/engine.ts';
 import {publicationError, publicationView} from '../src/sync/publication.ts';
-import {DeferredSync, PublicationInProgress, SyncFailure, failureCodes} from '../src/core/failure.ts';
+import {DeferredSync, PublicationInProgress, RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {fixture} from './sync-fixture.mjs';
 
 // #185: setlister publiseres og avpubliseres fra radmenyen i Setlister, gjennom samme publisering som sangene.
@@ -125,4 +125,49 @@ test('#185: messages about a setlist do not mention songs or the Publisering pag
     assert.equal(publicationError(failure, 'setlists'), 'Publisering feilet. Prøv senere.', failure.message);
     assert.notEqual(publicationError(failure), 'Publisering feilet. Prøv senere.', failure.message);
   }
+});
+
+// #132 (#128 F14): når en sangbok slettes, følger publiserte setlister sangene til målbokens Private.
+test('#132 (#128 F14): a published setlist in a deleted songbook moves to Private in the target with the published song, and both are private', async () => {
+  const f = fixture();
+  f.change(d => {
+    d.songbooks.push({id: 'band', name: 'Band'});
+    d.songs[0].songbookId = 'band';
+    d.setlists.push({...setlist(), songbookId: 'band'});
+  });
+  await f.run();
+  const published = await engine(f).executePublication([choice(), {id: 'one', published: true}]);
+  assert.deepEqual(published.completed.sort(), ['one', 'setlist:sl'], published.message);
+  const before = f.data.state.manifest;
+  assert.match(physical(f, before.setlists.sl.fileId).path, /^\/Songbooks\/Band\/Shared\//);
+  assert.match(physical(f, before.songs.one.fileId).path, /^\/Songbooks\/Band\/Shared\//);
+
+  // Slett sangbok as the dialog does: the content goes to the target, and the deletion is journaled with it.
+  f.change(d => {
+    d.songbooks = d.songbooks.filter(book => book.id !== 'band');
+    for (const item of [...d.songs, ...d.setlists]) if (item.songbookId === 'band') item.songbookId = 'standard';
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true, target: 'standard'};
+  });
+  let state;
+  for (let attempt = 0; ; attempt++)
+    try {
+      state = await f.run();
+      break;
+    } catch (error) {
+      if (!(error instanceof RetrySync) || attempt === 2) throw error;
+    }
+  assert.equal(state.failure, undefined);
+
+  // The same files, with their identity, now in Private in Standard.
+  assert.equal(physical(f, before.setlists.sl.fileId).path, '/Songbooks/Standard/Private/Øving.setlist');
+  assert.match(physical(f, before.songs.one.fileId).path, /^\/Songbooks\/Standard\/Private\//);
+  const library = f.data.state.manifest;
+  assert.deepEqual(
+    [library.setlists.sl.songbookId, library.setlists.sl.path],
+    ['standard', '/Songbooks/Standard/Private/Øving.setlist'],
+  );
+  assert.equal(f.data.setlists.find(item => item.id === 'sl').songbookId, 'standard');
+  const view = publicationView(await f.storage.snapshot());
+  assert.deepEqual(shown(view), [{id: 'sl', published: false}]);
+  assert.equal(view.songs.find(song => song.id === 'one').published, false);
 });

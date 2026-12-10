@@ -64,11 +64,10 @@ export function sharedFolder(f) {
   };
   return source;
 }
-export async function register(f) {
+/** The import Bandet in Standard. */
+export const bandet = {name: 'Bandet', folder: url, songbookId: 'standard'};
+/** Writes the import list; by default with Bandet alone. */
+export async function register(f, list = {imports: {bandet}}) {
   const current = await f.files.read('/.app/imports.json');
-  await f.files.write(
-    '/.app/imports.json',
-    JSON.stringify({version: 1, imports: {bandet: {name: 'Bandet', folder: url, songbookId: 'standard'}}}),
-    current?.rev ?? null,
-  );
+  await f.files.write('/.app/imports.json', JSON.stringify({version: 1, ...list}), current?.rev ?? null);
 }

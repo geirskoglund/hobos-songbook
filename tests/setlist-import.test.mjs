@@ -1,8 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './sync-fixture.mjs';
-import {base, register, sharedFolder} from './shared-folder.mjs';
-import {duplicateSetlist} from '../src/domain/setlist.ts';
+import {bandet, base, register, sharedFolder} from './shared-folder.mjs';
+import {duplicateSetlist, receivedSetlist} from '../src/domain/setlist.ts';
+import {removeImport} from '../src/sync/imports.ts';
 
 /**
  * #130 (#128 F07–F10): mottak av publiserte setlister gjennom importen, med den samme importkoden som
@@ -170,4 +171,84 @@ test('#130: import-state.json keeps the song entries in the form older code stor
   );
   assert.equal(f.data.songs.filter(song => song.origin.kind === 'external').length, 1);
   assert.equal(received(f).length, 1);
+});
+
+// #132 (#128 F15): Slett import og Slett import og innhold gjelder mottatte setlister som sangene.
+const item = (id = 'bandet') => ({id, ...bandet});
+const imported = f => f.data.songs.filter(song => song.origin.kind === 'external');
+
+test('#132 (#128 F15): Slett import leaves the received setlist, read-only, and it is no longer updated', async () => {
+  const {f, source} = await fetched();
+  const [setlist] = received(f);
+  await removeImport(f.files, item(), false);
+  source.put('/Konserter/Øving.setlist', setlistText('Endret hos avsenderen'));
+  source.put('/Konserter/Ny.setlist', setlistText('Ny'), 'src:ny');
+  await f.run();
+  // The setlist stays as it was, with its file, and is still received: read-only, with Dupliser only.
+  assert.deepEqual(received(f), [setlist]);
+  assert.ok(receivedSetlist(received(f)[0]));
+  assert.equal(await read(f, `${base}/Konserter/Øving.setlist`), setlistText());
+  assert.equal(await read(f, `${base}/Konserter/Ny.setlist`), undefined);
+  const link = (await library(f)).setlists[setlist.id];
+  assert.equal(link.origin.kind, 'external');
+  assert.equal(link.path, `${base}/Konserter/Øving.setlist`);
+  // The songs stay too, as before (#107).
+  assert.equal(imported(f).length, 1);
+  assert.equal(f.data.state.pending, false);
+});
+
+test('#132 (#128 F15): Slett import og innhold removes the received setlists with the songs; own setlists stay', async () => {
+  const {f} = await fetched();
+  const [setlist] = received(f);
+  f.change(d => d.setlists.push(duplicateSetlist(setlist, 'egen', 2)));
+  await f.run();
+  await removeImport(f.files, item(), true);
+  await f.run();
+  assert.deepEqual(received(f), []);
+  assert.deepEqual(imported(f), []);
+  assert.equal(await read(f, `${base}/Konserter/Øving.setlist`), undefined);
+  assert.equal(f.entries.get(base.toLowerCase()), undefined);
+  const manifest = await library(f);
+  assert.equal(manifest.setlists[setlist.id], undefined);
+  assert.ok(manifest.deletedSetlists[setlist.id]);
+  assert.equal((await read(f, '/.app/imports.json')).includes('removals'), false);
+  // The own copy made with Dupliser is not the import's, and stays with its file.
+  assert.deepEqual(
+    f.data.setlists.map(item => item.id),
+    ['egen'],
+  );
+  assert.equal(manifest.setlists.egen.path, '/Songbooks/Standard/Private/Øving (kopi).setlist');
+  assert.equal(f.data.state.pending, false);
+});
+
+test('#132 (#128 F15): a removal of an import whose folder a new import with the same name has taken over leaves the folder, also with setlists only', async () => {
+  const f = fixture();
+  await f.run();
+  const source = sharedFolder(f);
+  source.put('/Øving.setlist', setlistText());
+  await register(f);
+  await f.run();
+  await f.files.folder(base);
+  // Slett import keeps the setlist; a new import with the same name takes it over.
+  await removeImport(f.files, item(), false);
+  await f.run();
+  await register(f, {imports: {igjen: bandet}});
+  await f.run();
+  const [setlist] = received(f);
+  assert.equal(setlist.origin.sourceId, 'igjen');
+  const copy = (await f.files.read(`${base}/Øving.setlist`)).id,
+    folder = f.entries.get(base.toLowerCase()).id;
+  // A removal of the old import with its content, marked before the new import took the folder over.
+  await register(f, {imports: {igjen: bandet}, removals: {bandet: {name: 'Bandet', songbookId: 'standard'}}});
+  await f.run();
+  assert.deepEqual(
+    received(f).map(item => item.id),
+    [setlist.id],
+  );
+  // The folder and the copy in it are left where they are, not removed and fetched again.
+  assert.equal(f.entries.get(base.toLowerCase()).id, folder);
+  assert.equal((await f.files.read(`${base}/Øving.setlist`)).id, copy);
+  assert.equal(await read(f, `${base}/Øving.setlist`), setlistText());
+  assert.ok((await library(f)).setlists[setlist.id]);
+  assert.equal((await read(f, '/.app/imports.json')).includes('removals'), false);
 });
