@@ -123,6 +123,21 @@ export function removeImport(files: RemoteFiles, item: SharedImport, content: bo
   });
 }
 
+/**
+ * #108: gives imports their new songbook, by import ID, in the freshest list. An import another
+ * device has removed, or already given that songbook, is left as it is.
+ */
+export function moveImports(files: Pick<RemoteFiles, 'read' | 'write'>, songbooks: Record<string, string>) {
+  return update(files, current =>
+    current.imports.some(item => songbooks[item.id] && songbooks[item.id] !== item.songbookId)
+      ? {
+          imports: current.imports.map(item => (songbooks[item.id] ? {...item, songbookId: songbooks[item.id]} : item)),
+          removals: current.removals,
+        }
+      : null,
+  );
+}
+
 /** Whether a list no longer has the import, and has its removal when content was asked for. */
 export const removed = (list: ImportList, id: string, content: boolean) =>
   !list.imports.some(entry => entry.id === id) && (!content || list.removals.some(entry => entry.id === id));

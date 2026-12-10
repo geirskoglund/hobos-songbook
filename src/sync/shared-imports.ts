@@ -7,10 +7,10 @@ import {failureCodes, SyncFailure} from '../core/failure.ts';
 import {maxBatchAppendBytes, maxFileBytes, SkippedFile, textBytes} from '../core/limits.ts';
 import {DropboxError} from '../adapters/dropbox.ts';
 import {pathKey} from './remote.ts';
-import {clearRemovals, readImports, type ImportList} from './imports.ts';
+import {clearRemovals, moveImports, readImports, type ImportList} from './imports.ts';
 import {markDeleted} from './removals.ts';
 import {songKind} from './kinds.ts';
-import {same} from './model.ts';
+import {same, storedTarget} from './model.ts';
 
 /**
  * Henting fra importenes delte mapper ved manuell Synkroniser (#101 F09–F15).
@@ -432,13 +432,33 @@ function linkSongs(s: SyncSession, item: SharedImport, next: ImportSource, merge
 }
 
 /**
+ * #108: en import i en sangbok som er slettet med målbok, får målboken som sangbok. Hentingen flytter
+ * så kopiene dit, slik den flytter en kopi når kildens fil flyttes (F13). Uten gjeldende målbok venter
+ * importen med resten av innholdet i boken (#173).
+ */
+async function followDeletedBooks(s: SyncSession, merged: Manifest, imports: SharedImport[]) {
+  const songbooks: Record<string, string> = {};
+  for (const item of imports) {
+    const target = merged.books[item.songbookId]?.deleted && storedTarget(merged, item.songbookId);
+    if (target) songbooks[item.id] = target;
+  }
+  if (!Object.keys(songbooks).length) return imports;
+  const current = await moveImports(
+    {read: path => s.read(path), write: (path, text, rev) => s.write(path, text, rev)},
+    songbooks,
+  );
+  if ('saveImports' in s.storage) await s.storage.saveImports(s.accountId, current);
+  return current.imports;
+}
+
+/**
  * Manuell Synkroniser: henter hver import til sangboken og legger kopiene inn i det flettede
  * biblioteket. Svarer med ID-ene til nye sanger, som ennå ikke har persondata i Dropbox.
  */
 export async function fetchImports(s: SyncSession, merged: Manifest): Promise<Set<string>> {
   const added = new Set<string>();
   if (!s.rawFiles.listShared || !s.rawFiles.readShared) return added;
-  const {imports} = await registeredImports(s);
+  const imports = await followDeletedBooks(s, merged, (await registeredImports(s)).imports);
   const status = (s.state.sharedImports ??= {status: {}}).status;
   for (const id of Object.keys(status)) if (!imports.some(item => item.id === id)) delete status[id];
   const {rev, value} = await readState(s),

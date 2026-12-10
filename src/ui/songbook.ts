@@ -59,6 +59,7 @@ export function startSongbook() {
     changed: library.accept,
     account: () => cloud.account()?.id,
     shareBook: id => cloud.shareBook(id),
+    imports: () => cloud.imports(),
     openBook: id => {
       library.select(id);
       void navigate('library');

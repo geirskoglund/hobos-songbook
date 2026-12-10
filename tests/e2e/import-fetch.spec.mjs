@@ -208,3 +208,72 @@ test('#107: the row menu deletes an import, with or without its content, after c
   await expect(page.locator('#song-list .row-title')).toHaveText(['Gamma']);
   expect(mock.find('/Songbooks/Standard/Import/Andre/Gamma.cho')).toBeTruthy();
 });
+
+test('#108: Slett sangbok asks for a target for a songbook with an import, and the import follows it', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context, {sharing: true});
+  mock.shareForeign(source, {files: {'/Alfa.cho': '{t: Alfa}\n[C]Ord'}});
+  const empty = 'https://www.dropbox.com/scl/fo/tomt/Tomt?rlkey=t';
+  mock.shareForeign(empty, {files: {}});
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const dialog = name => page.getByRole('dialog', {name: 'Slett sangbok', exact: true}).filter({hasText: name});
+  const books = async () => {
+    await go(page, 'Sangbøker');
+    await expect(page.locator('#add-songbook')).toBeEnabled();
+  };
+  await books();
+  for (const name of ['Band', 'Tom']) {
+    await page.locator('#add-songbook').click();
+    await page.getByLabel('Navn', {exact: true}).fill(name);
+    await page.getByRole('dialog', {name: 'Ny sangbok'}).getByRole('button', {name: 'Lagre', exact: true}).click();
+  }
+  await synchronize(page);
+  const cloudId = name =>
+    Object.values(JSON.parse(mock.find('/.app/library.json').text).books).find(book => book.name === name).id;
+  mock.put(
+    '/.app/imports.json',
+    JSON.stringify({
+      version: 1,
+      imports: {
+        bandet: {name: 'Bandet', folder: source, songbookId: cloudId('Band')},
+        tomt: {name: 'Tomt', folder: empty, songbookId: cloudId('Tom')},
+      },
+    }),
+  );
+  await synchronize(page);
+  expect(mock.find('/Songbooks/Band/Import/Bandet/Alfa.cho')).toBeTruthy();
+
+  // A songbook whose import has fetched nothing is not empty: a target is asked for.
+  await books();
+  const localId = name => page.locator('#songbook-list .row-choice', {hasText: name});
+  await expect(localId('Tom')).toBeVisible();
+  await page.locator('#songbook-list li', {hasText: 'Tom'}).locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+  await expect(dialog('Tom')).toContainText('Slett «Tom» og overfør 1 import til en annen sangbok.');
+  await expect(dialog('Tom')).not.toContainText('tomme sangboken');
+  await expect(dialog('Tom').getByRole('button', {name: /^Sangbok:/})).toBeVisible();
+  await expect(dialog('Tom').getByRole('button', {name: 'Slett', exact: true})).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // The confirmation names the import beside the songs; the import follows to the target.
+  await page.locator('#songbook-list li', {hasText: 'Band'}).locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+  await expect(dialog('Band')).toContainText('Slett «Band» og overfør 1 sang og 1 import til en annen sangbok.');
+  await dialog('Band')
+    .getByRole('button', {name: /^Sangbok:/})
+    .click();
+  await page.getByRole('option', {name: 'Standard', exact: true}).click();
+  await dialog('Band').getByRole('button', {name: 'Slett', exact: true}).click();
+  await expect(dialog('Band')).toHaveCount(0);
+  await synchronize(page);
+  expect(mock.find('/Songbooks/Standard/Import/Bandet/Alfa.cho')).toBeTruthy();
+  expect(mock.find('/Songbooks/Band/Import/Bandet/Alfa.cho')).toBeFalsy();
+  expect(JSON.parse(mock.find('/.app/imports.json').text).imports.bandet.songbookId).toBe(cloudId('Standard'));
+  // The row shows the target, and the import fetched without failing.
+  await expect(page.locator('#import-list .list-row', {hasText: 'Bandet'}).locator('.row-metadata > span')).toHaveText([
+    'Standard',
+  ]);
+});

@@ -195,7 +195,7 @@ function logicalFile(link: (SongLink | SetlistLink) | undefined) {
  * (#161). Er den også slettet, følges dens lagrede mål videre. Svarer undefined når kjeden ikke ender
  * i en aktiv bok; da har boken ingen gjeldende målbok.
  */
-function storedTarget(library: Manifest, id: string) {
+export function storedTarget(library: Manifest, id: string) {
   const seen = new Set<string>();
   let book = library.books[id];
   while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {

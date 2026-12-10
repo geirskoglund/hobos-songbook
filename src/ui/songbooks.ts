@@ -22,6 +22,8 @@ export function startSongbooks(
     openBook: (id: string) => void;
     account: () => string | undefined;
     shareBook: (id: string) => Promise<string | undefined>;
+    /** The account's imports, with this device's songbook IDs. */
+    imports: () => Promise<{songbookId: string}[]>;
   },
 ) {
   const list = document.getElementById('songbook-list')!,
@@ -72,7 +74,7 @@ export function startSongbooks(
                     },
                   ]
                 : []),
-              {name: 'Slett', icon: 'slett', run: () => remove(opener, book)},
+              {name: 'Slett', icon: 'slett', run: () => void remove(opener, book)},
             ],
             'below',
           ),
@@ -241,7 +243,9 @@ export function startSongbooks(
     box.append(controlHeading(title, 'sangbok'), target.element, actions);
     const lifecycle = openDialog(box, {opener, focus: target.value, cancel});
   }
-  function remove(opener: HTMLElement, book: Songbook) {
+  async function remove(opener: HTMLElement, book: Songbook) {
+    // #108: an import follows its songbook to the target, so a songbook with one is never empty.
+    const imports = (await options.imports().catch(() => [])).filter(item => item.songbookId === book.id).length;
     const box = dialogFrame('Slett sangbok', 'choice-picker');
     const heading = controlHeading('Slett sangbok', 'sangbok');
     const content = document.createElement('div'),
@@ -271,14 +275,17 @@ export function startSongbooks(
     const deleteButton = actions.querySelector<HTMLButtonElement>('[data-action=delete]')!;
     function update() {
       // #119 F37: en sangbok med filer er ikke tom; filene av hver filtype følger til målboken.
-      const contents = fileFields.flatMap(field =>
-        affected[field] ? [`${affected[field]} ${fileWords[field][affected[field] === 1 ? 0 : 1]}`] : [],
-      );
+      const contents = [
+        ...fileFields.flatMap(field =>
+          affected[field] ? [`${affected[field]} ${fileWords[field][affected[field] === 1 ? 0 : 1]}`] : [],
+        ),
+        ...(imports ? [`${imports} ${imports === 1 ? 'import' : 'importer'}`] : []),
+      ];
       const songs = affected.songs;
       text.textContent = last
         ? 'Den siste sangboken kan ikke slettes. Opprett en annen sangbok først.'
         : contents.length
-          ? `Slett «${book.name}» og overfør ${contents.join(' og ')} til en annen sangbok.${songs && options.account() ? ' Egne sanger blir private i målboken.' : ''} ${songs ? 'Sanginnhold, tilpasninger og setlister beholdes.' : 'Setlistene beholdes.'}`
+          ? `Slett «${book.name}» og overfør ${contents.join(' og ')} til en annen sangbok.${songs && options.account() ? ' Egne sanger blir private i målboken.' : ''} ${songs ? 'Sanginnhold, tilpasninger og setlister beholdes.' : affected.setlists ? 'Setlistene beholdes.' : ''}`.trimEnd()
           : `Vil du slette den tomme sangboken «${book.name}»?`;
       targetArea.hidden = !contents.length || last;
       deleteButton.disabled = last || Boolean(contents.length && !target.valid());

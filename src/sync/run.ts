@@ -174,7 +174,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     acknowledgeLibrary(s, merged, local);
     if (manual) await applyLibrary(s, merged, local);
     const trashed = await trashFiles(s, merged);
-    complete = (await settleNamespace(s, merged, trashed)) && complete;
+    complete = (await settleNamespace(s, merged, trashed, manual)) && complete;
     await clearReceipts(s, merged);
     // Every item on the device, of every file kind, has its link ready: a file held back waits (#176).
     complete &&=
@@ -1065,7 +1065,7 @@ async function applyLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
  * koblingene og slettemerkene for alle filtyper. Svarer false hvis en navneendring må vente på en senere
  * kjøring.
  */
-async function settleNamespace(s: SyncSession, merged: Manifest, trashed: boolean) {
+async function settleNamespace(s: SyncSession, merged: Manifest, trashed: boolean, manual: boolean) {
   let unwritten = trashed;
   const publish = async (value: Manifest) => {
     const text = JSON.stringify(value);
@@ -1086,17 +1086,23 @@ async function settleNamespace(s: SyncSession, merged: Manifest, trashed: boolea
     }
     await s.save();
   };
-  await archiveBooks(merged, s.files, s.state, {
-    check: () => s.check(),
-    save: () => s.save(),
-    find: s.index.find,
-    move: s.namespace.move,
-    publish,
-  });
+  const archived = await archiveBooks(
+    merged,
+    s.files,
+    s.state,
+    {
+      check: () => s.check(),
+      save: () => s.save(),
+      find: s.index.find,
+      move: s.namespace.move,
+      publish,
+    },
+    !manual,
+  );
   const names = await finishBookNames(s, merged);
   if (names.changed || unwritten) await publish(merged);
-  s.state.archivePending = names.waiting;
-  return !names.waiting;
+  s.state.archivePending = names.waiting || !archived;
+  return !names.waiting && archived;
 }
 
 /** Fjerner kvitteringer for flyttinger og nye sangbøker som biblioteket nå bekrefter. */
