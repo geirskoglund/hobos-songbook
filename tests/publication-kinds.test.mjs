@@ -246,19 +246,24 @@ test('#129: a receipt for a setlist is stored under its item key and acknowledge
   assert.deepEqual(f.data.state.movedPublications, {});
 });
 
-test('#129: the library accepts a setlist link in Shared, and still turns down one in Import', () => {
-  const text = path =>
+test('#129, #130: the library accepts a setlist link in Shared, and a received one in Import', () => {
+  const text = (path, fields = {}) =>
     JSON.stringify({
       version: 1,
       books: {standard: {id: 'standard', name: 'Standard', path: '/Songbooks/Standard'}},
       songs: {},
-      setlists: {sl: {id: 'sl', songbookId: 'standard', fileId: 'id:sl', path}},
+      setlists: {sl: {id: 'sl', songbookId: 'standard', fileId: 'id:sl', path, ...fields}},
     });
   assert.equal(
     parseManifest(text('/Songbooks/Standard/Shared/Øving.setlist')).setlists.sl.path,
     '/Songbooks/Standard/Shared/Øving.setlist',
   );
-  assert.throws(() => parseManifest(text('/Songbooks/Standard/Import/Kilde/Øving.setlist')));
+  const origin = {kind: 'external', provider: 'dropbox', sourceId: 'kilde', filename: 'Øving.setlist', importedAt: 'x'};
+  assert.deepEqual(
+    parseManifest(text('/Songbooks/Standard/Import/Kilde/Øving.setlist', {origin})).setlists.sl.origin,
+    origin,
+  );
+  assert.throws(() => parseManifest(text('/Songbooks/Standard/Import/Kilde/Øving.setlist', {origin: null})));
 });
 
 test('#129: the Publisering page shows only songs, also with setlists published', async () => {

@@ -277,3 +277,67 @@ test('#108: Slett sangbok asks for a target for a songbook with an import, and t
     'Standard',
   ]);
 });
+
+test('#130: a received setlist shows in Setlister with only Visning, and Dupliser makes an own copy', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context, {sharing: true});
+  const setlist = {
+    version: 1,
+    id: 'avsenderens',
+    name: 'Konsert',
+    createdAt: 1,
+    items: [
+      {id: 'i1', type: 'song', songId: 'avsenderens-sang', title: 'Alfa', key: 'G'},
+      {id: 'i2', type: 'pause', minutes: 15},
+      {id: 'i3', type: 'song', songId: 'privat', title: 'Privat sang', key: null},
+    ],
+  };
+  mock.shareForeign(source, {
+    files: {'/Alfa.cho': '{t: Alfa}\n[C]Ord', '/Konserter/Konsert.setlist': JSON.stringify(setlist)},
+  });
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  mock.put(
+    '/.app/imports.json',
+    JSON.stringify({version: 1, imports: {bandet: {name: 'Bandet', folder: source, songbookId: 'standard'}}}),
+  );
+  await synchronize(page);
+  expect(JSON.parse(mock.find(`${base}/Konserter/Konsert.setlist`).text)).toEqual(setlist);
+
+  // F07: the setlist is in Setlister, in the import's songbook.
+  await go(page, 'Setlister');
+  const rows = page.locator('#setlist-list .row-choice');
+  await expect(rows).toHaveText(['Konsert2 sanger']);
+  // F08: the row menu has only Dupliser.
+  await page.locator('#setlist-list .row-menu').click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Dupliser']);
+  await page.keyboard.press('Escape');
+
+  // F08: the setlist opens in Visning without Rediger; every song shows as missing, with title and key.
+  await rows.click();
+  await expect(page.locator('#page-title')).toHaveText('Konsert');
+  await expect(page.locator('#setlist-mode')).toBeHidden();
+  await expect(page.locator('#add-setlist-item')).toBeHidden();
+  await expect(page.locator('#setlist-items .row-title')).toHaveText(['Alfa', 'Pause · 15 min', 'Privat sang']);
+  await expect(page.locator('#setlist-items .row-metadata').first()).toHaveText('G');
+  await page.locator('#back').click();
+
+  // F08: Dupliser makes a normal own setlist in the same songbook, with Rediger and the full row menu.
+  await page.locator('#setlist-list .row-menu').click();
+  await page.getByRole('menuitem', {name: 'Dupliser', exact: true}).click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toHaveText('Konsert (kopi)2 sanger');
+  await rows.first().click();
+  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Rediger');
+  await page.locator('#back').click();
+  await page.locator('#setlist-list .row-menu').first().click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Publiser', 'Slett']);
+  await page.keyboard.press('Escape');
+
+  // The copy is uploaded to Private; the received setlist's file is still the source's.
+  await synchronize(page);
+  expect(mock.find('/Songbooks/Standard/Private/Konsert (kopi).setlist')).toBeTruthy();
+  expect(JSON.parse(mock.find(`${base}/Konserter/Konsert.setlist`).text)).toEqual(setlist);
+});
