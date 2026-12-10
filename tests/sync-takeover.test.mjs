@@ -428,6 +428,198 @@ for (const [name, kind] of Object.entries(kinds)) {
     for (const device of [a, b]) assert.equal(kind.items(device.data, 'm1')[0].songbookId, 'band');
     once(a, kind, 'b2', [a, b]);
   });
+
+  test(`#171 4: a renewal under way when a run with a moved ${name} ends holding the lock writes nothing more, and another device is offered the takeover`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+    const {a, b} = await devices(d => kind.add(d, 'm1'));
+    let reached,
+      release,
+      answer,
+      lockWrites = 0;
+    const moving = new Promise(resolve => (reached = resolve)),
+      gate = new Promise(resolve => (release = resolve)),
+      late = new Promise(resolve => (answer = resolve));
+    const files = {
+      ...a.files,
+      // The move is sent, and the network falls before the answer: the move is unconfirmed, and the run
+      // ends holding the lock.
+      async moveBatch() {
+        reached();
+        await gate;
+        throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.move-batch'}, 'Nettet falt.');
+      },
+      async write(path, ...rest) {
+        const result = await a.files.write(path, ...rest);
+        // The renewal, the second lock write, is written, but its answer comes after the run has ended.
+        if (path === mutationPath && ++lockWrites === 2) await late;
+        return result;
+      },
+    };
+    a.change(d => (kind.items(d, 'm1')[0].songbookId = 'band'));
+    const running = outcome(engine(a, files).run(true));
+    await moving;
+    t.mock.timers.tick(minute);
+    await settle();
+    assert.equal(lockWrites, 2, 'renewed');
+    release();
+    const {error} = await running;
+    assert.ok(error instanceof SyncFailure && error.info.code === failureCodes.network, String(error));
+    assert.equal(lock(a).owner, a.data.state.mutationOwner);
+    answer();
+    await settle();
+    const rev = a.entries.get(mutationPath).rev;
+    for (let i = 0; i < 5; i++) {
+      t.mock.timers.tick(minute);
+      await settle();
+    }
+    // No renewal is scheduled or written once the run has ended.
+    assert.equal(lockWrites, 2);
+    assert.equal(a.entries.get(mutationPath).rev, rev);
+    // Another device sees the lock stand still and is offered the takeover.
+    b.change(d => kind.add(d, 'b2'));
+    await waits(b, a);
+    t.mock.timers.tick(3 * minute);
+    assert.equal(await offer(b, a), rev);
+    // The device's next Synkroniser is not stopped as taken over, and at most two finish the move.
+    for (let i = 0; i < 2; i++) assert.equal((await sync(a, a.files)).failure, undefined);
+    assert.equal(a.data.state.pending, false);
+    assert.equal(lock(a).owner, null);
+    await sync(b, a.files);
+    await sync(a, a.files);
+    once(a, kind, 'm1', [a, b], 'Band');
+    once(a, kind, 'b2', [a, b]);
+  });
+
+  for (const [variant, how] of [
+    ['', {}],
+    [' with a claim without an owner, as older code wrote it,', {ownerless: true}],
+    [' whose move Dropbox made before the answer was lost', {sent: true}],
+  ])
+    test(`#171 18/19/23: a first upload of a ${name}${variant} that failed after the lock was released waits without a dialog for 3 minutes, then «Ta over» finishes, and the device that comes back has it once`, async t => {
+      t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+      const {a, b} = await devices();
+      await failedFirstUpload(a, kind, 'a2', how);
+      b.change(d => kind.add(d, 'b2'));
+      await unfinished(b, a);
+      t.mock.timers.tick(3 * minute - 1);
+      await unfinished(b, a);
+      t.mock.timers.tick(1);
+      // An automatic run offers nothing; the dialog is the controller's, at Synkroniser only.
+      await unfinished(b, a, {manual: false});
+      const rev = await offer(b, a);
+      const taken = await sync(b, a.files, {takeover: rev});
+      // #171 23: the abandoned first upload no longer keeps B waiting: it is placed and taken in.
+      assert.equal(taken.failure, undefined);
+      assert.equal(taken.pending, false);
+      assert.deepEqual(claims(a), []);
+      assert.equal(lock(a).owner, null);
+      once(a, kind, 'a2', [b]);
+      once(a, kind, 'b2', [b]);
+      await comesBack(a, b, kind);
+      once(a, kind, 'a2', [a, b]);
+      once(a, kind, 'b2', [a, b]);
+    });
+
+  test(`#171 21: when the device with a failed first upload of a ${name} comes back before «Ta over», the takeover does not happen and no dialog follows`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+    const {a, b} = await devices();
+    await failedFirstUpload(a, kind, 'a2');
+    b.change(d => kind.add(d, 'b2'));
+    await unfinished(b, a);
+    t.mock.timers.tick(3 * minute);
+    const rev = await offer(b, a);
+    // A was only away: it places its first upload before B answers.
+    const back = await sync(a, a.files);
+    assert.equal(back.failure, undefined);
+    assert.equal(back.pending, false);
+    const state = await sync(b, a.files, {takeover: rev});
+    assert.equal(state.failure, undefined);
+    assert.equal(state.pending, false);
+    await sync(a, a.files);
+    once(a, kind, 'a2', [a, b]);
+    once(a, kind, 'b2', [a, b]);
+    assert.equal(a.data.state.conflicts.length, 0);
+  });
+
+  test(`#171 21: two devices that take over a failed first upload of a ${name} at the same time: only one places it, the other gets no dialog and no failure`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+    const {a, b} = await devices();
+    const c = fixture();
+    c.change(d => {
+      d.songs = [];
+      d.personal = [];
+    });
+    await sync(c, a.files);
+    await failedFirstUpload(a, kind, 'a2');
+    b.change(d => kind.add(d, 'b2'));
+    c.change(d => kind.add(d, 'c2'));
+    await unfinished(b, a);
+    await unfinished(c, a);
+    t.mock.timers.tick(3 * minute);
+    const rev = await offer(b, a);
+    assert.equal(await offer(c, a), rev);
+    assert.equal((await sync(b, a.files, {takeover: rev})).pending, false);
+    const state = await sync(c, a.files, {takeover: rev});
+    assert.equal(state.failure, undefined);
+    assert.equal(state.pending, false);
+    await sync(b, a.files);
+    once(a, kind, 'a2', [b, c]);
+    once(a, kind, 'b2', [b, c]);
+    once(a, kind, 'c2', [b, c]);
+  });
+}
+
+/**
+ * The device adds an item and synchronises; its first upload waits in staging, and the move to the
+ * songbook fails with a network failure before Dropbox has a job for it. The device releases the lock and
+ * never comes back. `ownerless`: the claim has no owner, as older code wrote it. `sent`: Dropbox made the
+ * move, and only its answer was lost.
+ */
+async function failedFirstUpload(device, kind, id, {ownerless = false, sent = false} = {}) {
+  device.change(d => kind.add(d, id));
+  const files = {
+    ...device.files,
+    async moveBatch(...args) {
+      if (sent) await device.files.moveBatch(...args);
+      throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.move-batch'}, 'Nettet falt.');
+    },
+  };
+  const {error} = await outcome(engine(device, files).run(true));
+  assert.ok(error instanceof SyncFailure && error.info.code === failureCodes.network, String(error));
+  assert.equal(lock(device).owner, null);
+  const [claim, ...more] = claims(device);
+  assert.deepEqual(more, []);
+  assert.equal(claim.owner, device.data.state.mutationOwner);
+  if (ownerless) {
+    const index = JSON.parse(device.entries.get(uploadIndexPath).text);
+    delete Object.values(index.entries)[0].owner;
+    await device.files.write(uploadIndexPath, JSON.stringify(index), device.entries.get(uploadIndexPath).rev);
+  }
+}
+/** A Synkroniser that waits for another device's first upload: unfinished, without a dialog or a failure. */
+async function unfinished(device, cloud, {manual = true} = {}) {
+  const state = await sync(device, cloud.files, {manual});
+  assert.equal(state.pending, true);
+  assert.equal(state.failure, undefined);
+}
+/**
+ * The device that was taken over comes back: at most two Synkroniser on each device and an answer to each
+ * dialog, without a failure. The other device took the item in without the personal settings, so the device
+ * that comes back is asked which ones apply.
+ */
+async function comesBack(a, b, kind) {
+  for (const device of [a, b, a]) assert.equal((await sync(device, a.files)).failure, undefined);
+  for (const conflict of a.data.state.conflicts) {
+    assert.equal(conflict.kind, 'personal');
+    assert.equal((await engine(a, a.files).run(true, {conflict, choice: 'local'})).failure, undefined);
+  }
+  assert.equal((await sync(b, a.files)).failure, undefined);
+  assert.equal(a.data.state.pending, false);
+  assert.equal(b.data.state.pending, false);
+  if (kind.field === 'songs')
+    for (const device of [a, b])
+      assert.equal(device.data.personal.find(p => kinds.song.items(device.data, 'a2')[0].id === p.songId).capo, 1);
+  assert.deepEqual(claims(a), []);
 }
 
 test('#171 4: a renewal under way when the run releases the lock is waited for, and the lock is released', async t => {

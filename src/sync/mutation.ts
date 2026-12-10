@@ -1,6 +1,6 @@
 import {AbandonedSync, DeferredSync, RetrySync, SyncFailure, TakenOver, failureCodes} from '../core/failure.ts';
 import type {RemoteFiles} from '../core/sync-model.ts';
-import type {SyncState} from './state.ts';
+import type {SyncState, UploadClaim} from './state.ts';
 import {appFolder, mutationPath} from '../core/paths.ts';
 
 type Lock = {version: 1; owner: string | null; libraryRev: string | null; renewal?: number};
@@ -28,10 +28,13 @@ function parse(text: string): Lock {
  * revision; a failed renewal means another device has taken over, and the run stops at once
  * without changing Dropbox again (#171 4). Another device notes the lock's revision and when it
  * first saw it; unchanged for 3 minutes, Synkroniser offers to take it over, conditional on that
- * revision. Clocks on different devices are never compared, and nothing is taken over by itself.
- * Dropbox cannot cancel a delayed ID-based move or folder creation the abandoned owner had sent:
- * the next Synkroniser puts it right. A device that finds its lock taken discards its own
- * unfinished jobs and claims and plans again. */
+ * revision. The same holds for another device's unfinished first uploads seen with the lock free: unchanged
+ * for 3 minutes, Synkroniser offers to place them, conditional on the lock held here and the claims as they
+ * were offered. A run stops renewing when it ends, whenever a renewal's answer comes. Clocks on different
+ * devices are never compared, and nothing is taken over by itself. Dropbox cannot cancel a delayed
+ * ID-based move or folder creation the abandoned owner had sent: the next Synkroniser puts it right. A
+ * device that finds its lock taken discards its own unfinished jobs and claims and plans again; one whose
+ * first upload was placed by another device finds the file where it was placed. */
 export function mutationFence(
   files: RemoteFiles,
   state: SyncState,
@@ -41,17 +44,20 @@ export function mutationFence(
     revision: string | undefined,
     value: Lock | undefined,
     timer: ReturnType<typeof setTimeout> | undefined,
-    renewing: Promise<void> | undefined;
+    renewing: Promise<void> | undefined,
+    /** The lock is renewed while an operation runs, and never after it has ended. */
+    renewal = false;
   /** Holds the lock with this revision and content, and renews it from now on. */
   function hold(rev: string, lock: Lock) {
     held = true;
     revision = rev;
     value = lock;
     state.mutationHeld = true;
+    renewal = true;
     schedule();
   }
   function schedule() {
-    stop();
+    if (timer !== undefined) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;
       renewing = renew().finally(() => {
@@ -59,30 +65,37 @@ export function mutationFence(
       });
     }, renewInterval);
   }
-  /** Stops renewing; the lock stays as it is. */
+  /**
+   * Stops renewing when the operation ends; the lock stays as it is. A renewal already sent is not
+   * followed by another, whenever its answer comes.
+   */
   function stop() {
+    renewal = false;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   }
   /** Writes the lock anew, conditional on its own revision. A failure stops the run without a retry. */
   async function renew() {
-    if (!held) return;
+    if (!held || !renewal) return;
     const next: Lock = {...value!, renewal: (value!.renewal ?? 0) + 1};
     try {
       const result = await files.write(mutationPath, JSON.stringify(next), revision!);
       if (!held) return;
       revision = result.rev;
       value = next;
-      schedule();
+      if (renewal) schedule();
     } catch (error) {
       held = false;
-      hooks.interrupt(
-        error instanceof SyncFailure && error.info.code === failureCodes.changed ? new TakenOver() : error,
-      );
+      if (renewal)
+        hooks.interrupt(
+          error instanceof SyncFailure && error.info.code === failureCodes.changed ? new TakenOver() : error,
+        );
     }
   }
   /** Answers true when the lock was taken straight from this device's own release: nobody has held it since. */
   async function acquire(takeover?: string) {
+    // A renewal sent before the last operation ended has the lock's revision.
+    if (renewing) await renewing;
     state.mutationOwner ??= crypto.randomUUID();
     state.mutationPending = true;
     await hooks.save();
@@ -126,11 +139,7 @@ export function mutationFence(
     if (lock?.owner !== state.mutationOwner) delete state.mutationTakenFrom;
     if (lock?.owner && lock.owner !== state.mutationOwner) {
       if (takeover && takeover === current!.rev) return take(lock, current!.rev);
-      if (state.mutationSeen?.rev !== current!.rev) {
-        state.mutationSeen = {rev: current!.rev, since: Date.now()};
-        await hooks.save();
-      }
-      if (Date.now() - state.mutationSeen.since >= abandonedAfter) throw new AbandonedSync(current!.rev);
+      if (await stood('mutationSeen', current!.rev)) throw new AbandonedSync(current!.rev);
       throw new DeferredSync('remote', 'En annen enhet har et uferdig mutasjonsløp.');
     }
     delete state.mutationSeen;
@@ -158,6 +167,40 @@ export function mutationFence(
     state.mutationFileId = result.id;
     await hooks.save();
     return false;
+  }
+  /**
+   * Notes what this device sees of another device's unfinished work, by its own clock. Answers whether it
+   * has stood unchanged for 3 minutes: then its device is regarded as gone.
+   */
+  async function stood(field: 'mutationSeen' | 'uploadsSeen', rev: string) {
+    if (state[field]?.rev !== rev) {
+      state[field] = {rev, since: Date.now()};
+      await hooks.save();
+    }
+    return Date.now() - state[field].since >= abandonedAfter;
+  }
+  /**
+   * Other devices' unfinished first uploads, seen while this device holds the lock (#171 4): their device
+   * released the lock without finishing them. With the lock held here, nobody else changes them. Answers
+   * the claims to take over: all of them when the user chose «Ta over» for them just as they are now;
+   * otherwise none, and the revision to offer when they have stood unchanged for 3 minutes.
+   */
+  async function uploads(claims: UploadClaim[], takeover?: string) {
+    const rev = claims.length
+      ? 'uploads:' +
+        claims
+          .map(claim => `${claim.stagePath}@${claim.rev}`)
+          .sort()
+          .join(',')
+      : undefined;
+    if (!rev || rev === takeover) {
+      if (state.uploadsSeen) {
+        delete state.uploadsSeen;
+        await hooks.save();
+      }
+      return {taken: claims};
+    }
+    return {taken: [], offer: (await stood('uploadsSeen', rev)) ? rev : undefined};
   }
   function own(libraryRev: string | null): Lock {
     return {version: 1, owner: state.mutationOwner!, libraryRev};
@@ -213,5 +256,5 @@ export function mutationFence(
     if (result?.id === state.mutationFileId && result.rev) state.mutationRelease = {rev: result.rev, libraryRev};
     await hooks.save();
   }
-  return {acquire, release, stop};
+  return {acquire, release, stop, uploads};
 }

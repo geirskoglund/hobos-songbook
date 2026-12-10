@@ -9,6 +9,7 @@ import {
   type Resolution,
 } from './state.ts';
 import {
+  AbandonedSync,
   DeferredSync,
   failureCodes,
   failureInfo,
@@ -102,6 +103,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
   delete s.state.failure;
   s.state.pending = true;
   s.state.awaitingDownload = false;
+  let offer: string | undefined;
   try {
     // A cursor-only check has no namespace effects and needs no shared fence.
     // Ignore only our mutex and diagnostic log; library/provenance changes
@@ -192,11 +194,15 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     s.uploads.clearDone();
     await s.save({recoveryComplete: manual && complete});
     if (!s.state.archivePending) await s.fence.release();
-    return s.state;
+    // Other devices' first uploads have stood unfinished for 3 minutes: Synkroniser offers them over once
+    // everything else is done (#171 4).
+    offer = manual && s.state.pending ? s.abandonedUploads : undefined;
+    if (!offer) return s.state;
   } catch (error) {
     await recordFailure(s, error);
     throw error;
   }
+  throw new AbandonedSync(offer);
 }
 
 /** Filen er endret i Dropbox siden siste kjente grunnlag, for alle filtyper (#176). */
@@ -334,10 +340,20 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: str
   const published = structuredClone(remote);
   s.uploads.observeManifest(published);
   s.claims = Object.values((await s.uploads.claims()).entries).filter(claim => !claimReady(claim, published));
-  // The first uploads of the device whose lock was taken over (#171 4), by the owner in the claim: a file
+  // The first uploads of the device whose lock was taken over (#171 4), by the owner in the claim, and those
+  // of devices that released the lock without finishing them, when the user chose «Ta over» for them: a file
   // in staging is placed where the claim says and taken in as a new file; the claim goes either way.
   const abandoned = s.state.mutationTakenFrom,
-    forgotten = await s.uploads.adopt(abandoned ? s.claims.filter(claim => claim.owner === abandoned) : []);
+    others = s.uploads.others(s.claims),
+    left = await s.fence.uploads(
+      others.filter(claim => !abandoned || claim.owner !== abandoned),
+      takeover,
+    ),
+    forgotten = await s.uploads.adopt([
+      ...others.filter(claim => abandoned && claim.owner === abandoned),
+      ...left.taken,
+    ]);
+  s.abandonedUploads = left.offer;
   s.claims = s.claims.filter(claim => !forgotten.has(claim.stagePath));
   if (abandoned) {
     delete s.state.mutationTakenFrom;

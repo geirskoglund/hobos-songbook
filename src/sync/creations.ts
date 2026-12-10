@@ -31,9 +31,10 @@ export function creationQueue(
   const jobs = (state.uploads ??= {});
   const inspect = (path: string) => (files.inspectFile ?? files.read)(path);
   /** A placement of another device's first upload (#171 4) is no upload of this device's own. */
-  const adoptKey = (operationId: string) => `adopt:${operationId}`;
+  const adoptKey = (operationId: string) => `adopt:${operationId}`,
+    adopted = (job: UploadJob) => job.key.startsWith(adoptKey(''));
   const record = (job: UploadJob, value: FileValue) => {
-    if (!job.key.startsWith(adoptKey(''))) hooks.record(job, value);
+    if (!adopted(job)) hooks.record(job, value);
   };
   async function metadata(): Promise<(path: string) => Promise<RemoteEntry | null>> {
     await hooks.check();
@@ -460,7 +461,7 @@ export function creationQueue(
    * elsewhere or gone is left. The answer is the staging paths of the placements done.
    */
   async function adopt(claims: UploadClaim[]) {
-    const group = Object.values(jobs).filter(job => job.key.startsWith(adoptKey('')));
+    const group = Object.values(jobs).filter(adopted);
     const inspectMeta = claims.length ? await metadata() : undefined;
     for (const claim of claims) {
       if (jobs[adoptKey(claim.operationId)]) continue;
@@ -526,5 +527,20 @@ export function creationQueue(
     }
     state.abandoned = keep;
   }
-  return {prepare, request, ready, accept, recover, resume, place, replace, discard, discardMany, sweep, isNew, adopt};
+  return {
+    prepare,
+    request,
+    ready,
+    accept,
+    recover,
+    resume,
+    place,
+    replace,
+    discard,
+    discardMany,
+    sweep,
+    isNew,
+    adopt,
+    adopted,
+  };
 }

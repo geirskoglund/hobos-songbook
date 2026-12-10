@@ -632,3 +632,91 @@ test('#171 18/19: Synkroniser waits for a stalled device without a dialog, then 
   expect(lock().owner).toBe(null);
   expect(Object.keys(library().songs)).toHaveLength(2);
 });
+
+test('#171 18/19/23: Synkroniser waits for another device’s unfinished first upload without a dialog, then offers «Avbryt» and «Ta over» after 3 minutes, and «Ta over» places the song and finishes', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.clock.install();
+  await page.goto(url);
+  await importAndOpenSong(page, 'en.cho', '{t: Første}\nOrd');
+  await goSongs(page);
+  const library = () => JSON.parse(mock.find('/.app/library.json')?.text ?? '{"songs":{}}');
+  await expect.poll(() => Object.keys(library().songs).length).toBe(1);
+  await expect.poll(() => JSON.parse(mock.find('/.app/mutation.json').text).owner).toBe(null);
+  // Another device uploaded a new song to staging, released the lock when the move failed, and never came back.
+  const id = '22222222-2222-4222-8222-222222222222',
+    stagePath = `/.app/uploads/${id}.cho`,
+    target = '/Songbooks/Standard/Private/Annen.cho',
+    staged = mock.put(stagePath, '{t: Annen}\nOrd'),
+    claims = () => Object.keys(JSON.parse(mock.find('/.app/upload-index.json')?.text ?? '{"entries":{}}').entries);
+  mock.put(
+    '/.app/upload-index.json',
+    JSON.stringify({
+      version: 1,
+      entries: {
+        [id]: {
+          operationId: id,
+          field: 'songs',
+          role: 'content',
+          song: {
+            id: 'annen',
+            songbookId: 'standard',
+            path: target,
+            origin: {kind: 'local', filename: 'Annen.cho', importedAt: ''},
+            fileId: staged.id,
+          },
+          book: {
+            id: 'standard',
+            name: 'Standard',
+            path: '/Songbooks/Standard',
+            folderId: mock.find('/Songbooks/Standard').id,
+          },
+          stagePath,
+          target,
+          fileId: staged.id,
+          rev: staged.rev,
+          owner: '00000000-0000-4000-8000-0000000000aa',
+        },
+      },
+    }),
+  );
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await syncPage(page);
+  // #171 18: less than 3 minutes: Synkroniser waits without a dialog and without a failure.
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
+  await page.clock.fastForward(2 * 60_000);
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(dialog).toHaveCount(0);
+  // #171 19: after 3 minutes Synkroniser offers to take over, with the same dialog as for a stalled lock.
+  await page.clock.fastForward(60_000);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(takeoverText);
+  await expect(dialog.locator('.dialog-footer button')).toHaveText(['Avbryt', 'Ta over']);
+  await expect(dialog.getByRole('button')).toHaveCount(2);
+  // Avbryt changes nothing; an automatic synchronisation shows no dialog.
+  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(claims()).toEqual([id]);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(dialog).toHaveCount(0);
+  // #171 23: «Ta over» places the song where the claim says, and the synchronisation finishes.
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', {name: 'Ta over', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
+  await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
+  expect(claims()).toEqual([]);
+  expect(mock.find(stagePath)).toBeFalsy();
+  expect(mock.find(target)?.id).toBe(staged.id);
+  expect(Object.values(library().songs).filter(link => link.fileId === staged.id)).toHaveLength(1);
+});

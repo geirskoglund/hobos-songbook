@@ -229,6 +229,8 @@ export interface SyncState {
   mutationLost?: boolean;
   /** Another device's lock as this device first saw it, by its own clock: unchanged for 3 minutes, its owner is gone. */
   mutationSeen?: {rev: string; since: number};
+  /** Other devices' unfinished first uploads as this device first saw them, by its own clock, with the lock free. */
+  uploadsSeen?: {rev: string; since: number};
   /** The owner of the lock this device took over, whose first uploads are completed or discarded. */
   mutationTakenFrom?: string;
   movedSongs?: Record<string, SongLink>;

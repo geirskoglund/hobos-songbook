@@ -308,6 +308,16 @@ export function uploadQueue(
     if (paths.size) await bridge.forget(paths);
     return paths;
   }
+  /**
+   * The claims of other devices' first uploads (#171 4). A claim without an owner, as older code wrote it,
+   * is another device's unless this device stages that file as its own first upload.
+   */
+  function others(claims: UploadClaim[]) {
+    const own = new Set(
+      Object.values(journal).flatMap(job => (job.creation && !creations.adopted(job) ? [job.creation.path] : [])),
+    );
+    return claims.filter(claim => claim.owner !== state.mutationOwner && !own.has(claim.stagePath));
+  }
   async function discard(field: FileKind['field'], id: string) {
     return (await discardMany(field, [id])).has(id);
   }
@@ -328,6 +338,7 @@ export function uploadQueue(
     discardOriginal,
     forsake,
     adopt,
+    others,
     claims: bridge.load,
     observeManifest: (manifest: Manifest) => {
       published = manifest;
