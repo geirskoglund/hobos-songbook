@@ -1,7 +1,14 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import {cleanPersonal, reconcilePersonal} from '../domain/annotations.ts';
 import {standardSongbook, songbookName, MissingSongbookError, withSongbook, type Songbook} from '../domain/songbook.ts';
-import {readSetlist, rememberSongs, setlistName, type Setlist, type SetlistItem} from '../domain/setlist.ts';
+import {
+  duplicateSetlist,
+  readSetlist,
+  rememberSongs,
+  setlistName,
+  type Setlist,
+  type SetlistItem,
+} from '../domain/setlist.ts';
 import {rememberDeleted, trackLocal} from './journal.ts';
 import {importedSong} from '../domain/song.ts';
 import {readOnlyImport} from '../domain/edit-session.ts';
@@ -410,6 +417,26 @@ export function songStorage(namespace: string) {
     return saved && readSetlist(saved);
   }
   /**
+   * #119 F32: lagrer en kopi av den lagrede setlisten `sourceId` som en ny setliste `id`, i samme
+   * sangbok og øverst i oversikten.
+   */
+  async function duplicateStoredSetlist(sourceId: string, id: string): Promise<Setlist> {
+    const [saved] = await writeFile<StoredSetlist>('setlists', id, {
+      problem: 'Kunne ikke duplisere setlisten. Prøv igjen.',
+      all: true,
+      next(_current, {refuse, all}) {
+        const source = all.find(item => item.id === sourceId);
+        if (!source) refuse('Setlisten finnes ikke lenger. Åpne oversikten på nytt.');
+        return duplicateSetlist(
+          source!,
+          id,
+          all.reduce((time, item) => Math.max(time, item.createdAt + 1), Date.now()),
+        );
+      },
+    });
+    return readSetlist(saved!);
+  }
+  /**
    * Endrer setlistens elementer og lagrer dem med en gang (#119 F05), gjennom den felles lagringen.
    * Eldre `songIds` erstattes av elementene; andre felt beholdes. Lagringen avvises når den lagrede
    * setlisten er en annen enn `baseline`, den skjermbildet startet fra, som for en sang (K13).
@@ -623,6 +650,7 @@ export function songStorage(namespace: string) {
     createSetlist: (id: string, name: string, songbookId: string) => writeSetlist(id, name, {songbookId}),
     renameSetlist: (id: string, name: string) => writeSetlist(id, name),
     deleteSetlist: (id: string) => writeSetlist(id),
+    duplicateSetlist: duplicateStoredSetlist,
     changeSetlistItems,
     rememberSetlistSongs,
     updatePersonal,

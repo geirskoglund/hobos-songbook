@@ -52,6 +52,24 @@ export function readSetlist<T extends {items?: SetlistItem[]; songIds?: string[]
   };
 }
 
+/**
+ * #119 F32: kopien får ny identitet, samme elementer i samme rekkefølge og navnet «[navn] (kopi)», i
+ * samme sangbok. Elementene kopieres, så endringer i kopien ikke når originalen.
+ */
+export function duplicateSetlist(
+  source: Pick<Setlist, 'name' | 'songbookId'> & {items?: SetlistItem[]; songIds?: string[]},
+  id: string,
+  createdAt: number,
+): Setlist {
+  return {
+    id,
+    name: `${source.name} (kopi)`,
+    createdAt,
+    items: structuredClone(readSetlist(source).items),
+    songbookId: source.songbookId,
+  };
+}
+
 /** Sangene som står i setlisten. */
 export const setlistSongIds = (items: readonly SetlistItem[]) =>
   new Set(items.flatMap(item => (item.type === 'song' ? [item.songId] : [])));

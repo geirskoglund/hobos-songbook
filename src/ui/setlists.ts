@@ -182,6 +182,7 @@ export function startSetlists(
           opener,
           [
             {name: 'Endre info', icon: 'rediger', run: () => edit(opener, item)},
+            {name: 'Dupliser', icon: 'dupliser', run: () => void duplicate(item)},
             {name: 'Slett', icon: 'slett', run: () => remove(opener, item)},
           ],
           'below',
@@ -264,6 +265,21 @@ export function startSetlists(
     } catch (cause) {
       await files.close('setlist');
       throw cause;
+    }
+  }
+  /**
+   * #119 F32: kopien lagres som en ny setliste i samme sangbok og synkes som andre setlister.
+   * Oversikten ruller til toppen, der kopien står, og kopien får fokus.
+   */
+  async function duplicate(item: Setlist) {
+    const id = crypto.randomUUID();
+    try {
+      const saved = await editing(id, () => storage.duplicateSetlist(item.id, id));
+      options.library.saved('setlists', saved);
+      window.scrollTo(0, 0);
+      query(`setlist-${id}`).focus({preventScroll: true});
+    } catch (cause) {
+      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke duplisere setlisten. Prøv igjen.';
     }
   }
   function remove(opener: HTMLElement, item: Setlist) {

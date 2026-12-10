@@ -145,7 +145,8 @@ for (const width of [320, 768, 1440])
       await expect(menu).toHaveCSS('border-radius', '16px');
       await weakBackdrop(menu);
       expect((await menu.boundingBox()).width).toBeCloseTo(265, 0);
-      expect(await height(menu)).toBeCloseTo(139, 0);
+      // H04 grows by one row per action: the setlist menu has Endre info, Dupliser and Slett (#126).
+      expect(await height(menu)).toBeCloseTo(id === 'setlist' ? 207.5 : 139, 0);
       await expect(menu.getByRole('menuitem').first()).toHaveCSS('font-size', '17px');
       for (const action of await menu.getByRole('menuitem').all()) {
         const columns = await action.evaluate(n => {
