@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {DropboxError} from '../src/adapters/dropbox.ts';
 
 /** En import fra en annen kontos delte mappe, registrert i Standard (#130, #131). */
-export const url = 'https://www.dropbox.com/scl/fo/kilde/Bandet?rlkey=a';
+const url = 'https://www.dropbox.com/scl/fo/kilde/Bandet?rlkey=a';
 export const base = '/Songbooks/Standard/Import/Bandet';
 
 /** Another account's shared folder: link-relative paths, stable file IDs and per-folder cursors. */
