@@ -60,7 +60,7 @@ test('#130: Synkroniser fetches .setlist files with the songs, also from subfold
   assert.equal(setlist.name, 'Øving');
   assert.equal(setlist.songbookId, 'standard');
   assert.equal(setlist.origin.sourceId, 'bandet');
-  // F12 for now (#131 links them): every song keeps the title and key the setlist has.
+  // Every song keeps the title and key the setlist has; #131 links the songs.
   assert.deepEqual(
     setlist.items.map(item => (item.type === 'song' ? [item.title, item.key] : item.type)),
     [['Alpha', 'G'], 'pause', 'reminder', ['Gamma', null]],

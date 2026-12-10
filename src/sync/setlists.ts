@@ -25,6 +25,8 @@ import type {SetlistLink} from '../core/sync-model.ts';
  * filen, og bokmappen arkiveres når ingen kobling peker på boken. Uten målbok venter setlisten på
  * svaret på spørsmålet om innhold i en slettet sangbok. Andre enheter følger koblingen ved
  * Synkroniser.
+ * Mottatte setlister (#131): sangene kobles til sanger mottakeren har i oversettelsen av
+ * sangreferansene, ved hver Synkroniser; mot Dropbox har setlisten sangene i filen.
  */
 
 interface SetlistFile {
