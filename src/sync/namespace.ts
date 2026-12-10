@@ -339,20 +339,19 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           // A file to Private in the songbook its link points to, on the same terms for every file kind
           // (#178): the kind is the target's, and the link is the device's own link of that kind, or the
           // library's, with the file's ID, and the link has the fields that link has besides ID, book and file
-          // (its origin), and no others. The source book is named, and checked before the move (#168).
+          // (its origin), and no others. The source book is named, and checked before the move (#168). A
+          // file whose import no longer exists goes to the same path in the book's Import folder (#183); a
+          // setlist's reservation has no origin, so a received setlist's fields are its link's.
           const link = entry.link,
-            kind = fileKinds.find(kind => kind.locate(entry.to)?.area === 'Private'),
-            known =
-              link &&
-              kind &&
-              (kind.reservations(state)[link.id] ??
-                (manifest && kind.links(manifest)[link.id]) ??
-                kind.links(state.manifest)[link.id]);
+            kind = fileKinds.find(kind => ['Private', 'Import'].includes(kind.locate(entry.to)?.area ?? '')),
+            linked =
+              link && kind && ((manifest && kind.links(manifest)[link.id]) ?? kind.links(state.manifest)[link.id]),
+            known = link && kind && (kind.reservations(state)[link.id] ?? linked);
           if (
             !link ||
             !kind ||
             known?.fileId !== entry.fileId ||
-            Object.keys(kind.extra(known)).join() !== Object.keys(kind.extra(link)).join() ||
+            Object.keys(kind.extra(linked ?? known)).join() !== Object.keys(kind.extra(link)).join() ||
             !entry.sourceBookFolderId ||
             !books[link.songbookId] ||
             !entry.toReference
@@ -360,11 +359,12 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
             throw invalid();
           const parent = await inspect(entry.toReference.split('/')[0]),
             book = books[link.songbookId],
-            actual = await inspect(entry.fileId);
+            actual = await inspect(entry.fileId),
+            place = parent?.folder ? kind.locate(`${parent.path}/${entry.toReference.split('/')[1]}`) : undefined;
           if (
-            !parent?.folder ||
-            (await inspect(parent.path.slice(0, parent.path.lastIndexOf('/'))))?.id !== book.folderId ||
-            parent.path.split('/').at(-1)!.toLowerCase() !== 'private' ||
+            !place ||
+            place.area !== kind.locate(entry.to)!.area ||
+            (await inspect(place.bookPath))?.id !== book.folderId ||
             entry.toReference.split('/')[1] !== entry.to.split('/').at(-1) ||
             (actual && (actual.folder || fileKinds.some(other => other !== kind && other.isFile(actual.path))))
           )
@@ -374,7 +374,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         const entry = item as FolderEntry;
         if (
           typeof entry.path !== 'string' ||
-          !/^\/(?:Deleted|\.app(?:\/(?:songs|uploads))?|Songbooks(?:\/[^/]+(?:\/(?:Private|Shared|Import|Originals|Deleted))?)?)$/i.test(
+          !/^\/(?:Deleted|\.app(?:\/(?:songs|uploads))?|Songbooks(?:\/[^/]+(?:\/(?:Private|Shared|Import(?:\/[^/]+)*|Originals|Deleted))?)?)$/i.test(
             entry.path,
           )
         )

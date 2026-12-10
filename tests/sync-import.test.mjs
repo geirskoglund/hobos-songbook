@@ -860,9 +860,16 @@ async function sourceWins(f, {alfa, beta}) {
     assert.equal(library.songs[alfa], undefined);
     assert.ok(library.deletedSongs[alfa]);
     assert.equal(library.songs[beta].path, `${base}/Alfa.cho`);
-    const copies = [...f.entries.values()].filter(entry => !entry.folder && entry.path.endsWith('.cho'));
+    // No song is left with Alfa's name, in the library, on the device or as a file outside Deleted.
     assert.deepEqual(
-      copies.map(entry => entry.path),
+      f.data.songs.filter(song => song.title === 'Alfa'),
+      [],
+    );
+    const left = [...f.entries.values()].filter(
+      entry => !entry.folder && /\.cho$/.test(entry.path) && !entry.path.includes('/Deleted/'),
+    );
+    assert.deepEqual(
+      left.filter(entry => entry.path.includes('Alfa')).map(entry => entry.path),
       [`${base}/Alfa.cho`],
     );
   }
@@ -880,4 +887,6 @@ test('#183: the same when the kept song was moved by hand and the import moves i
   await f.files.move(`${base}/Alfa.cho`, '/Songbooks/Standard/Private/Alfa.cho');
   ids.source.move('/Beta.cho', '/Alfa.cho');
   await sourceWins(f, ids);
+  // The copy outside the import folder goes to the songbook's Deleted folder, as any deleted file.
+  assert.equal(await read(f, '/Songbooks/Standard/Deleted/Alfa.cho'), '{t: Alfa}\nA');
 });

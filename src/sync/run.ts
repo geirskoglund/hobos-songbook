@@ -55,7 +55,14 @@ import {
   type FilePlan,
   type Published,
 } from './kinds.ts';
-import {fetchImports, finishRemovals, importsPending, removeImports} from './shared-imports.ts';
+import {
+  answered,
+  answeringImports,
+  fetchImports,
+  finishRemovals,
+  importsPending,
+  removeImports,
+} from './shared-imports.ts';
 import {deletedFolder, isBookPath, libraryPath, mutationPath, personalPath, syncErrorsPath} from '../core/paths.ts';
 
 type BookResolution = Extract<Resolution, {conflict: DeletedBookConflict}>;
@@ -139,6 +146,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     confirmTrashed(s, remote);
     await followStoredTargets(s, remote, base, manual);
     const {local, merged, pendingNames} = await mergeLibrary(s, remote, base, published, manual);
+    await answeringImports(s);
     awaitChoices(s, merged);
     await reservePaths(s, merged);
     // A published link stays as Dropbox has it until the plan finishes the file, for every file kind, and
@@ -1104,6 +1112,7 @@ async function settleNamespace(s: SyncSession, merged: Manifest, trashed: boolea
       find: s.index.find,
       move: s.namespace.move,
       publish,
+      answered: link => answered(s, link),
     },
     !manual,
   );

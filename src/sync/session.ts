@@ -54,6 +54,8 @@ export class SyncSession {
   abandonedUploads: string | undefined;
   /** Shared-folder listings already received in this run, so a probe is not listed twice. */
   importListings = new Map<string, SharedListing>();
+  /** The imports that answer for the files in their import folders in this run (#183). */
+  answering = new Set<string>();
   /** The index was refreshed in this run, before the lock was taken. */
   indexFresh = false;
   /** Files read when they were found in this run, by file ID, so the plan reads each file once (#176). */
@@ -142,6 +144,7 @@ export class SyncSession {
       save = (changes?: CommitChanges) => this.save(changes);
     this.confirmedLinks = {};
     this.importListings = new Map();
+    this.answering = new Set();
     this.indexFresh = false;
     this.found = new Map();
     this.movedRevs = new Map();

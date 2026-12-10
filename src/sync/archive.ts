@@ -24,6 +24,8 @@ export async function archiveBooks(
     publish(value: Manifest): Promise<void>;
     find(path: string): RemoteEntry | undefined;
     move(entries: MoveEntry[]): Promise<void>;
+    /** The link's file is in the folder of an import that answers for it (#183). */
+    answered(link: object): boolean;
   },
   /** Automatic run: imported copies wait for the manual Synkroniser that moves them (#108). */
   automatic = false,
@@ -89,8 +91,9 @@ export async function archiveBooks(
       )
         continue;
       // Only a manual Synkroniser fetches imports, and with them it moves their copies to the target (#108).
-      const copy = (link: {fileId?: string; path: string; origin?: {kind: string}}) =>
-        link.origin?.kind === 'external' &&
+      // The files of an import that no longer exists follow the book as other files do (#183).
+      const copy = (link: {fileId?: string; path: string}) =>
+        hooks.answered(link) &&
         pathKey(hooks.find(link.fileId ?? link.path)?.path ?? '').startsWith(pathKey(actual.path) + '/import/');
       if (automatic && held.some(({links}) => links.some(copy))) {
         waiting = true;
