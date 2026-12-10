@@ -3200,3 +3200,19 @@ test('#185: when the Dropbox connection must be renewed during Publiser, the mes
     await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Slett'], {timeout: 500});
   }).toPass();
 });
+
+test('#185: a message about a setlist that is deleted goes away with it', async ({page, context}) => {
+  const mock = await publishedSetlist(page, context);
+  await create(page, 'Annen');
+  await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Annen.setlist'))).toBe(true);
+  await page.route('**://*.dropboxapi.com/**', route => route.abort('failed'));
+  const status = page.locator('#setlists-status');
+  await page.locator('#setlist-list .row-choice', {hasText: 'Øving'}).locator('..').locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
+  await expect(status).toHaveText('Dropbox utilgjengelig. Prøv senere.', {timeout: 12000});
+  await page.locator('#setlist-list .row-choice', {hasText: 'Øving'}).locator('..').locator('.row-menu').click();
+  await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+  await page.getByRole('button', {name: 'Slett', exact: true}).click();
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Annen0 sanger']);
+  await expect(status).toHaveText('');
+});
