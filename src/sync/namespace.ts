@@ -14,7 +14,7 @@ import {
 import {metadataView, pathKey} from './remote.ts';
 import {ownSong, songLocation} from './model.ts';
 import {fileKinds} from './kinds.ts';
-import {bookPath, deletedFolder, isBookPath, personalPath, renameStagingPath} from '../core/paths.ts';
+import {bookPath, deletedFolder, isBookPath, personalPath, renameStagingPath, trashablePath} from '../core/paths.ts';
 import {
   type DeleteEntry,
   type FolderEntry,
@@ -96,14 +96,27 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
   }
   /**
    * The moved file or folder still lies where the move takes it from: a file where its kind lies in the
-   * songbook with the source book's folder ID, for every file kind (#168), or an archived book's folder
-   * at its source path. A move by ID that Dropbox has not carried out may then be planned and sent again
-   * (#171 1); a late first move only takes it where the new one takes it.
+   * songbook with the source book's folder ID, for every file kind (#168); a deleted file directly in
+   * Private or Shared of the songbook whose Deleted it goes to, for every file kind; a renamed book's
+   * folder at the path its rename started from; or an archived book's folder at its source path. A move
+   * by ID that Dropbox has not carried out may then be planned and sent again (#171 1); a late first move
+   * only takes it where the new one takes it.
    */
   async function atSource(entry: MoveEntry, actual: RemoteEntry | null) {
-    if (!actual || actual.id !== entry.fileId) return false;
-    if (entry.archive) return Boolean(actual.folder) && pathKey(actual.path) === pathKey(entry.archive.sourcePath);
-    if (!entry.sourceBookFolderId || actual.folder) return false;
+    if (!actual || actual.id !== entry.fileId || Boolean(actual.folder) !== Boolean(entry.folder)) return false;
+    const from = entry.archive
+      ? entry.archive.sourcePath
+      : entry.book
+        ? state.renames?.[entry.book.id]?.from
+        : entry.trash
+          ? trashablePath.exec(actual.path)?.[1]
+          : undefined;
+    if (entry.trash) {
+      const deleted = await inspect(entry.toReference!.split('/')[0]);
+      return Boolean(from && deleted?.folder && pathKey(parentPath(deleted.path)) === pathKey(from));
+    }
+    if (from) return pathKey(actual.path) === pathKey(from);
+    if (!entry.sourceBookFolderId) return false;
     const bookPath = fileKinds.find(kind => kind.locate(entry.to))?.locate(actual.path)?.bookPath;
     return Boolean(bookPath) && (await inspect(bookPath!))?.id === entry.sourceBookFolderId;
   }

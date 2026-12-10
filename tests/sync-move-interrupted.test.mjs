@@ -66,15 +66,16 @@ async function connected(kind) {
 const toB = kind => entry => entry.to.startsWith('/Songbooks/B/Private/') && entry.to.endsWith(kind.ext);
 const lost = () => new SyncFailure({code: failureCodes.network, stage: 'dropbox.request'}, 'svaret uteble');
 /**
- * The first move of the file to B is sent, and the answer never comes. With `moved`, Dropbox has moved
- * the file; otherwise the move waits in `late` and Dropbox carries it out when it is called.
+ * The first move batch with an entry `pick` takes is sent, and the answer never comes. With `moved`,
+ * Dropbox has carried it out; otherwise it waits in `late` and Dropbox carries it out when that is
+ * called, or, with `before`, just before the second one.
  */
-function interrupt(f, kind, {moved = false, before} = {}) {
+function interrupt(f, pick, {moved = false, before} = {}) {
   const move = f.files.moveBatch,
     sent = [];
   let delayed;
   f.files.moveBatch = async entries => {
-    if (entries.some(toB(kind))) {
+    if (entries.some(pick)) {
       sent.push(structuredClone(entries));
       if (sent.length === 1) {
         if (moved) await move(entries);
@@ -118,7 +119,7 @@ const moveTo =
 for (const [name, kind] of Object.entries(kinds)) {
   test(`#171 4: a ${name} move whose answer is lost and that Dropbox did not carry out is sent again at the next Synkroniser, which finishes`, async () => {
     const f = await connected(kind),
-      move = interrupt(f, kind);
+      move = interrupt(f, toB(kind));
     moveTo()(kind)(f);
     await assert.rejects(f.run(), /svaret uteble/);
     const state = await sync(f);
@@ -130,7 +131,7 @@ for (const [name, kind] of Object.entries(kinds)) {
 
   test(`#171 5: a ${name} move whose answer is lost but that Dropbox carried out is not sent again, and the run finishes`, async () => {
     const f = await connected(kind),
-      move = interrupt(f, kind, {moved: true});
+      move = interrupt(f, toB(kind), {moved: true});
     moveTo()(kind)(f);
     await assert.rejects(f.run(), /svaret uteble/);
     const state = await sync(f);
@@ -143,7 +144,7 @@ for (const [name, kind] of Object.entries(kinds)) {
   for (const when of ['after', 'before'])
     test(`#171 6: Dropbox carrying out the first ${name} move late, ${when} the new one is sent, leaves one file and no failure at the next Synkroniser`, async () => {
       const f = await connected(kind),
-        move = interrupt(f, kind, {before: when === 'before'});
+        move = interrupt(f, toB(kind), {before: when === 'before'});
       moveTo()(kind)(f);
       await assert.rejects(f.run(), /svaret uteble/);
       assert.equal((await sync(f)).failure, undefined);
@@ -162,7 +163,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     delete b.data.state.mutationPending;
     delete b.data.state.mutationRelease;
     b.change(d => (d.personal.find(item => item.songId === 'one').capo = 7));
-    interrupt(a, kind);
+    interrupt(a, toB(kind));
     moveTo()(kind)(a);
     await assert.rejects(a.run(), /svaret uteble/);
     // While the move is unknown, the other device waits.
@@ -245,7 +246,7 @@ for (const [name, kind] of Object.entries(kinds)) {
   ])
     test(`#171 1: a ${name} move from a source book ${change} in the same run is sent again, and the next Synkroniser finishes`, async () => {
       const f = await connected(kind),
-        move = interrupt(f, kind);
+        move = interrupt(f, toB(kind));
       f.change(d => {
         kind.item(d).songbookId = 'b';
         edit(d);
@@ -282,3 +283,227 @@ for (const [name, kind] of Object.entries(kinds)) {
     once(f, kind);
   });
 }
+
+// #171 1, utvidet: flyttingen av en slettet sang eller setliste til sangbokens Deleted, og flyttingen av
+// sangbokmappen ved nytt navn, følger samme regel.
+
+const deleted = {songs: 'deletedSongs', setlists: 'deletedSetlists'};
+function remove(kind) {
+  return f =>
+    f.change(d => {
+      d[kind.field] = d[kind.field].filter(item => item.id !== kind.id);
+      if (kind.field === 'songs') d.personal = d.personal.filter(item => item.songId !== kind.id);
+      ((d.journal.deleted ??= {})[kind.field] ??= []).push(kind.id);
+    });
+}
+const toDeleted = entry => Boolean(entry.trash);
+/** The deleted file is once in Dropbox, in Deleted of its songbook, with its mark; nothing else is gone. */
+function trashedOnce(f, kind, fileId) {
+  const files = [...f.entries.values()].filter(entry => !entry.folder && entry.id === fileId);
+  assert.equal(files.length, 1, 'one file');
+  assert.ok(files[0].path.startsWith('/Songbooks/A/Deleted/'), files[0].path);
+  assert.equal(filesOf(f, kind).filter(entry => entry.path.startsWith('/Songbooks/A/')).length, 0);
+  const value = library(f);
+  assert.equal(value[deleted[kind.field]][kind.id].fileId, fileId);
+  assert.equal(value[kind.field]?.[kind.id], undefined);
+  assert.equal(kind.items(f.data).length, 0);
+}
+
+for (const [name, kind] of Object.entries(kinds)) {
+  const deletedOne = async options => {
+    const f = await connected(kind),
+      fileId = library(f)[kind.field][kind.id].fileId,
+      move = interrupt(f, toDeleted, options);
+    remove(kind)(f);
+    await assert.rejects(f.run(), /svaret uteble/);
+    return {f, fileId, move};
+  };
+
+  test(`#171 4: a deleted ${name} whose move to Deleted lost its answer and was not carried out is moved again at the next Synkroniser`, async () => {
+    const {f, fileId, move} = await deletedOne();
+    assert.equal((await sync(f)).failure, undefined);
+    await done(f);
+    assert.equal(move.sent.length, 2);
+    trashedOnce(f, kind, fileId);
+  });
+
+  test(`#171 5: a deleted ${name} whose move to Deleted lost its answer but was carried out is not moved again`, async () => {
+    const {f, fileId, move} = await deletedOne({moved: true});
+    assert.equal((await sync(f)).failure, undefined);
+    await done(f);
+    assert.equal(move.sent.length, 1);
+    trashedOnce(f, kind, fileId);
+  });
+
+  for (const when of ['after', 'before'])
+    test(`#171 6: Dropbox carrying out the first move of a deleted ${name} to Deleted late, ${when} the new one is sent, leaves one file and no failure`, async () => {
+      const {f, fileId, move} = await deletedOne({before: when === 'before'});
+      assert.equal((await sync(f)).failure, undefined);
+      if (when === 'after') await move.late();
+      await done(f);
+      trashedOnce(f, kind, fileId);
+    });
+
+  test(`#171 7: after the move of a deleted ${name} to Deleted is sent again, another device can synchronise at once`, async () => {
+    const a = await connected(kind),
+      b = fixture(),
+      fileId = library(a)[kind.field][kind.id].fileId;
+    b.data = a.data;
+    delete b.data.state.mutationOwner;
+    delete b.data.state.mutationPending;
+    delete b.data.state.mutationRelease;
+    b.change(d => d.songbooks.push({id: 'c', name: 'C'}));
+    interrupt(a, toDeleted);
+    remove(kind)(a);
+    await assert.rejects(a.run(), /svaret uteble/);
+    await assert.rejects(sync(b, a), error => error.reason === 'remote');
+    assert.equal((await sync(a)).failure, undefined);
+    assert.equal(lock(a).owner, null);
+    assert.equal((await sync(b, a)).failure, undefined);
+    await done(b, a);
+    assert.equal(kind.items(b.data).length, 0);
+    assert.equal(library(a).books.c.name, 'C');
+    trashedOnce(a, kind, fileId);
+  });
+
+  test(`#171 8: a move of a ${name} file to Deleted that was never sent and is not authorised is dropped, and the next run finishes`, async () => {
+    const f = await connected(kind),
+      file = filesOf(f, kind).find(entry => entry.path.startsWith('/Songbooks/A/')),
+      sent = [],
+      move = f.files.moveBatch;
+    f.files.moveBatch = async entries => {
+      sent.push(structuredClone(entries));
+      return move(entries);
+    };
+    const name = file.path.split('/').at(-1);
+    // No deletion mark: the authorisation refuses it.
+    f.data.state.namespaceJob = {
+      id: crypto.randomUUID(),
+      kind: 'move',
+      attempt: 0,
+      entries: [
+        {
+          key: 'trash:' + file.id,
+          from: file.id,
+          fileId: file.id,
+          to: `/Songbooks/A/Deleted/${name}`,
+          toReference: `${folderId(f, '/Songbooks/A/Deleted')}/${name}`,
+          trash: true,
+        },
+      ],
+    };
+    await done(f);
+    assert.equal(f.data.state.namespaceJob, undefined);
+    assert.deepEqual(sent, []);
+    assert.equal(f.entries.get(file.path.toLowerCase())?.id, file.id);
+    assert.equal(kind.items(f.data).length, 1);
+  });
+}
+
+/** Book A with a song and a setlist, renamed A2 here. */
+async function renamed(options) {
+  const f = await connected(kinds.song);
+  f.change(d => kinds.setlist.add(d));
+  await sync(f);
+  const folder = folderId(f, '/Songbooks/A'),
+    move = interrupt(f, entry => Boolean(entry.book) && entry.fileId === folder, options);
+  f.change(d => (d.songbooks.find(book => book.id === 'a').name = 'A2'));
+  await assert.rejects(f.run(), /svaret uteble/);
+  return {f, folder, move};
+}
+/** The folder has the new name, and the song and the setlist in it are each once there (#171 3). */
+function renamedOnce(f, folder) {
+  assert.equal(f.entries.get('/songbooks/a2')?.id, folder);
+  assert.equal(f.entries.get('/songbooks/a'), undefined);
+  const value = library(f);
+  assert.equal(value.books.a.name, 'A2');
+  for (const kind of Object.values(kinds)) {
+    const files = filesOf(f, kind).filter(entry => /^\/Songbooks\/A2?\//.test(entry.path));
+    assert.equal(files.length, 1, kind.field);
+    assert.ok(files[0].path.startsWith('/Songbooks/A2/Private/'), files[0].path);
+    assert.equal(value[kind.field][kind.id].path, files[0].path);
+    assert.equal(value[kind.field][kind.id].fileId, files[0].id);
+    assert.equal(kind.items(f.data).length, 1);
+    assert.equal(kind.item(f.data).songbookId, 'a');
+  }
+  assert.equal(f.data.songbooks.find(book => book.id === 'a').name, 'A2');
+}
+
+test('#171 4: a songbook folder rename that lost its answer and was not carried out is sent again at the next Synkroniser', async () => {
+  const {f, folder, move} = await renamed();
+  assert.equal((await sync(f)).failure, undefined);
+  await done(f);
+  assert.equal(move.sent.length, 2);
+  renamedOnce(f, folder);
+});
+
+test('#171 5: a songbook folder rename that lost its answer but was carried out is not sent again', async () => {
+  const {f, folder, move} = await renamed({moved: true});
+  assert.equal((await sync(f)).failure, undefined);
+  await done(f);
+  assert.equal(move.sent.length, 1);
+  renamedOnce(f, folder);
+});
+
+for (const when of ['after', 'before'])
+  test(`#171 6: Dropbox carrying out the first songbook folder rename late, ${when} the new one is sent, leaves one folder and no failure`, async () => {
+    const {f, folder, move} = await renamed({before: when === 'before'});
+    assert.equal((await sync(f)).failure, undefined);
+    if (when === 'after') await move.late();
+    await done(f);
+    renamedOnce(f, folder);
+  });
+
+test('#171 7: after a songbook folder rename is sent again, another device can synchronise at once', async () => {
+  const a = await connected(kinds.song);
+  a.change(d => kinds.setlist.add(d));
+  await sync(a);
+  const b = fixture(),
+    folder = folderId(a, '/Songbooks/A');
+  b.data = a.data;
+  delete b.data.state.mutationOwner;
+  delete b.data.state.mutationPending;
+  delete b.data.state.mutationRelease;
+  b.change(d => (d.personal.find(item => item.songId === 'one').capo = 7));
+  interrupt(a, entry => Boolean(entry.book) && entry.fileId === folder);
+  a.change(d => (d.songbooks.find(book => book.id === 'a').name = 'A2'));
+  await assert.rejects(a.run(), /svaret uteble/);
+  await assert.rejects(sync(b, a), error => error.reason === 'remote');
+  assert.equal((await sync(a)).failure, undefined);
+  assert.equal(lock(a).owner, null);
+  assert.equal((await sync(b, a)).failure, undefined);
+  await done(b, a);
+  assert.equal(b.data.songbooks.find(book => book.id === 'a').name, 'A2');
+  renamedOnce(a, folder);
+});
+
+test('#171 8: a songbook folder rename that was never sent and is not authorised is dropped, and the next run finishes', async () => {
+  const f = await connected(kinds.song),
+    folder = folderId(f, '/Songbooks/A'),
+    sent = [],
+    move = f.files.moveBatch;
+  f.files.moveBatch = async entries => {
+    sent.push(structuredClone(entries));
+    return move(entries);
+  };
+  // A book the library does not know: the authorisation refuses it.
+  f.data.state.namespaceJob = {
+    id: crypto.randomUUID(),
+    kind: 'move',
+    attempt: 0,
+    entries: [
+      {
+        key: 'book:x',
+        from: folder,
+        fileId: folder,
+        to: '/Songbooks/X',
+        folder: true,
+        book: {id: 'x', name: 'X', folderId: folder, path: '/Songbooks/A'},
+      },
+    ],
+  };
+  await done(f);
+  assert.equal(f.data.state.namespaceJob, undefined);
+  assert.deepEqual(sent, []);
+  assert.equal(f.entries.get('/songbooks/a')?.id, folder);
+});
