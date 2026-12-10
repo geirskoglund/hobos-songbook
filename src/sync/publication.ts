@@ -78,11 +78,7 @@ export function publicationView(source: SyncSnapshot, identities = syncIdentitie
   const bookId = (id: string) => identities.localId('books', id);
   const setlists = Array.from(catalog.records.values())
     .filter(record => record.kind.field === 'setlists')
-    .map(record => ({
-      id: identities.localId('setlists', record.id),
-      songbookId: bookId(record.songbookId),
-      published: published(record, snapshot),
-    }));
+    .map(record => ({id: identities.localId('setlists', record.id), published: published(record, snapshot)}));
   const songs = shownRecords(catalog).map(record => {
     const {id, songbookId, entry} = record,
       local = record.local as Song | undefined,
