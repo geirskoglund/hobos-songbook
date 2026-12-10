@@ -570,3 +570,65 @@ test('#171 10: Dropbox in the songbook name conflict gives the book the name fro
   expect(JSON.parse(mock.find('/.app/library.json').text).books.standard.name).toBe('Band A');
   expect(mock.find('/Songbooks/Band A')).toBeTruthy();
 });
+
+const takeoverText =
+  'En annen enhet startet en synkronisering som ikke ble fullført. Ta over hvis den enheten ikke kommer tilbake.';
+
+test('#171 18/19: Synkroniser waits for a stalled device without a dialog, then offers «Avbryt» and «Ta over» after 3 minutes, and «Ta over» finishes', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.clock.install();
+  await page.goto(url);
+  await importAndOpenSong(page, 'en.cho', '{t: Første}\nOrd');
+  await goSongs(page);
+  const library = () => JSON.parse(mock.find('/.app/library.json')?.text ?? '{"songs":{}}');
+  await expect.poll(() => Object.keys(library().songs).length).toBe(1);
+  const lock = () => JSON.parse(mock.find('/.app/mutation.json').text);
+  await expect.poll(() => lock().owner).toBe(null);
+  // Another device started a synchronisation and never came back.
+  mock.put(
+    '/.app/mutation.json',
+    JSON.stringify({version: 1, owner: '00000000-0000-4000-8000-0000000000aa', libraryRev: lock().libraryRev}),
+  );
+  await importAndOpenSong(page, 'to.cho', '{t: Andre}\nOrd');
+  await goSongs(page);
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await syncPage(page);
+  // #171 18: less than 3 minutes: Synkroniser waits without a dialog and without a failure.
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
+  await page.clock.fastForward(2 * 60_000);
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(dialog).toHaveCount(0);
+  // #171 19: after 3 minutes Synkroniser offers to take over.
+  await page.clock.fastForward(60_000);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(takeoverText);
+  await expect(dialog.getByRole('heading', {name: 'Synkroniseringskonflikt'})).toBeFocused();
+  await expect(dialog.locator('.dialog-footer button')).toHaveText(['Avbryt', 'Ta over']);
+  await expect(dialog.getByRole('button')).toHaveCount(2);
+  await expect(dialog.getByRole('button', {name: 'Ta over', exact: true})).toHaveClass('primary');
+  // Avbryt changes nothing; an automatic synchronisation shows no dialog.
+  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(lock().owner).toBe('00000000-0000-4000-8000-0000000000aa');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(dialog).toHaveCount(0);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(takeoverText);
+  await dialog.getByRole('button', {name: 'Ta over', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
+  await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
+  expect(lock().owner).toBe(null);
+  expect(Object.keys(library().songs)).toHaveLength(2);
+});
