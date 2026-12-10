@@ -683,8 +683,8 @@ for (const [name, kind] of Object.entries(kinds)) {
  * never comes back. `ownerless`: the claim has no owner, as older code wrote it. `sent`: Dropbox made the
  * move, and only its answer was lost.
  */
-async function failedFirstUpload(device, kind, id, {ownerless = false, sent = false} = {}) {
-  device.change(d => kind.add(d, id));
+async function failedFirstUpload(device, kind, id, {ownerless = false, sent = false, book} = {}) {
+  device.change(d => kind.add(d, id, book));
   const files = {
     ...device.files,
     async moveBatch(...args) {
@@ -1105,3 +1105,163 @@ for (const [name, kind] of Object.entries(kinds)) {
     once(a, kind, 'b2', [a, b]);
   });
 }
+
+/** The user deletes Band with Standard as its target, as the app does: the device's items in it move to Standard. */
+function deleteBand(device) {
+  device.change(d => {
+    const inBand = items => items.filter(item => item.songbookId === 'band').map(item => item.id);
+    const moved = {songs: inBand(d.songs), setlists: inBand(d.setlists)};
+    d.songbooks = d.songbooks.filter(book => book.id !== 'band');
+    for (const item of [...d.songs, ...d.setlists]) if (item.songbookId === 'band') item.songbookId = 'standard';
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true, target: 'standard', moved};
+  });
+}
+const inDeleted = (cloud, kind, id) =>
+  [...cloud.entries.values()].filter(
+    entry =>
+      !entry.folder &&
+      entry.path.startsWith('/Deleted/') &&
+      entry.path.endsWith(kind.ext) &&
+      kind.holds(entry.text, id),
+  );
+for (const [name, kind] of Object.entries(kinds)) {
+  // «Ta over» places the abandoned first upload where the content of its songbook goes when the device that
+  // takes over has deleted that songbook with a target: in the target, as the content of a deleted songbook
+  // goes, never in the folder that is archived (#171 4).
+  for (const [variant, abandon] of [
+    [
+      'whose device is gone holding the lock',
+      async (a, b, t) => {
+        const w = wrap(a.files),
+          asleep = w.sleepAt('moveBatch');
+        a.change(d => kind.add(d, 'a2', 'band'));
+        const running = outcome(engine(a, w.files).run(true));
+        await asleep;
+        deleteBand(b);
+        await waits(b, a);
+        t.mock.timers.tick(3 * minute);
+        await settle();
+        const rev = await offer(b, a);
+        return {rev, back: async () => (await w.wake(), await running)};
+      },
+    ],
+    [
+      'that failed after the lock was released',
+      async (a, b, t) => {
+        await failedFirstUpload(a, kind, 'a2', {book: 'band'});
+        await unfinished(b, a);
+        t.mock.timers.tick(3 * minute);
+        const rev = await offer(b, a);
+        deleteBand(b);
+        return {rev, back: async () => {}};
+      },
+    ],
+  ])
+    test(`#171 2/3/23: «Ta over» of a first upload of a ${name} in Band ${variant}, on a device that has deleted Band with Standard as its target, puts the ${name} in Standard once, on both devices`, async t => {
+      t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+      const {a, b} = await devices();
+      const {rev, back} = await abandon(a, b, t);
+      const taken = await sync(b, a.files, {takeover: rev});
+      assert.equal(taken.failure, undefined);
+      assert.equal(taken.pending, false);
+      assert.deepEqual(claims(a), []);
+      once(a, kind, 'a2', [b]);
+      assert.deepEqual(inDeleted(a, kind, 'a2'), []);
+      assert.equal(library(a).books.band.deleted, true);
+      await back();
+      await comesBack(a, b, kind);
+      once(a, kind, 'a2', [a, b]);
+      assert.deepEqual(inDeleted(a, kind, 'a2'), []);
+      for (const device of [a, b])
+        assert.equal(
+          device.data.songbooks.some(book => book.id === 'band'),
+          false,
+        );
+    });
+
+  // Without a takeover, as before #171: a device that failed its first upload into Band, deleted with
+  // Standard as its target by another device, puts the file in Band when it comes back, and the deletion
+  // archives it. Unchanged on purpose.
+  test(`#171 4: without «Ta over», a failed first upload of a ${name} into Band that another device deletes ends in the archived Band, as before`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+    const {a, b} = await devices();
+    await failedFirstUpload(a, kind, 'a2', {book: 'band'});
+    deleteBand(b);
+    const deleted = await sync(b, a.files);
+    assert.equal(deleted.failure, undefined);
+    assert.equal(deleted.pending, false);
+    for (const device of [a, b, a, b, a, b]) assert.equal((await sync(device, a.files)).failure, undefined);
+    for (const device of [a, b]) {
+      assert.equal(device.data.state.pending, false);
+      assert.deepEqual(kind.items(device.data, 'a2'), []);
+    }
+    const [file, ...more] = inDeleted(a, kind, 'a2');
+    assert.deepEqual(more, []);
+    assert.match(file.path, /^\/Deleted\/Band [^/]+\/Private\//);
+    assert.equal(
+      Object.values(library(a)[kind.field] ?? {}).some(link => link.fileId === file.id),
+      false,
+    );
+    assert.equal(
+      Object.values(library(a)[kind.field === 'songs' ? 'deletedSongs' : 'deletedSetlists']).some(
+        mark => mark.fileId === file.id && mark.trashed,
+      ),
+      true,
+    );
+  });
+}
+
+for (const [name, kind] of Object.entries(kinds))
+  test(`#171 21/22: a Synkroniser that moves a ${name} and must plan again, holding the lock, while its lock renewal is under way is not stopped as taken over, and finishes`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+    const {a, b} = await devices(d => kind.add(d, 'm1'));
+    let reached,
+      lands,
+      landed = false,
+      lockWrites = 0,
+      libraryWrites = 0;
+    const writing = new Promise(resolve => (reached = resolve)),
+      renewal = new Promise(resolve => (lands = resolve)),
+      land = async () => {
+        if (landed) return;
+        landed = true;
+        lands();
+        await settle();
+      };
+    const files = {
+      ...a.files,
+      async write(path, ...rest) {
+        // The library write is under way when the renewal is sent, and Dropbox answers that the library has
+        // changed: the run must plan again, as the app does, with the renewal still under way. The move is
+        // done and not yet in the library, so the run ends holding the lock.
+        if (path === libraryPath && ++libraryWrites === 1) {
+          reached();
+          await new Promise(resolve => setTimeout(resolve, minute));
+          throw new SyncFailure({code: failureCodes.changed, stage: 'dropbox.write'}, 'Endret.');
+        }
+        // The renewal, the second lock write, lands late: after the next run has read the lock, if it does.
+        if (path === mutationPath && ++lockWrites === 2) await renewal;
+        return a.files.write(path, ...rest);
+      },
+      async read(path, ...rest) {
+        const value = await a.files.read(path, ...rest);
+        if (path === mutationPath && lockWrites === 2) await land();
+        return value;
+      },
+    };
+    a.change(d => (kind.items(d, 'm1')[0].songbookId = 'band'));
+    const running = outcome(sync(a, files));
+    await writing;
+    t.mock.timers.tick(minute);
+    await settle();
+    assert.equal(lockWrites, 2, 'renewed while the library write was under way');
+    await land();
+    const {value, error} = await running;
+    assert.equal(error, undefined, String(error));
+    assert.equal(value.failure, undefined);
+    assert.equal(value.pending, false);
+    assert.equal(libraryWrites, 2, 'planned again');
+    assert.equal(lock(a).owner, null);
+    await sync(b, a.files);
+    once(a, kind, 'm1', [a, b], 'Band');
+  });

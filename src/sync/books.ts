@@ -351,6 +351,25 @@ export async function discover(s: SyncSession, remote: Manifest, published: Publ
 }
 
 /**
+ * Sangboken innholdet i en slettet sangbok skal til: målboken som ble lagret først i Dropbox, ellers
+ * enhetens egen sletting, fulgt videre gjennom senere slettinger av målboken (#161, #171 3). Ingen når
+ * sangboken ikke er slettet, eller ble slettet uten en målbok som finnes.
+ */
+export function deletionTarget(library: Manifest, own: SyncSession['snapshot']['journal']['deletedBooks'], id: string) {
+  // The library as this device will write it: its own deletions not yet there are added.
+  const view = (id: string) => (library.books[id]?.deleted || !own[id] ? library.books[id] : own[id]);
+  const seen = new Set<string>();
+  let book = view(id);
+  while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
+    seen.add(book.id);
+    const next = view(book.target);
+    if (next && !next.deleted) return book.target;
+    book = next;
+  }
+  return undefined;
+}
+
+/**
  * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). Sangene og
  * setlistene enhetens egen sletting flyttet, og som ennå står i enhetens eget mål, flyttes dit,
  * også de som aldri er lastet opp. Det samme gjelder dem enhetens egne senere slettinger, som ennå ikke
@@ -365,19 +384,7 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, bas
     followed = new Set(s.state.followedDeletions ?? []),
     done = new Set(followed),
     known = new Set(s.snapshot.songbooks.map(book => book.id));
-  // The library as this device will write it: its own deletions not yet there are added.
-  const view = (id: string) => (library.books[id]?.deleted || !own[id] ? library.books[id] : own[id]);
-  const target = (id: string) => {
-    const seen = new Set<string>();
-    let book = view(id);
-    while (book?.deleted && typeof book.target === 'string' && !seen.has(book.id)) {
-      seen.add(book.id);
-      const next = view(book.target);
-      if (next && !next.deleted) return book.target;
-      book = next;
-    }
-    return undefined;
-  };
+  const target = (id: string) => deletionTarget(library, own, id);
   // This device's deletions followed in this run: the book its deletion moved items to, and the target
   // stored first. An item in a book the device does not have is placed in another book when the app
   // reads it: the run follows the target, and the device takes the move in when Synkroniser has fetched

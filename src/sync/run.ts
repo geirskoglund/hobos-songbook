@@ -7,6 +7,7 @@ import {
   type DeletedBookConflict,
   type Manifest,
   type Resolution,
+  type UploadClaim,
 } from './state.ts';
 import {
   AbandonedSync,
@@ -33,7 +34,15 @@ import {
   removeDeleted,
   trashFiles,
 } from './removals.ts';
-import {answerName, discover, ensureBooks, finishBookNames, followStoredTargets, refreshBookNames} from './books.ts';
+import {
+  answerName,
+  deletionTarget,
+  discover,
+  ensureBooks,
+  finishBookNames,
+  followStoredTargets,
+  refreshBookNames,
+} from './books.ts';
 import {finishFile, prepareFile} from './song-plan.ts';
 import {
   fileKind,
@@ -352,17 +361,23 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: str
   s.claims = Object.values((await s.uploads.claims()).entries).filter(claim => !claimReady(claim, published));
   // The first uploads of the device whose lock was taken over (#171 4), by the owner in the claim, and those
   // of devices that released the lock without finishing them, when the user chose «Ta over» for them: a file
-  // in staging is placed where the claim says and taken in as a new file; the claim goes either way.
+  // in staging is placed where the claim says and taken in as a new file; the claim goes either way. A file
+  // whose songbook is deleted goes where the content of the deleted songbook goes, when that songbook has a
+  // folder, for every file kind.
+  const placed = (claim: UploadClaim) => {
+    const to = deletionTarget(remote, s.snapshot.journal.deletedBooks, claim.book.id),
+      book = to ? remote.books[to] : undefined;
+    return book?.folderId ? {...claim, book, song: {...claim.song, songbookId: book.id}} : claim;
+  };
   const abandoned = s.state.mutationTakenFrom,
     others = s.uploads.others(s.claims),
     left = await s.fence.uploads(
       others.filter(claim => !abandoned || claim.owner !== abandoned),
       takeover,
     ),
-    forgotten = await s.uploads.adopt([
-      ...others.filter(claim => abandoned && claim.owner === abandoned),
-      ...left.taken,
-    ]);
+    forgotten = await s.uploads.adopt(
+      [...others.filter(claim => abandoned && claim.owner === abandoned), ...left.taken].map(placed),
+    );
   s.abandonedUploads = left.offer;
   s.claims = s.claims.filter(claim => !forgotten.has(claim.stagePath));
   if (abandoned) {

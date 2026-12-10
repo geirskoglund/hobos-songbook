@@ -24,7 +24,8 @@ function parse(text: string): Lock {
 }
 /** All cooperating devices acquire this CAS fence before reading their working
  * library and mutating its namespace. The same durable owner resumes after interruption,
- * through manifest commit, and renews its own lock at once when it takes it again. A run renews the
+ * through manifest commit, and renews its own lock at once when it takes it again, also after a late renewal of an
+ * earlier run on this device. A run renews the
  * lock about every minute, conditional on its own revision; a failed renewal means another device has taken over, and the run stops at once
  * without changing Dropbox again (#171 4). Every step of the run first waits for a renewal under way,
  * and sends one that is due, so a device that wakes acts on nothing it read after it was taken over.
@@ -90,8 +91,13 @@ export function mutationFence(
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
   }
-  /** Writes the lock anew, conditional on its own revision. A failure stops the run without a retry. */
-  async function renew() {
+  /**
+   * Writes the lock anew, conditional on its own revision. A failure stops the run without a retry.
+   * `own`: the lock was just read, as when a run takes this device's own lock again. A renewal an earlier
+   * run on this device sent may land after the read, whenever its answer comes; the lock then still names
+   * this device, which only this device writes, and the write is made again on that revision (#171 4).
+   */
+  async function renew(own = false) {
     if (!held || !renewal) return;
     const next: Lock = {...value!, renewal: (value!.renewal ?? 0) + 1};
     try {
@@ -101,6 +107,15 @@ export function mutationFence(
       value = next;
       if (renewal) schedule();
     } catch (error) {
+      if (own && error instanceof SyncFailure && error.info.code === failureCodes.changed) {
+        const current = await files.read(mutationPath);
+        const lock = current && current.id === state.mutationFileId ? parse(current.text) : undefined;
+        if (current && lock && lock.owner === state.mutationOwner && current.rev !== revision) {
+          revision = current.rev;
+          value = lock;
+          return renew(true);
+        }
+      }
       held = false;
       if (renewal)
         hooks.interrupt(
@@ -165,7 +180,7 @@ export function mutationFence(
       // over and the run stops without changing Dropbox.
       hold(current!.rev, lock);
       state.mutationFileId = current!.id;
-      await renew();
+      await renew(true);
       await hooks.save();
       return false;
     }
