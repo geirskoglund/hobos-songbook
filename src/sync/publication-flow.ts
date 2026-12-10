@@ -183,7 +183,7 @@ export async function executePublication(
       const basis = kind.bases(s.state)[id] as never,
         local = item.local;
       const changed = (base: never) =>
-        kind.plan.text(local!) !== kind.plan.baseText(base, id) && !kind.plan.unchanged(s, local!, link, base);
+        kind.plan.text(s, local!) !== kind.plan.baseText(base, id) && !kind.plan.unchanged(s, local!, link, base);
       if (local && (!basis || (changed(basis) && entry.rev !== kind.plan.rev(basis)))) {
         let current: FileValue | null;
         try {
@@ -198,7 +198,7 @@ export async function executePublication(
         if (
           current?.id !== entry.id ||
           current.rev !== entry.rev ||
-          (current.text !== kind.plan.text(local) && (!basis || current.text !== kind.plan.baseText(basis, id)))
+          (current.text !== kind.plan.text(s, local) && (!basis || current.text !== kind.plan.baseText(basis, id)))
         ) {
           conflict = true;
           continue;

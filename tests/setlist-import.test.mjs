@@ -1,85 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {DropboxError} from '../src/adapters/dropbox.ts';
 import {fixture} from './sync-fixture.mjs';
-import {duplicateSetlist} from '../src/domain/setlist.ts';
+import {bandet, base, register, sharedFolder} from './shared-folder.mjs';
+import {duplicateSetlist, receivedSetlist} from '../src/domain/setlist.ts';
+import {removeImport} from '../src/sync/imports.ts';
 
 /**
  * #130 (#128 F07–F10): mottak av publiserte setlister gjennom importen, med den samme importkoden som
  * sangene (#128 F16).
  */
 
-const url = 'https://www.dropbox.com/scl/fo/kilde/Bandet?rlkey=a';
-const base = '/Songbooks/Standard/Import/Bandet';
-
-/** Another account's shared folder: link-relative paths, stable file IDs and per-folder cursors. */
-function sharedFolder(f) {
-  const tree = new Map(),
-    cursors = new Map();
-  let sequence = 0;
-  const key = path => path.toLowerCase();
-  const hash = text => createHash('sha256').update(text).digest('hex');
-  const children = path => {
-    const result = new Map();
-    for (const file of tree.values()) {
-      if (!key(file.path).startsWith(key(path) + '/')) continue;
-      const [name, ...rest] = file.path.slice(path.length + 1).split('/');
-      result.set(
-        key(name),
-        rest.length
-          ? {kind: 'folder', id: 'dir:' + key(`${path}/${name}`), name}
-          : {kind: 'file', id: file.id, name, hash: hash(file.text), size: Buffer.byteLength(file.text)},
-      );
-    }
-    return result;
-  };
-  const source = {
-    put(path, text, id) {
-      const old = tree.get(key(path));
-      tree.set(key(path), {path, text, id: id ?? old?.id ?? `src:${++sequence}`});
-    },
-    remove(path) {
-      for (const k of [...tree.keys()]) if (k === key(path) || k.startsWith(key(path) + '/')) tree.delete(k);
-    },
-  };
-  f.files.listShared = async (link, path, cursor) => {
-    if (link !== url) throw new DropboxError(409, 'shared_link_not_found/');
-    const current = children(path),
-      prior = cursor && cursors.get(cursor);
-    if (cursor && !prior) throw new DropboxError(409, 'reset/');
-    if (path && !current.size && ![...tree.keys()].some(k => k.startsWith(key(path) + '/')))
-      throw new DropboxError(409, 'path/not_found/');
-    const entries = [];
-    if (prior) {
-      for (const [name, entry] of prior) if (!current.has(name)) entries.push({kind: 'deleted', name: entry.name});
-      for (const [name, entry] of current)
-        if (JSON.stringify(prior.get(name)) !== JSON.stringify(entry)) entries.push(entry);
-    } else entries.push(...current.values());
-    const next = `cursor-${++sequence}`;
-    cursors.set(next, current);
-    return {entries, cursor: next, reset: false};
-  };
-  let saved;
-  f.storage.imports = async () => saved && structuredClone(saved);
-  f.storage.saveImports = async (_account, list) => {
-    saved = {version: 1, ...structuredClone(list)};
-  };
-  f.files.readShared = async (link, path) => {
-    const file = tree.get(key(path));
-    if (link !== url || !file) throw new DropboxError(409, 'shared_link_not_found/');
-    return file.text;
-  };
-  return source;
-}
-async function register(f) {
-  const current = await f.files.read('/.app/imports.json');
-  await f.files.write(
-    '/.app/imports.json',
-    JSON.stringify({version: 1, imports: {bandet: {name: 'Bandet', folder: url, songbookId: 'standard'}}}),
-    current?.rev ?? null,
-  );
-}
 const read = async (f, path) => (await f.files.read(path))?.text;
 const library = async f => JSON.parse(await read(f, '/.app/library.json'));
 const importState = async f => JSON.parse(await read(f, '/.app/import-state.json'));
@@ -131,7 +61,7 @@ test('#130: Synkroniser fetches .setlist files with the songs, also from subfold
   assert.equal(setlist.name, 'Øving');
   assert.equal(setlist.songbookId, 'standard');
   assert.equal(setlist.origin.sourceId, 'bandet');
-  // F12 for now (#131 links them): every song keeps the title and key the setlist has.
+  // Every song keeps the title and key the setlist has; #131 links the songs.
   assert.deepEqual(
     setlist.items.map(item => (item.type === 'song' ? [item.title, item.key] : item.type)),
     [['Alpha', 'G'], 'pause', 'reminder', ['Gamma', null]],
@@ -241,4 +171,86 @@ test('#130: import-state.json keeps the song entries in the form older code stor
   );
   assert.equal(f.data.songs.filter(song => song.origin.kind === 'external').length, 1);
   assert.equal(received(f).length, 1);
+});
+
+// #132 (#128 F15): Slett import og Slett import og innhold gjelder mottatte setlister som sangene.
+const item = (id = 'bandet') => ({id, ...bandet});
+const imported = f => f.data.songs.filter(song => song.origin.kind === 'external');
+
+test('#132 (#128 F15): Slett import leaves the received setlist, read-only, and it is no longer updated', async () => {
+  const {f, source} = await fetched();
+  const [setlist] = received(f);
+  await removeImport(f.files, item(), false);
+  source.put('/Konserter/Øving.setlist', setlistText('Endret hos avsenderen'));
+  source.put('/Konserter/Ny.setlist', setlistText('Ny'), 'src:ny');
+  await f.run();
+  // The setlist stays as it was, with its file, and is still received: read-only, with Dupliser only.
+  assert.deepEqual(received(f), [setlist]);
+  assert.ok(receivedSetlist(received(f)[0]));
+  assert.equal(await read(f, `${base}/Konserter/Øving.setlist`), setlistText());
+  assert.equal(await read(f, `${base}/Konserter/Ny.setlist`), undefined);
+  const link = (await library(f)).setlists[setlist.id];
+  assert.equal(link.origin.kind, 'external');
+  assert.equal(link.path, `${base}/Konserter/Øving.setlist`);
+  // The songs stay too, as before (#107).
+  assert.equal(imported(f).length, 1);
+  assert.equal(f.data.state.pending, false);
+});
+
+test('#132 (#128 F15): Slett import og innhold removes the received setlists with the songs; own setlists stay', async () => {
+  const {f} = await fetched();
+  const [setlist] = received(f);
+  f.change(d => d.setlists.push(duplicateSetlist(setlist, 'egen', 2)));
+  await f.run();
+  // Dropbox lists the folders that hold the copies; this fixture makes only the import folder.
+  await f.files.folder(base);
+  await removeImport(f.files, item(), true);
+  await f.run();
+  assert.deepEqual(received(f), []);
+  assert.deepEqual(imported(f), []);
+  assert.equal(await read(f, `${base}/Konserter/Øving.setlist`), undefined);
+  assert.equal(f.entries.get(base.toLowerCase()), undefined);
+  const manifest = await library(f);
+  assert.equal(manifest.setlists[setlist.id], undefined);
+  assert.ok(manifest.deletedSetlists[setlist.id]);
+  assert.equal((await read(f, '/.app/imports.json')).includes('removals'), false);
+  // The own copy made with Dupliser is not the import's, and stays with its file.
+  assert.deepEqual(
+    f.data.setlists.map(item => item.id),
+    ['egen'],
+  );
+  assert.equal(manifest.setlists.egen.path, '/Songbooks/Standard/Private/Øving (kopi).setlist');
+  assert.equal(f.data.state.pending, false);
+});
+
+test('#132 (#128 F15): a removal of an import whose folder a new import with the same name has taken over leaves the folder, also with setlists only', async () => {
+  const f = fixture();
+  await f.run();
+  const source = sharedFolder(f);
+  source.put('/Øving.setlist', setlistText());
+  await register(f);
+  await f.run();
+  await f.files.folder(base);
+  // Slett import keeps the setlist; a new import with the same name takes it over.
+  await removeImport(f.files, item(), false);
+  await f.run();
+  await register(f, {imports: {igjen: bandet}});
+  await f.run();
+  const [setlist] = received(f);
+  assert.equal(setlist.origin.sourceId, 'igjen');
+  const copy = (await f.files.read(`${base}/Øving.setlist`)).id,
+    folder = f.entries.get(base.toLowerCase()).id;
+  // A removal of the old import with its content, marked before the new import took the folder over.
+  await register(f, {imports: {igjen: bandet}, removals: {bandet: {name: 'Bandet', songbookId: 'standard'}}});
+  await f.run();
+  assert.deepEqual(
+    received(f).map(item => item.id),
+    [setlist.id],
+  );
+  // The folder and the copy in it are left where they are, not removed and fetched again.
+  assert.equal(f.entries.get(base.toLowerCase()).id, folder);
+  assert.equal((await f.files.read(`${base}/Øving.setlist`)).id, copy);
+  assert.equal(await read(f, `${base}/Øving.setlist`), setlistText());
+  assert.ok((await library(f)).setlists[setlist.id]);
+  assert.equal((await read(f, '/.app/imports.json')).includes('removals'), false);
 });

@@ -10,6 +10,11 @@ interface SetlistSong {
   songId: string;
   title: string;
   key: string | null;
+  /** #131: filens ID og filnavn slik setlistefilen har dem; en mottatt setliste kobler sangen med dem. */
+  fileId?: string;
+  filename?: string;
+  /** #131: sangen setlistefilen viser til, når en mottatt setliste har koblet raden til en sang her. */
+  sourceSongId?: string;
 }
 /** #119 F06: en pause er en påminnelse med pauseikon og valgfri varighet i hele minutter. */
 interface SetlistPause {

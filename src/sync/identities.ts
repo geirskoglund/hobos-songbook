@@ -2,6 +2,7 @@ import type {Song, SongPersonal} from '../core/song.ts';
 import type {SyncSnapshot, syncStorage} from './store.ts';
 import type {Manifest} from './state.ts';
 import {fileKinds, songKind, type FileKind} from './kinds.ts';
+import {knownSongs, linkSongs, type ListedSong} from './setlist-links.ts';
 
 const nameKey = (name: string) => name.normalize('NFC').toLocaleLowerCase('nb');
 const filenameKey = (name: string) => name.normalize('NFC');
@@ -33,6 +34,25 @@ export function syncIdentities(source: SyncSnapshot) {
       return id;
     }
     return wire;
+  }
+  // The songs this run has stored on the device or removed from it, by cloud ID (#131).
+  const stored = new Map<string, Song>(),
+    removed = new Set<string>();
+  /**
+   * Sangene hver rad i en mottatt setliste kobles til, som sky-ID (#131): blant sangene på enheten, også
+   * dem kjøringen har lagret, og de importerte sangene som kommer nå.
+   */
+  function link(rows: ListedSong[]) {
+    const songs = new Map<string, Song>();
+    for (const song of source.songs) {
+      const id = wireId('songs', song.id);
+      songs.set(id, {...song, id, songbookId: wireId('books', song.songbookId)});
+    }
+    for (const [id, song] of stored) songs.set(id, song);
+    return linkSongs(
+      rows,
+      knownSongs(state, songs.values(), id => removed.has(id)),
+    );
   }
   function personal(value: SongPersonal, id: (id: string) => string): SongPersonal {
     const result = structuredClone(value);
@@ -67,7 +87,7 @@ export function syncIdentities(source: SyncSnapshot) {
             songbookId: wireId('books', item.songbookId),
             ...(known ? structuredClone(kind.extra(known)) : {}),
           },
-          (field, id) => wireId(field, id),
+          {id: (field, id) => wireId(field, id)},
         ) as {id: string; songbookId: string};
       });
     snapshot.journal.deletedBooks = Object.fromEntries(
@@ -274,6 +294,14 @@ export function syncIdentities(source: SyncSnapshot) {
       ...(changes.deleteBooks ? {deleteBooks: changes.deleteBooks.map(bookId)} : {}),
     };
     const files = result as Record<string, {id: string; songbookId: string}[] | string[] | undefined>;
+    for (const song of changes.songs ?? []) {
+      stored.set(song.id, song);
+      removed.delete(song.id);
+    }
+    for (const id of changes.deleteSongs ?? []) {
+      stored.delete(id);
+      removed.add(id);
+    }
     for (const kind of fileKinds) {
       const items = changes[kind.field] as {id: string; songbookId: string}[] | undefined,
         removed = changes[kind.removeField];
@@ -282,12 +310,12 @@ export function syncIdentities(source: SyncSnapshot) {
           item =>
             kind.references(
               {...item, id: localId(kind.field, item.id), songbookId: bookId(item.songbookId)},
-              (field, id) => localId(field, id),
+              {id: (field, id) => localId(field, id), link},
             ) as {id: string; songbookId: string},
         );
       if (removed) files[kind.removeField] = removed.map(id => localId(kind.field, id));
     }
     return result;
   }
-  return {project, books, songs, reconcile, restore, emptySeed, wireId, localId};
+  return {project, books, songs, reconcile, restore, emptySeed, wireId, localId, link};
 }

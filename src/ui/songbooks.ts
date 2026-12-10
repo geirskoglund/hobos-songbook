@@ -285,7 +285,7 @@ export function startSongbooks(
       text.textContent = last
         ? 'Den siste sangboken kan ikke slettes. Opprett en annen sangbok først.'
         : contents.length
-          ? `Slett «${book.name}» og overfør ${contents.join(' og ')} til en annen sangbok.${songs && options.account() ? ' Egne sanger blir private i målboken.' : ''} ${songs ? 'Sanginnhold, tilpasninger og setlister beholdes.' : affected.setlists ? 'Setlistene beholdes.' : ''}`.trimEnd()
+          ? `Slett «${book.name}» og overfør ${contents.join(' og ')} til en annen sangbok.${(songs || affected.setlists) && options.account() ? ' Egne sanger og setlister blir private i målboken.' : ''} ${songs ? 'Sanginnhold, tilpasninger og setlister beholdes.' : affected.setlists ? 'Setlistene beholdes.' : ''}`.trimEnd()
           : `Vil du slette den tomme sangboken «${book.name}»?`;
       targetArea.hidden = !contents.length || last;
       deleteButton.disabled = last || Boolean(contents.length && !target.valid());

@@ -742,7 +742,9 @@ async function planFiles(
       prior &&
       kind.plan.unchanged(s, current, entry, base) &&
       current.songbookId === entry.songbookId &&
-      entry.path === desired,
+      entry.path === desired &&
+      // Synkroniser brings the file to the device again when its links have changed (#131).
+      (!manual || (kind.plan.linked?.(s, current) ?? true)),
     );
     const remoteSame = Boolean(
       base &&
