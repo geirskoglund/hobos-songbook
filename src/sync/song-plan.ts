@@ -155,7 +155,7 @@ export async function prepareFile(
     decisions,
     chosen: choices[0] === 'download' || !local ? context.read!.remote : local,
   });
-  checkSize(textBytes(kind.plan.text(own.chosen)));
+  checkSize(textBytes(kind.plan.text(s, own.chosen)));
   const contentIntent: UploadIntent | undefined =
     choices[0] === 'upload'
       ? {
@@ -164,7 +164,7 @@ export async function prepareFile(
           songId: link.id,
           kind: 'content',
           path: content?.path ?? link.path,
-          text: kind.plan.text(own.chosen),
+          text: kind.plan.text(s, own.chosen),
           rev: content?.rev ?? null,
           ...(content ? {fileId: content.id} : {}),
           link: {...link},
@@ -305,7 +305,7 @@ export const songPlan: PlanHooks = {
       base: {original: chosenSong.original, personal},
     };
   },
-  text: item => (item as Song).original,
+  text: (_, item) => (item as Song).original,
   reserve: link => ({...link}) as never,
   finish: (s, plan) => finishContent(s, plan as SongPlan),
   store(state, plan, results) {

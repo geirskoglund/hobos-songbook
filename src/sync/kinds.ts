@@ -5,8 +5,9 @@ import type {SyncSession} from './session.ts';
 import {fileLocation, ownSong, songLocation, type Choice} from './model.ts';
 import {setlistFilename, songFilename} from './filenames.ts';
 import type {Song} from '../core/song.ts';
-import {setlistFileId, setlistPlan} from './setlists.ts';
+import {setlistFileId, setlistPlan, setlistReferences, type ReferencedSetlist} from './setlists.ts';
 import {songPlan} from './song-plan.ts';
+import type {ListedSong} from './setlist-links.ts';
 
 /** En kobling slik den felles koden leser den: sangens eller setlistens. */
 export type FileLink = {id: string; songbookId: string; fileId?: string; path: string};
@@ -67,8 +68,13 @@ export interface PlanHooks {
     s: SyncSession,
     context: PlanContext & {choices: Choice[]; decisions: (FileDecision | undefined)[]; chosen: FileItem},
   ): Promise<{chosen: FileItem; base?: unknown; [extra: string]: unknown}>;
-  /** Teksten i filen for elementet. */
-  text(item: FileItem): string;
+  /** Teksten i filen for elementet: for setlister med sangenes filer (#131). */
+  text(s: SyncSession, item: FileItem): string;
+  /**
+   * Elementet på enheten har koblingene Synkroniser gir det nå (#131): sangene i en mottatt setliste.
+   * Ellers føres filen til enheten på nytt, med koblingene oversettelsen av sangreferansene gir.
+   */
+  linked?(s: SyncSession, item: FileItem): boolean;
   /** Reservasjonen for filen, i formen filtypen har. */
   reserve(link: FileLink): never;
   /** Det sanger laster opp når innholdet er på plass: persondata og originalen. */
@@ -210,11 +216,19 @@ export interface FileKind {
   forgetDeleted?(state: SyncState, id: string): void;
   /**
    * Elementet med ID-ene i innholdet oversatt med `id` (F1 b): sangreferansene i en setliste. Elementets
-   * egen ID og sangbok oversetter den felles koden.
+   * egen ID og sangbok oversetter den felles koden. Mot enheten gir `link` sangene radene i en mottatt
+   * setliste kobles til (#131); mot Dropbox har setlisten sangene i filen.
    */
-  references(item: object, id: (field: 'songs', id: string) => string): object;
+  references(item: object, translate: References): object;
   /** Planen og lagringen (#176). */
   plan: PlanHooks;
+}
+
+/** Oversettelsen av referansene i innholdet mellom enheten og Dropbox (F1 b, #131). */
+export interface References {
+  id(field: 'songs', id: string): string;
+  /** Bare mot enheten: sangen hver rad i en mottatt setliste kobles til, som sky-ID, eller undefined. */
+  link?(rows: ListedSong[]): (string | undefined)[];
 }
 
 /** Opprinnelsen elementet eller koblingen har: en importert sang eller en mottatt setliste har importen. */
@@ -344,15 +358,7 @@ const setlistKind: FileKind = {
   keptWhenGone: false,
   identify: setlistFileId,
   adopt: async (_, link) => link,
-  references: (item, id) => {
-    const setlist = item as {items: {type: string; songId?: string}[]};
-    return {
-      ...setlist,
-      items: setlist.items.map(entry =>
-        entry.type === 'song' ? {...entry, songId: id('songs', entry.songId!)} : entry,
-      ),
-    };
-  },
+  references: (item, translate) => setlistReferences(item as ReferencedSetlist, translate),
   get plan() {
     return setlistPlan;
   },

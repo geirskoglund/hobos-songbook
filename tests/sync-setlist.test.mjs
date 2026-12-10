@@ -65,7 +65,13 @@ test('#125: a new setlist is uploaded on an automatic run, with song references 
   // The book is the folder the file is in.
   const {songbookId, ...stored} = setlist();
   assert.equal(songbookId, 'standard');
-  assert.deepEqual(JSON.parse(file.text), {version: 1, ...stored});
+  // The song has its file's ID and filename (#131).
+  const song = JSON.parse((await f.files.read('/.app/library.json')).text).songs.one;
+  assert.deepEqual(JSON.parse(file.text), {
+    version: 1,
+    ...stored,
+    items: [{...stored.items[0], fileId: song.fileId, filename: song.path.split('/').at(-1)}, ...stored.items.slice(1)],
+  });
   assert.equal(state.pending, false);
   assert.equal(records(state).sl.fileId, file.id);
   assert.equal(records(state).sl.rev, file.rev);
@@ -261,12 +267,12 @@ test('#125: a changed setlist updates its own file with the known revision; the 
   assert.equal(state.pending, false);
 });
 
-/** The setlist content as the sync compares it: without the remembered title and key. */
+/** The setlist content as the sync compares it: without the remembered title and key, and the songs' files (#131). */
 const contentOf = (value, songbookId = 'standard') => ({
   name: value.name,
   createdAt: value.createdAt,
   songbookId,
-  items: value.items.map(({title: _, key: __, ...item}) => item),
+  items: value.items.map(({title: _, key: __, fileId: ___, filename: ____, ...item}) => item),
 });
 /**
  * The file in Dropbox and the setlist here are both untouched, the base is unchanged, and the
