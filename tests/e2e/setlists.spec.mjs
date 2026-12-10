@@ -2925,3 +2925,93 @@ test('#180 K13: a setlist stored anew while it is open is not written over by th
   await expect(page.getByRole('button', {name: 'Prøv lagring igjen', exact: true})).toBeVisible();
   expect((await read(page)).setlists[0].items.map(item => item.type)).toEqual(['reminder']);
 });
+
+test('#126: Dupliser makes a copy at the top with the same elements, and changing the copy leaves the original unchanged', async ({
+  page,
+}) => {
+  const items = [
+    {id: 'ola', type: 'song', songId: 'ola', title: 'Ola', key: 'G'},
+    {id: 'p1', type: 'pause', minutes: 15},
+    {id: 'r1', type: 'reminder', text: 'Stem gitaren'},
+  ];
+  const original = {id: 'konsert', name: 'Konsert', createdAt: 1, items, songbookId: 'band'};
+  // Enough newer setlists that the original is below the first screen.
+  const newer = Array.from({length: 30}, (_, n) => list(`n${n}`, `Nyere ${n}`, 100 + n, 'standard'));
+  await seedLists(page, [{id: 'band', name: 'Band'}], [original, ...newer]);
+  await goSetlists(page);
+  const rows = page.locator('#setlist-list .row-choice');
+  await expect(rows).toHaveCount(31);
+  await page.locator('#setlist-menu-konsert').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+  // F32: the row menu has Dupliser with dupliser.svg, between Endre info and Slett.
+  await page.locator('#setlist-menu-konsert').click();
+  const menuItems = page.getByRole('menuitem');
+  await expect(menuItems).toHaveText(['Endre info', 'Dupliser', 'Slett']);
+  const duplicate = page.getByRole('menuitem', {name: 'Dupliser', exact: true});
+  await expect(duplicate.locator('svg.icon path').first()).toHaveAttribute(
+    'd',
+    'M6.5 6H5a2.5 2.5 0 0 0-2.5 2.5v11A2.5 2.5 0 0 0 5 22h11a2.5 2.5 0 0 0 2.5-2.5v-1.8',
+  );
+  await duplicate.click();
+
+  // The copy is at the top, the overview is scrolled to it and it has the focus.
+  await expect(rows).toHaveCount(32);
+  await expect(rows.first()).toHaveText('Konsert (kopi)Band1 sang');
+  await expect(rows.first()).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(page.locator('#setlist')).toBeHidden();
+  const copy = (await read(page)).setlists.find(item => item.name === 'Konsert (kopi)');
+  expect(copy.id).not.toBe('konsert');
+  expect(copy).toEqual({id: copy.id, name: 'Konsert (kopi)', createdAt: copy.createdAt, items, songbookId: 'band'});
+  expect(copy.createdAt).toBeGreaterThan(129);
+  await sessionClosed(page);
+
+  // Changing and renaming the copy leaves the original unchanged.
+  await rows.first().click();
+  await expect(page.locator('#page-title')).toHaveText('Konsert (kopi)');
+  // A setlist with elements opens in Visning.
+  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Rediger');
+  await page.locator('#setlist-mode').click();
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
+  await page.locator('#back').click();
+  await page.locator(`#setlist-menu-${copy.id}`).click();
+  await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Øving');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect(rows.first()).toHaveText('ØvingBand1 sang');
+  const after = (await read(page)).setlists;
+  expect(after.find(item => item.id === copy.id).items.map(item => item.type)).toEqual([
+    'song',
+    'pause',
+    'reminder',
+    'pause',
+  ]);
+  expect(after.find(item => item.id === 'konsert')).toEqual(original);
+});
+
+test('#126: a copy is uploaded to Dropbox as its own setlist', async ({page, context}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const file = path => mock.find(path) && JSON.parse(mock.find(path).text);
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await page.locator('#setlist-list .row-choice').first().click();
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
+  await page.locator('#back').click();
+  await expect.poll(() => file('/Songbooks/Standard/Private/Øving.setlist')?.items.length).toBe(1);
+
+  await menu(page);
+  await page.getByRole('menuitem', {name: 'Dupliser', exact: true}).click();
+  await expect.poll(() => file('/Songbooks/Standard/Private/Øving (kopi).setlist')?.name).toBe('Øving (kopi)');
+  expect(file('/Songbooks/Standard/Private/Øving (kopi).setlist').items).toEqual(
+    file('/Songbooks/Standard/Private/Øving.setlist').items,
+  );
+  expect(file('/Songbooks/Standard/Private/Øving.setlist').name).toBe('Øving');
+  expect([...mock.entries.values()].filter(entry => entry.path_display?.endsWith('.setlist')).length).toBe(2);
+});

@@ -12,6 +12,7 @@ import {
   removeItem,
   rememberSongs,
   setlistSongCount,
+  duplicateSetlist,
 } from '../src/domain/setlist.ts';
 import {withSongbook} from '../src/domain/songbook.ts';
 
@@ -141,4 +142,40 @@ test('#123 F23: song rows remember the last known title and key; missing songs k
   assert.deepEqual(next, [{id: 'a', type: 'song', songId: 's1', title: 'Ny', key: 'D'}, items[1], items[2]]);
   assert.equal(rememberSongs(next, new Map([['s1', {title: 'Ny', key: 'D'}]])), next);
   assert.equal(rememberSongs(items, new Map()), items);
+});
+
+test('#126: a copy gets a new identity, the same elements in the same order, «[navn] (kopi)» and the same songbook', () => {
+  const original = {
+    id: 'kilde',
+    name: 'Konsert',
+    createdAt: 5,
+    songbookId: 'band',
+    items: [
+      {type: 'song', id: 'ola', songId: 'ola', title: 'Ola', key: 'G'},
+      {type: 'pause', id: 'p1', minutes: 15},
+      {type: 'reminder', id: 'r1', text: 'Stem gitaren'},
+    ],
+  };
+  const before = structuredClone(original);
+  const copy = duplicateSetlist(original, 'kopi-id', 9);
+  assert.deepEqual(copy, {...before, id: 'kopi-id', name: 'Konsert (kopi)', createdAt: 9});
+  // Changing the copy leaves the original unchanged.
+  copy.items[0].title = 'Endret';
+  copy.items.push({type: 'pause', id: 'p2'});
+  assert.deepEqual(original, before);
+});
+
+test('#126: a copy of an older setlist with only song IDs gets song elements and no song IDs', () => {
+  const copy = duplicateSetlist(
+    {id: 'gammel', name: 'Øving', createdAt: 1, songbookId: 'standard', songIds: ['a']},
+    'ny',
+    2,
+  );
+  assert.deepEqual(copy, {
+    id: 'ny',
+    name: 'Øving (kopi)',
+    createdAt: 2,
+    songbookId: 'standard',
+    items: [{id: 'a', type: 'song', songId: 'a', title: '', key: null}],
+  });
 });
