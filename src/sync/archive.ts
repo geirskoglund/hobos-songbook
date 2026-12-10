@@ -25,6 +25,8 @@ export async function archiveBooks(
     find(path: string): RemoteEntry | undefined;
     move(entries: MoveEntry[]): Promise<void>;
   },
+  /** Automatic run: imported copies wait for the manual Synkroniser that moves them (#108). */
+  automatic = false,
 ) {
   for (const book of Object.values(manifest.books)) if (book.archive?.done) delete state.archiveIntents?.[book.id];
   const books = Object.values(manifest.books).filter(
@@ -38,7 +40,7 @@ export async function archiveBooks(
     state.archivePending = false;
     delete state.cleanupPending;
     delete state.cleanupProofs;
-    return;
+    return true;
   }
   state.archivePending = true;
   await hooks.save();
@@ -57,6 +59,7 @@ export async function archiveBooks(
   }
   const root = await files.folder(deletedFolder, anchored?.parentId);
   await hooks.check();
+  let waiting = false;
   const targets = new Set<string>(),
     moves: MoveEntry[] = [],
     placing: BookLink[] = [];
@@ -85,6 +88,14 @@ export async function archiveBooks(
         held.every(({kind, links}) => links.every(link => post[kind.field].includes(link.id)))
       )
         continue;
+      // Only a manual Synkroniser fetches imports, and with them it moves their copies to the target (#108).
+      const copy = (link: {fileId?: string; path: string; origin?: {kind: string}}) =>
+        link.origin?.kind === 'external' &&
+        pathKey(hooks.find(link.fileId ?? link.path)?.path ?? '').startsWith(pathKey(actual.path) + '/import/');
+      if (automatic && held.some(({links}) => links.some(copy))) {
+        waiting = true;
+        continue;
+      }
       throw new RetrySync();
     }
     if (
@@ -171,8 +182,11 @@ export async function archiveBooks(
     await hooks.publish(manifest);
   }
   for (const book of books) if (book.archive?.done) delete state.archiveIntents?.[book.id];
-  state.archivePending = false;
-  delete state.cleanupPending;
-  delete state.cleanupProofs;
+  state.archivePending = waiting;
+  if (!waiting) {
+    delete state.cleanupPending;
+    delete state.cleanupProofs;
+  }
   await hooks.save();
+  return !waiting;
 }

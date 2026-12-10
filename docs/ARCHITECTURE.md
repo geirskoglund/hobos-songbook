@@ -158,7 +158,7 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 
 **Import**
 
-17. Importerte sanger står i manifestet som andre sanger, med `origin.kind: external` og import-ID som `sourceId`. Synken laster dem ned og synker personlig lag, men laster aldri opp innholdet og flytter dem aldri. Bare hentingen skriver i `Import/<import>/`.
+17. Importerte sanger står i manifestet som andre sanger, med `origin.kind: external` og import-ID som `sourceId`. Synken laster dem ned og synker personlig lag, men laster aldri opp innholdet og flytter dem aldri. Bare hentingen skriver i og flytter kopier til `Import/<import>/`. En import i en sangbok som er slettet med målbok, får målboken i `imports.json` ved manuell Synkroniser, og hentingen flytter kopiene dit som ved flytting i kilden. Arkiveringen av boken venter på det; en automatisk kjøring venter uten nytt forsøk.
 18. Henting skjer bare ved manuell Synkroniser, under skrivevernet, etter at sangbokmappene finnes og før sangene synkes. Hver kildemappe fortsettes fra sin cursor, fordi Dropbox ikke lister en delingslenke rekursivt. Uendret kilde gir ett kall per mappe og ingen nedlasting.
 19. En kopi er oppdatert når kildens `content_hash` og kopiens rev er de samme som da appen skrev den. Ellers lastes kildefilen ned og skrives med forventet rev eller streng add.
 20. Kildens fil-ID følger filen ved navneendring og flytting. En ny fil med samme sti som en fjernet fil får samme sang-ID. En fil som forsvinner fra kilden, beholdes.

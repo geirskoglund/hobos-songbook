@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {DropboxError} from '../src/adapters/dropbox.ts';
+import {RetrySync} from '../src/core/failure.ts';
+import {syncEngine} from '../src/sync/engine.ts';
 import {fixture} from './sync-fixture.mjs';
 import {createEditSession} from '../src/domain/edit-session.ts';
 import {removeImport} from '../src/sync/imports.ts';
@@ -499,4 +501,254 @@ test('#107: Slett import og innhold on an import already deleted elsewhere still
   assert.equal((await importList(g)).removals, undefined);
   await g.run();
   assert.deepEqual(titles(g), ['Alpha', 'Beta']);
+});
+
+// #108: importer følger med til målboken når sangboken deres slettes.
+const bandBase = '/Songbooks/Band/Import/Bandet';
+/** One Synkroniser as the app runs it: a run that must begin again is retried, at most three attempts. */
+async function synkroniser(f) {
+  for (let attempt = 0; ; attempt++)
+    try {
+      return await f.run();
+    } catch (error) {
+      if (!(error instanceof RetrySync) || attempt === 2) throw error;
+    }
+}
+/** The import Bandet fetched into the songbook Band, with a personal adaptation on Alpha. */
+async function importInBand() {
+  const f = fixture();
+  f.change(d => d.songbooks.push({id: 'band', name: 'Band'}));
+  await f.run();
+  const source = sharedFolder(f);
+  source.put('/Alpha.cho', '{t: Alpha}\nA');
+  source.put('/Viser/Beta.cho', '{t: Beta}\nB');
+  await register(f, {bandet: {...bandet, songbookId: 'band'}});
+  await f.run();
+  assert.equal(await read(f, `${bandBase}/Viser/Beta.cho`), '{t: Beta}\nB');
+  const alpha = byTitle(f, 'Alpha').id;
+  f.change(d => {
+    d.personal = d.personal.filter(p => p.songId !== alpha);
+    d.personal.push({songId: alpha, version: 3, chorus: {}, capo: 3});
+  });
+  await f.run();
+  return {f, source, alpha, beta: byTitle(f, 'Beta').id};
+}
+/** Slett sangbok as the dialog does: the files go to the target, and the deletion is journaled with it. */
+const deleteBand = (f, target = 'standard') =>
+  f.change(d => {
+    d.songbooks = d.songbooks.filter(book => book.id !== 'band');
+    for (const item of [...d.songs, ...(d.setlists ?? [])]) if (item.songbookId === 'band') item.songbookId = target;
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true, ...(target ? {target} : {})};
+  });
+const libraryOf = async f => JSON.parse(await read(f, '/.app/library.json'));
+
+test('#108: the import follows its deleted songbook to the target, without downloading unchanged files', async () => {
+  const {f, source, alpha, beta} = await importInBand();
+  deleteBand(f);
+  source.calls.length = 0;
+  // At most two Synkroniser finish the sync without error.
+  let state = await synkroniser(f);
+  if (state.pending || state.failure) state = await synkroniser(f);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  // The copies stand in the target's Import folder with the source structure, and nowhere in Band.
+  assert.equal(await read(f, `${base}/Alpha.cho`), '{t: Alpha}\nA');
+  assert.equal(await read(f, `${base}/Viser/Beta.cho`), '{t: Beta}\nB');
+  assert.equal(f.entries.get(bandBase.toLowerCase()), undefined);
+  assert.equal(f.entries.get('/songbooks/band'), undefined);
+  const library = await libraryOf(f);
+  assert.equal(library.books.band.archive?.done, true);
+  // The import has the target as its songbook, and it is fetched without failing.
+  assert.equal((await importList(f)).imports.bandet.songbookId, 'standard');
+  assert.equal(f.data.state.sharedImports.status.bandet.failed, undefined);
+  assert.deepEqual(
+    source.calls.filter(call => call[0] === 'read'),
+    [],
+  );
+  // The songs keep identity and personal adaptations, linked to the moved copies.
+  assert.equal(byTitle(f, 'Alpha').id, alpha);
+  assert.equal(byTitle(f, 'Beta').id, beta);
+  assert.equal(library.songs[alpha].songbookId, 'standard');
+  assert.equal(library.songs[alpha].path, `${base}/Alpha.cho`);
+  assert.equal(library.songs[beta].path, `${base}/Viser/Beta.cho`);
+  assert.equal(f.data.personal.find(p => p.songId === alpha).capo, 3);
+  assert.equal(JSON.parse(await read(f, `/.app/songs/${alpha}.json`)).data.capo, 3);
+  assert.equal(imported(f).length, 2);
+  // A source change afterwards is fetched to the new place.
+  source.put('/Viser/Beta.cho', '{t: Beta}\nB2');
+  await synkroniser(f);
+  assert.equal(await read(f, `${base}/Viser/Beta.cho`), '{t: Beta}\nB2');
+  assert.equal(byTitle(f, 'Beta').id, beta);
+});
+
+test('#108: the automatic sync after Slett sangbok gives no error; the next Synkroniser moves the import', async () => {
+  const {f, alpha} = await importInBand();
+  deleteBand(f);
+  for (let attempt = 0; ; attempt++)
+    try {
+      const automatic = await f.run(false);
+      assert.equal(automatic.failure, undefined);
+      break;
+    } catch (error) {
+      if (!(error instanceof RetrySync) || attempt === 2) throw error;
+    }
+  assert.equal(await read(f, `${bandBase}/Alpha.cho`), '{t: Alpha}\nA');
+  const state = await synkroniser(f);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  assert.equal(await read(f, `${base}/Alpha.cho`), '{t: Alpha}\nA');
+  assert.equal((await libraryOf(f)).books.band.archive?.done, true);
+  assert.equal(byTitle(f, 'Alpha').id, alpha);
+});
+
+/** One Synkroniser on another device connected to the same Dropbox as `cloud`. */
+async function synkroniserOn(device, cloud) {
+  for (let attempt = 0; ; attempt++)
+    try {
+      return await syncEngine(device.storage, cloud.files, 'account', {valid: () => true, changed() {}}).run(true);
+    } catch (error) {
+      if (!(error instanceof RetrySync) || attempt === 2) throw error;
+    }
+}
+
+test('#108: another device gets the import and its songs in the target after Synkroniser', async () => {
+  const {f, alpha, beta} = await importInBand();
+  const other = fixture();
+  await synkroniserOn(other, f);
+  const bookOn = (device, name) => device.data.songbooks.find(book => book.name === name)?.id;
+  assert.equal(other.data.songs.find(song => song.id === alpha)?.songbookId, bookOn(other, 'Band'));
+  deleteBand(f);
+  await synkroniser(f);
+  const state = await synkroniserOn(other, f);
+  assert.equal(state.failure, undefined);
+  assert.equal(bookOn(other, 'Band'), undefined);
+  for (const id of [alpha, beta])
+    assert.equal(other.data.songs.find(song => song.id === id)?.songbookId, bookOn(other, 'Standard'));
+  assert.equal(other.data.personal.find(p => p.songId === alpha).capo, 3);
+  assert.equal(other.data.songs.filter(song => song.origin.kind === 'external').length, 2);
+  assert.equal(other.data.state.sharedImports.status.bandet.failed, undefined);
+  assert.equal((await importList(f)).imports.bandet.songbookId, 'standard');
+});
+
+/** The import's copies stand once, in the target, with the songs' identity; Band is archived. */
+async function movedOnce(f, alpha, beta) {
+  assert.equal(await read(f, `${base}/Alpha.cho`), '{t: Alpha}\nA');
+  assert.equal(await read(f, `${base}/Viser/Beta.cho`), '{t: Beta}\nB');
+  const copies = [...f.entries.values()].filter(entry => !entry.folder && /\/Import\//.test(entry.path));
+  assert.deepEqual(copies.map(entry => entry.path).sort(), [`${base}/Alpha.cho`, `${base}/Viser/Beta.cho`]);
+  const library = await libraryOf(f);
+  assert.equal(library.books.band.archive?.done, true);
+  assert.equal(Object.values(library.songs).filter(song => song.origin.kind === 'external').length, 2);
+  assert.equal(byTitle(f, 'Alpha').id, alpha);
+  assert.equal(byTitle(f, 'Beta').id, beta);
+  assert.equal(f.data.personal.find(p => p.songId === alpha).capo, 3);
+  assert.equal((await importList(f)).imports.bandet.songbookId, 'standard');
+}
+const interruptions = {
+  'the import list is written': f => f.fail('/.app/imports.json'),
+  'the first copy is moved': f => {
+    const moveBatch = f.files.moveBatch;
+    f.files.moveBatch = async entries => {
+      if (!entries.some(entry => entry.key?.startsWith('import:'))) return moveBatch(entries);
+      f.files.moveBatch = moveBatch;
+      await moveBatch(entries.slice(0, 1));
+      throw new Error('nettet forsvant');
+    };
+  },
+  'the import state is written': f => f.fail('/.app/import-state.json'),
+  'the library is written': f => f.fail('/.app/library.json'),
+};
+for (const [moment, interrupt] of Object.entries(interruptions))
+  test(`#108: an interruption after ${moment} is completed by the next Synkroniser, without loss or doubles`, async () => {
+    const {f, source, alpha, beta} = await importInBand();
+    deleteBand(f);
+    interrupt(f);
+    await assert.rejects(f.run());
+    source.calls.length = 0;
+    const state = await synkroniser(f);
+    assert.equal(state.failure, undefined);
+    await movedOnce(f, alpha, beta);
+    // A copy moved without its new rev saved is fetched once more, as after a move in the source (F13).
+    if (moment !== 'the first copy is moved')
+      assert.deepEqual(
+        source.calls.filter(call => call[0] === 'read'),
+        [],
+      );
+  });
+
+test('#108: an import in a songbook deleted without a target waits there, and follows the target once chosen', async () => {
+  const {f, source, alpha, beta} = await importInBand();
+  // Another device's deletion without a target, as before #161.
+  f.change(d => {
+    d.songbooks = d.songbooks.filter(book => book.id !== 'band');
+    d.journal.deletedBooks.band = {id: 'band', name: 'Band', deleted: true};
+  });
+  for (let i = 0; i < 2; i++) {
+    const state = await synkroniser(f);
+    assert.equal(state.failure, undefined);
+    assert.deepEqual(
+      state.conflicts.filter(conflict => conflict.kind === 'deleted-book').map(post => post.songs.sort()),
+      [[alpha, beta].sort()],
+    );
+    assert.equal(await read(f, `${bandBase}/Alpha.cho`), '{t: Alpha}\nA');
+    assert.equal(await read(f, `${bandBase}/Viser/Beta.cho`), '{t: Beta}\nB');
+    assert.equal(await read(f, `${base}/Alpha.cho`), undefined);
+    const library = await libraryOf(f);
+    assert.equal(library.deletedSongs?.[alpha], undefined);
+    assert.equal(library.songs[alpha].songbookId, 'band');
+    assert.equal((await importList(f)).imports.bandet.songbookId, 'band');
+  }
+  // A target stored in the library, as the answer to the post stores it (#170).
+  const file = await f.files.read('/.app/library.json'),
+    library = JSON.parse(file.text);
+  library.books.band.target = 'standard';
+  await f.files.write('/.app/library.json', JSON.stringify(library), file.rev);
+  source.calls.length = 0;
+  const state = await synkroniser(f);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(state.conflicts, []);
+  await movedOnce(f, alpha, beta);
+  assert.deepEqual(
+    source.calls.filter(call => call[0] === 'read'),
+    [],
+  );
+});
+
+test('#108: renaming the songbook needs no change to the import; it is fetched to the renamed folder', async () => {
+  const {f, source, alpha} = await importInBand();
+  const list = await importList(f);
+  f.change(d => (d.songbooks.find(book => book.id === 'band').name = 'Gruppa'));
+  let state = await synkroniser(f);
+  if (state.pending) state = await synkroniser(f);
+  assert.equal(state.failure, undefined);
+  assert.deepEqual(await importList(f), list);
+  assert.equal(await read(f, '/Songbooks/Gruppa/Import/Bandet/Alpha.cho'), '{t: Alpha}\nA');
+  assert.equal(byTitle(f, 'Alpha').id, alpha);
+  source.put('/Gamma.cho', '{t: Gamma}\nG');
+  await synkroniser(f);
+  assert.equal(await read(f, '/Songbooks/Gruppa/Import/Bandet/Gamma.cho'), '{t: Gamma}\nG');
+  assert.equal(f.data.state.sharedImports.status.bandet.failed, undefined);
+});
+
+test('#108: a song kept after its file left the source follows the import to the target too', async () => {
+  const {f, source, beta} = await importInBand();
+  // F12: Beta is gone from the source; its copy and song stay.
+  source.remove('/Viser/Beta.cho');
+  await synkroniser(f);
+  assert.equal(await read(f, `${bandBase}/Viser/Beta.cho`), '{t: Beta}\nB');
+  deleteBand(f);
+  const state = await synkroniser(f);
+  assert.equal(state.failure, undefined);
+  assert.equal(state.pending, false);
+  assert.equal(await read(f, `${base}/Viser/Beta.cho`), '{t: Beta}\nB');
+  assert.equal(await read(f, `${bandBase}/Viser/Beta.cho`), undefined);
+  assert.equal((await libraryOf(f)).books.band.archive?.done, true);
+  assert.equal(byTitle(f, 'Beta').id, beta);
+  assert.equal((await libraryOf(f)).songs[beta].path, `${base}/Viser/Beta.cho`);
+  // Back in the source, it is still the same song, at the new place.
+  source.put('/Viser/Beta.cho', '{t: Beta}\nB igjen', 'src:tilbake');
+  await synkroniser(f);
+  assert.equal(byTitle(f, 'Beta').id, beta);
+  assert.equal(await read(f, `${base}/Viser/Beta.cho`), '{t: Beta}\nB igjen');
+  assert.equal(imported(f).length, 2);
 });
