@@ -142,11 +142,16 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     awaitChoices(s, merged);
     await reservePaths(s, merged);
     // A published link stays as Dropbox has it until the plan finishes the file, for every file kind, and
-    // the plan moves the file to the songbook the link points to (#178).
+    // the plan moves the file to the songbook the link points to (#178). A link the run has given a
+    // deletion mark, as the fetch does for a received setlist gone from the source (#128 F10), goes.
     const ready = Object.fromEntries(
       fileKinds.map(kind => [
         kind.field,
-        Object.fromEntries(Object.entries(kind.links(remote)).filter(([id]) => published[kind.field].has(id))),
+        Object.fromEntries(
+          Object.entries(kind.links(remote)).filter(
+            ([id]) => published[kind.field].has(id) && !merged[kind.deletedField]?.[id],
+          ),
+        ),
       ]),
     ) as Record<FileKind['field'], Record<string, FileLink>>;
     const context = {remote, merged, manual, resolution: fileResolution};
@@ -530,7 +535,7 @@ async function mergeLibrary(s: SyncSession, remote: Manifest, base: Manifest, pu
     // New imported items have no personal file yet, so they are not treated as published (F1 c).
     const fetched = await fetchImports(s, merged);
     for (const kind of fileKinds.filter(kind => kind.imported))
-      for (const id of fetched) published[kind.field].delete(id);
+      for (const id of fetched[kind.field]) published[kind.field].delete(id);
     merged = mergeManifest(base, local, merged, named);
   }
   const others = s.state.conflicts.filter(conflict => conflict.kind !== 'book-name');

@@ -1,3 +1,4 @@
+import type {Song} from '../core/song.ts';
 /**
  * En sang i setlisten. Tittel og toneart huskes, slik at raden kan vises også om sangen senere
  * forsvinner fra biblioteket (#119 F23).
@@ -36,7 +37,12 @@ export interface Setlist {
   items: SetlistItem[];
   /** #119 F34: en setliste hører til nøyaktig én sangbok, som en sang. */
   songbookId: string;
+  /** #128 F08: en mottatt setliste har importen som opprinnelse, som en importert sang. Uten er den egen. */
+  origin?: Song['origin'];
 }
+
+/** #128 F08: en setliste hentet fra en import er skrivebeskyttet. Bare Dupliser og Visning finnes. */
+export const receivedSetlist = (setlist: Pick<Setlist, 'origin'>) => setlist.origin?.kind === 'external';
 
 /**
  * Setlisten slik appen bruker den. Eldre setlister har bare `songIds`; de blir sangelementer uten

@@ -173,17 +173,27 @@ export interface FileKind {
   joinName(item: object): string | undefined;
   /** Feltet står bare i biblioteket når filtypen har koblinger. */
   optional: boolean;
-  /** Elementet på enheten synkes som egen fil; en importert sang hører til importen. */
+  /**
+   * Elementet på enheten synkes som egen fil; en importert sang og en mottatt setliste hører til importen
+   * og lastes aldri opp herfra.
+   */
   own(item: object): boolean;
-  /** Feltene koblingen har bare for sanger: opprinnelsen. */
+  /** Feltene koblingen har ved siden av ID, sangbok og fil: opprinnelsen, når elementet har en. */
   extra(item: object): object;
-  /** Feltene koblingen har bare for sanger, er gyldige i biblioteket: opprinnelsen og originalkopien. */
+  /** Feltene koblingen har ved siden av ID, sangbok og fil, er gyldige i biblioteket: opprinnelsen og originalkopien. */
   validLink(link: object): boolean;
   /**
-   * Filtypen kan importeres (F1 c): et nytt importert element har ingen personfil ennå og regnes ikke
-   * som publisert i kjøringen som henter det.
+   * Filtypen kan importeres (F1 c, #128 F07): importen henter filer med filendelsen fra kildemappen. Et nytt
+   * importert element regnes ikke som publisert i kjøringen som henter det.
    */
   imported: boolean;
+  /** Filendelsen til filtypens filer. */
+  extension: 'cho' | 'setlist';
+  /**
+   * Et importert element blir liggende når filen er borte fra kilden (#101 F12). Ellers fjernes det ved
+   * neste Synkroniser, med kopien i importmappen (#128 F10).
+   */
+  keptWhenGone: boolean;
   /**
    * ID-en i en ny fil av filtypen, lest fra innholdet (F1 b), eller undefined når filen ikke er av
    * filtypen. `taken` sier om en ID alt er i bruk. Uten denne får en ny fil en ny ID uten å leses.
@@ -207,6 +217,18 @@ export interface FileKind {
   plan: PlanHooks;
 }
 
+/** Opprinnelsen elementet eller koblingen har: en importert sang eller en mottatt setliste har importen. */
+const originOf = (item: object) => (item as {origin?: Song['origin']}).origin;
+/** Regelen for alle filtyper: et element uten opprinnelse er eget, ellers avgjør opprinnelsen. */
+const ownItem = (item: object) => {
+  const origin = originOf(item);
+  return !origin || ownSong({origin});
+};
+const originField = (item: object) => {
+  const origin = originOf(item);
+  return origin ? {origin} : {};
+};
+
 export const songKind: FileKind = {
   field: 'songs',
   deletedField: 'deletedSongs',
@@ -223,6 +245,7 @@ export const songKind: FileKind = {
   bases: state => state.bases,
   decisions: id => [`${id}:content`, `${id}:personal`],
   conflict: conflict => ('songId' in conflict ? conflict.songId : undefined),
+  extension: 'cho',
   isFile: path => Boolean(songLocation(path)),
   locate: path => songLocation(path),
   // A song reservation is a link with its own book.
@@ -235,8 +258,8 @@ export const songKind: FileKind = {
   bookRecords: state => Object.values(state.reservations),
   joinName: item => (item as Partial<SongLink>).origin?.filename?.normalize('NFC') || undefined,
   optional: false,
-  own: item => ownSong(item as SongLink),
-  extra: item => ({origin: (item as SongLink).origin}),
+  own: ownItem,
+  extra: originField,
   validLink(link) {
     const {origin, originalFile} = link as Partial<SongLink>;
     // A receipt for the generated source copy survives a later external move.
@@ -250,6 +273,7 @@ export const songKind: FileKind = {
     );
   },
   imported: true,
+  keptWhenGone: true,
   async adopt(s, file) {
     const link: SongLink = {
       ...file,
@@ -275,12 +299,6 @@ export const songKind: FileKind = {
   },
 };
 
-/** En `.setlist`-fil direkte i en sangboks Private eller Shared. Import kommer med mottaket (#128 F07). */
-function setlistLocation(path: string) {
-  const location = fileLocation(path, 'setlist');
-  return location?.area === 'Import' ? undefined : location;
-}
-
 /** Nøkkelen setlistens valg i konfliktdialogen lagres under i `decisions` (#134). */
 const setlistDecision = (id: string) => `${id}:setlist`;
 
@@ -304,8 +322,9 @@ const setlistKind: FileKind = {
   bases: state => state.setlistBases ?? {},
   decisions: id => [setlistDecision(id)],
   conflict: conflict => (conflict.kind === 'setlist' ? conflict.setlistId : undefined),
-  isFile: path => Boolean(setlistLocation(path)),
-  locate: path => setlistLocation(path),
+  extension: 'setlist',
+  isFile: path => Boolean(fileLocation(path, 'setlist')),
+  locate: path => fileLocation(path, 'setlist'),
   // A setlist reservation names no book: the book is the one its file was found in.
   linkOf: (reservation, bookId) => ({...reservation, songbookId: bookId}),
   filename: item => setlistFilename((item as {name: string}).name),
@@ -316,10 +335,13 @@ const setlistKind: FileKind = {
   bookRecords: state => Object.values(state.setlistBases ?? {}).flatMap(base => (base.content ? [base.content] : [])),
   joinName: () => undefined,
   optional: true,
-  own: () => true,
-  extra: () => ({}),
-  validLink: () => true,
-  imported: false,
+  own: ownItem,
+  extra: originField,
+  // A received setlist's origin is as an imported song's; an own setlist has none.
+  validLink: link => !('origin' in link) || Boolean(originOf(link)),
+  imported: true,
+  // #128 F10: a setlist gone from the source is removed, also when it was unpublished or its book deleted.
+  keptWhenGone: false,
   identify: setlistFileId,
   adopt: async (_, link) => link,
   references: (item, id) => {

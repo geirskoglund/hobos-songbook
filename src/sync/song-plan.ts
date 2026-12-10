@@ -126,6 +126,12 @@ export async function prepareFile(
     const decision = decisions[i];
     return decision ? (decision.choice === 'local' ? 'upload' : 'download') : choice;
   });
+  // An imported song or a received setlist belongs to the import: its content is never uploaded from
+  // here, also after a choice in the conflict dialog. The import's version stands (#101 F14, #128 F08).
+  if (local && !kind.own(local) && (choices[0] === 'upload' || choices[0] === 'conflict')) {
+    if (!context.read) throw new SkippedFile();
+    choices[0] = manual ? 'download' : 'remote';
+  }
   const previous = s.state.conflicts.filter(conflict => kind.conflict(conflict) === link.id);
   s.state.conflicts = s.state.conflicts.filter(conflict => kind.conflict(conflict) !== link.id);
   // A post showing the same versions as before stays as it is.

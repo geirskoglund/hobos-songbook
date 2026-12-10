@@ -41,8 +41,10 @@ export interface SetlistLink {
   id: string;
   songbookId: string;
   fileId: string;
-  /** `.setlist`-filen direkte i sangbokens Private. */
+  /** `.setlist`-filen direkte i sangbokens Private eller Shared, eller kopien under en import i Import. */
   path: string;
+  /** En mottatt setliste har importen som opprinnelse, som en importert sang (#128 F07). Uten er den egen. */
+  origin?: Song['origin'];
 }
 export interface PersonalFile {
   version: 1;

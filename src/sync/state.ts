@@ -3,6 +3,7 @@
 // ligger i core/sync-model.ts.
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {FailureInfo} from '../core/failure.ts';
+import type {FileKind} from './kinds.ts';
 import {syncStateKey} from '../core/paths.ts';
 import type {
   BookArchive,
@@ -172,16 +173,19 @@ interface SetlistBase {
   content?: SetlistContent;
   rev?: string;
 }
-/** One file in an import's shared folder and the song it was fetched to (#101 F13). */
+/** One file in an import's shared folder and the song or setlist it was fetched to (#101 F13, #128 F07). */
 export interface ImportSourceFile {
+  /** The ID of the song or setlist; older code named only songs. */
   songId: string;
+  /** The file kind; without it the file is a song, as older code stored it. */
+  field?: FileKind['field'];
   /** Path relative to the shared folder, as the source shows it: `/Viser/Sang.cho`. */
   path: string;
   /** The source's content_hash. */
   hash: string;
   /** The copy in the songbook's Import folder and the source hash it was written from. */
   own?: {id: string; rev: string; hash: string};
-  /** Removed from the source; the song is kept (#101 F12). */
+  /** Removed from the source; a song is kept (#101 F12), a setlist removed (#128 F10). */
   gone?: boolean;
 }
 export interface ImportSource {
