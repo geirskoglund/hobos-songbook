@@ -5,9 +5,9 @@ import {appFolder, mutationPath} from '../core/paths.ts';
 
 type Lock = {version: 1; owner: string | null; libraryRev: string | null; renewal?: number};
 /** A run renews its lock this often, whatever step it is at (#171 4). */
-export const renewInterval = 60_000;
+const renewInterval = 60_000;
 /** Another device's lock unchanged this long, by this device's own clock, means its owner is gone. */
-export const abandonedAfter = 3 * 60_000;
+const abandonedAfter = 3 * 60_000;
 function parse(text: string): Lock {
   try {
     const value = JSON.parse(text);
