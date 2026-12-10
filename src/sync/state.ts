@@ -158,7 +158,7 @@ export interface SetlistContent {
   )[];
 }
 /**
- * Setlistefilen i sangbokens Private-mappe, som sangenes `reservations`. Stien reserveres før første
+ * Setlistefilen i sangbokens Private- eller Shared-mappe, som sangenes `reservations`. Stien reserveres før første
  * skriving; fil-ID-en kommer med skrivingen, eller fra koblingen i biblioteket.
  */
 interface SetlistReservation {
@@ -235,7 +235,8 @@ export interface SyncState {
   mutationTakenFrom?: string;
   movedSongs?: Record<string, SongLink>;
   movedSetlists?: Record<string, SetlistLink>;
-  movedPublications?: Record<string, SongLink>;
+  /** Kvitteringer for publiseringsflyttinger, under filtypens nøkkel (`itemKey`). */
+  movedPublications?: Record<string, SongLink | SetlistLink>;
   movedBooks?: Record<string, BookLink>;
   createdBooks?: Record<string, BookLink>;
   abandoned?: {path: string; fileId?: string; rev?: string}[];

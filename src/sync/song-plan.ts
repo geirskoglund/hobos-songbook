@@ -1,7 +1,7 @@
 import {parseChordPro} from '../domain/chordpro.ts';
 import {reconcilePersonal} from '../domain/annotations.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
-import {direction, hash, parsePersonal, personalData, same, songLocation, type Choice} from './model.ts';
+import {direction, hash, parsePersonal, personalData, same, type Choice} from './model.ts';
 import type {FileValue, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
 import {
   withConflicts,
@@ -343,7 +343,6 @@ export const songPlan: PlanHooks = {
   stored: (base: SongBase) => Boolean(base.personalRev),
   baseText: (base: SongBase) => base.original,
   settled: (s, link, base: SongBase) => s.index.unchangedFile(undefined, base.personalRev, personalPath(link.id)),
-  destination: (s, link, books) => songDestination(s, link, books),
   personal: true,
 };
 type Person = Awaited<ReturnType<typeof personalFile>>;
@@ -445,14 +444,18 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
 /** Mappen til sangboken koblingen peker på, slik enheten kjenner den. */
 export const bookFolder = (s: SyncSession, link: FileLink, books: Manifest['books']) =>
   s.state.folders[link.songbookId]?.path ?? bookPath(books[link.songbookId].name);
-function songDestination(s: SyncSession, link: FileLink, books: Manifest['books']) {
+/**
+ * Mappen filen skal ligge direkte i, for alle filtyper: filen beholder området innenfor samme sangbok,
+ * ellers havner den i bokens Private.
+ */
+export function destination(s: SyncSession, kind: FileKind, link: FileLink, books: Manifest['books']) {
   const parent = bookFolder(s, link, books);
   const currentPath = s.index.find(link.fileId ?? link.path)?.path ?? link.path,
-    current = songLocation(currentPath);
+    current = kind.locate(currentPath);
   // An imported copy stays where the import placed it; only the import moves it.
   if (current?.area === 'Import') return currentPath.slice(0, currentPath.lastIndexOf('/'));
   // Only confirmed book transfers change Shared to Private. File edits within
-  // the same book stay where Dropbox currently has the song.
+  // the same book stay where Dropbox currently has the file.
   const area = current && pathKey(current.bookPath) === pathKey(parent) ? current.area : 'Private';
   return `${parent}/${area}`;
 }

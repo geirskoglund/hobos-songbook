@@ -178,9 +178,14 @@ export class SyncSession {
             reservations = kind.reservations(state);
           if (value.rev) this.movedRevs.set(value.id, value.rev);
           if (reservations[link.id]) reservations[link.id] = kind.plan.reserve(link);
-          const receipts = entry.publication ? (state.movedPublications ??= {}) : (state[kind.movedField] ??= {});
-          (receipts as Record<string, FileLink>)[link.id] = link;
-          if (entry.publication) this.publicationMoves?.add(this.identities.localId('songs', link.id));
+          if (entry.publication) {
+            (state.movedPublications ??= {})[kind.itemKey(link.id)] = link;
+            this.publicationMoves?.add(kind.itemKey(this.identities.localId(kind.field, link.id)));
+            // The file is the one the stored content was read from: a move leaves the content as it was
+            // (#159). Only Dropbox's own answer to the move gives the new rev.
+            const known = state.publicationContent?.[value.id];
+            if (value.rev && known?.rev === entry.publication.rev) known.rev = value.rev;
+          } else ((state[kind.movedField] ??= {}) as Record<string, FileLink>)[link.id] = link;
         }
         if (entry.book) {
           const book = {...entry.book, folderId: value.id, path: value.path};

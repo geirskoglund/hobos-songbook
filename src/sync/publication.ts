@@ -3,11 +3,27 @@ import type {Song} from '../core/song.ts';
 import type {SyncSnapshot} from './store.ts';
 import {DeferredSync, failureCodes, failureInfo, PublicationInProgress} from '../core/failure.ts';
 import {syncIdentities} from './identities.ts';
-import {ownSong, songLocation, type PublicationView} from './model.ts';
+import {songLocation, type PublicationView} from './model.ts';
 import type {RemoteEntry, SongLink} from '../core/sync-model.ts';
+import {fileKinds, songKind, type FileKind, type FileLink} from './kinds.ts';
 import {metadataView, pathKey} from './remote.ts';
 import {isBookPath} from '../core/paths.ts';
 
+/** Et element brukeren kan publisere: lokalt, i Dropbox eller begge steder, med filtypen. */
+export interface PublicationRecord {
+  kind: FileKind;
+  id: string;
+  songbookId: string;
+  local?: FileItem;
+  link?: FileLink;
+  entry?: RemoteEntry;
+}
+type FileItem = {id: string; songbookId: string} & Record<string, unknown>;
+
+/**
+ * Elementene som kan publiseres, for alle filtyper, etter filtypens nøkkel (`itemKey`): egne
+ * elementer på enheten, og egne koblinger med fil i sangboken koblingen peker på.
+ */
 export function publicationCatalog(snapshot: SyncSnapshot) {
   const {state} = snapshot;
   const manifest = state.library?.value ?? state.manifest;
@@ -22,32 +38,41 @@ export function publicationCatalog(snapshot: SyncSnapshot) {
     if (!books.has(book.id)) books.set(book.id, {id: book.id, name: book.name});
   }
 
-  type PublicationRecord = {id: string; songbookId: string; local?: Song; link?: SongLink; entry?: RemoteEntry};
   const records = new Map<string, PublicationRecord>();
-  for (const local of snapshot.songs.filter(ownSong)) {
-    records.set(local.id, {id: local.id, songbookId: local.songbookId, local});
-  }
-  const localIds = new Set(snapshot.songs.map(song => song.id));
-  for (const link of Object.values(manifest.songs)) {
-    if (!ownSong(link) || !link.fileId || manifest.deletedSongs?.[link.id]) continue;
-    const local = records.get(link.id);
-    if (localIds.has(link.id) && !local) continue;
-    const physical = find(link.fileId),
-      root = roots.get(link.songbookId);
-    const location = physical && !physical.folder && songLocation(physical.path);
-    const entry = root && location && pathKey(location.bookPath) === pathKey(root.path) ? physical : undefined;
-    if (entry || local?.songbookId === link.songbookId)
-      records.set(link.id, {...local, id: link.id, songbookId: link.songbookId, link, entry});
+  for (const kind of fileKinds) {
+    const items = kind.items(snapshot) as FileItem[];
+    for (const local of items.filter(item => kind.own(item)))
+      records.set(kind.itemKey(local.id), {kind, id: local.id, songbookId: local.songbookId, local});
+    const localIds = new Set(items.map(item => item.id));
+    for (const link of Object.values(kind.links(manifest))) {
+      if (!kind.own(link) || !link.fileId || manifest[kind.deletedField]?.[link.id]) continue;
+      const key = kind.itemKey(link.id),
+        local = records.get(key)?.local;
+      if (localIds.has(link.id) && !local) continue;
+      const physical = find(link.fileId),
+        root = roots.get(link.songbookId);
+      const location = physical && !physical.folder && kind.locate(physical.path);
+      const entry = root && location && pathKey(location.bookPath) === pathKey(root.path) ? physical : undefined;
+      if (entry || local?.songbookId === link.songbookId)
+        records.set(key, {kind, id: link.id, songbookId: link.songbookId, local, link, entry});
+    }
   }
   return {manifest, records, roots, books, find};
 }
+
+/** Elementene siden Publisering viser: sangene (#128 F17). */
+export const shownRecords = (catalog: ReturnType<typeof publicationCatalog>) =>
+  Array.from(catalog.records.values()).filter(record => record.kind === songKind);
 
 export function publicationView(source: SyncSnapshot, identities = syncIdentities(source)): PublicationView {
   const snapshot = identities.project();
   const catalog = publicationCatalog(snapshot);
   const songId = (id: string) => identities.localId('songs', id);
   const bookId = (id: string) => identities.localId('books', id);
-  const songs = Array.from(catalog.records.values(), ({id, songbookId, local, link, entry}) => {
+  const songs = shownRecords(catalog).map(record => {
+    const {id, songbookId, entry} = record,
+      local = record.local as Song | undefined,
+      link = record.link as SongLink | undefined;
     const stored = entry?.id ? snapshot.state.publicationContent?.[entry.id] : undefined;
     const base = snapshot.state.bases[id];
     const localEdit = local && (!base || local.original !== base.original);

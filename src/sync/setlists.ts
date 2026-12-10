@@ -2,13 +2,13 @@ import type {Setlist} from '../domain/setlist.ts';
 import {same, validId} from './model.ts';
 import type {SetlistConflict, SetlistContent} from './state.ts';
 import type {PlanHooks} from './kinds.ts';
-import {bookFolder} from './song-plan.ts';
 
 /**
- * Setlister i sangbokens Private-mappe, ført som sanger. Hver setliste er én fil, `<navn>.setlist`,
- * med sin egen ID og sangene referert med sky-ID. Filnavnet settes når filen lages; navnet inne i
- * filen gjelder. Koblingen (setliste, sangbok, fil) og slettemerket står i biblioteket, filen i
- * setlistens reservasjon og grunnlaget i setlistens grunnlag på enheten, etter sky-ID som for sanger.
+ * Setlister i sangbokens Private-mappe, eller i Shared når de er publisert, ført som sanger. Hver
+ * setliste er én fil, `<navn>.setlist`, med sin egen ID og sangene referert med sky-ID. Filnavnet
+ * settes når filen lages; navnet inne i filen gjelder. Koblingen (setliste, sangbok, fil) og
+ * slettemerket står i biblioteket, filen i setlistens reservasjon og grunnlaget i setlistens grunnlag
+ * på enheten, etter sky-ID som for sanger.
  *
  * Opplasting (#165, #177): gjennom sangenes kø, med filens versjonsmerke, så en fil som er endret i
  * Dropbox, aldri overskrives. En ny fil skrives først til mellomlageret og plasseres derfra, som for sanger.
@@ -165,7 +165,6 @@ export const setlistPlan: PlanHooks = {
   // The base has no remembered titles; the plan compares without them.
   baseText: (base: {content?: SetlistContent}, id) =>
     base.content && JSON.stringify({version: 1, id, ...base.content, songbookId: undefined}),
-  destination: (s, link, books) => `${bookFolder(s, link, books)}/Private`,
   personal: false,
 };
 

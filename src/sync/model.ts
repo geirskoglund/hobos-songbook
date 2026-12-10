@@ -3,21 +3,28 @@ import type {Song, SongPersonal} from '../core/song.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
 import type {BookLink, PersonalFile, SetlistLink, SongLink} from '../core/sync-model.ts';
 import type {BookNameConflict, DeletedSong, Manifest} from './state.ts';
-import {fileKinds, type FileLink} from './kinds.ts';
+import {fileKinds, type FileKind, type FileLink} from './kinds.ts';
 
 export const ownSong = ({origin}: Pick<Song, 'origin'>) =>
   origin.kind === 'local' || (origin.provider === 'dropbox' && !origin.sourceId);
-type SongArea = 'Private' | 'Shared' | 'Import';
-/** A song file's book and area. In Import, `name` is the path below Import: `<import>/<subfolders>/<file>`. */
-export function songLocation(path: string) {
+type FileArea = 'Private' | 'Shared' | 'Import';
+/**
+ * Sangboken og området for en fil med filendelsen `extension`, for alle filtyper: direkte i `Private`
+ * eller `Shared`, eller under en import i `Import`. I Import er `name` stien under Import:
+ * `<import>/<undermapper>/<fil>`.
+ */
+export function fileLocation(path: string, extension: string) {
+  const file = `[^/]+\\.${extension}`;
   const match =
-    /^(\/Songbooks\/[^/]+)\/(Private|Shared)\/([^/]+\.cho)$/i.exec(path) ??
-    /^(\/Songbooks\/[^/]+)\/(Import)\/((?:[^/]+\/)+[^/]+\.cho)$/i.exec(path);
+    new RegExp(`^(/Songbooks/[^/]+)/(Private|Shared)/(${file})$`, 'i').exec(path) ??
+    new RegExp(`^(/Songbooks/[^/]+)/(Import)/((?:[^/]+/)+${file})$`, 'i').exec(path);
   if (!match) return undefined;
   const kind = match[2].toLowerCase(),
-    area: SongArea = kind === 'shared' ? 'Shared' : kind === 'import' ? 'Import' : 'Private';
+    area: FileArea = kind === 'shared' ? 'Shared' : kind === 'import' ? 'Import' : 'Private';
   return {bookPath: match[1], area, name: match[3]};
 }
+/** A song file's book and area. */
+export const songLocation = (path: string) => fileLocation(path, 'cho');
 interface PublicationSong {
   id: string;
   songbookId: string;
@@ -30,10 +37,13 @@ export interface PublicationView {
   songs: PublicationSong[];
   books: {id: string; name: string}[];
 }
+/** Brukerens valg for ett element. Uten filtype er valget en sang. */
 export interface PublicationChoice {
   id: string;
   published: boolean;
+  field?: FileKind['field'];
 }
+/** `completed` og `moved` nevner elementene med filtypens nøkkel (`itemKey`): en sangs er ID-en. */
 export interface PublicationResult {
   view: PublicationView;
   completed: string[];
@@ -70,8 +80,6 @@ export async function hash(text: string) {
 /** Samme form for sang-, setliste- og bok-ID-er. */
 export const validId = (id: string) =>
   /^[a-zA-Z0-9_-]{1,128}$/.test(id) && !['__proto__', 'constructor', 'prototype'].includes(id);
-/** En `.setlist`-fil direkte i en sangboks Private. */
-export const setlistPath = /^\/Songbooks\/[^/]+\/Private\/[^/]+\.setlist$/i;
 function readManifest(text: string): Manifest {
   const value = JSON.parse(text);
   if (value?.version !== 1 || !value.books || typeof value.books !== 'object' || Array.isArray(value.books))

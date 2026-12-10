@@ -43,10 +43,11 @@ import {
   followStoredTargets,
   refreshBookNames,
 } from './books.ts';
-import {finishFile, prepareFile} from './song-plan.ts';
+import {destination, finishFile, prepareFile} from './song-plan.ts';
 import {
   fileKind,
   fileKinds,
+  keyedKind,
   songKind,
   type FileDecision,
   type FileKind,
@@ -729,7 +730,7 @@ async function planFiles(
       return;
     const base = kind.bases(s.state)[entry.id] as never,
       prior = kind.links(s.state.manifest)[entry.id];
-    const desired = `${kind.plan.destination(s, entry, merged.books)}/${entry.path.split('/').at(-1)}`;
+    const desired = `${destination(s, kind, entry, merged.books)}/${entry.path.split('/').at(-1)}`;
     const localSame = Boolean(
       current &&
       base &&
@@ -803,7 +804,7 @@ async function moveFiles(
       if (!plan.content) continue;
       if (plan.contentIntent?.rev === null) plan.link.path = plan.content.path;
       const file = plan.content,
-        parent = kind.plan.destination(s, plan.link, books),
+        parent = destination(s, kind, plan.link, books),
         baseTarget = parent + '/' + file.path.split('/').at(-1);
       let target = baseTarget,
         n = 1;
@@ -814,12 +815,12 @@ async function moveFiles(
       const source = kind.locate(file.path),
         sourceBookFolderId = source && s.index.find(source.bookPath)?.id;
       if (!source || (s.state.remote && !sourceBookFolderId)) throw new RetrySync();
-      const destination = await s.folder(parent);
+      const folder = await s.folder(parent);
       transfers.push({
         key: `${kind.moveKey}:${plan.link.id}`,
         from: file.id,
         to: target,
-        toReference: destination.id + '/' + target.split('/').at(-1),
+        toReference: folder.id + '/' + target.split('/').at(-1),
         fileId: file.id,
         link: {...plan.link, path: target} as MoveEntry['link'],
         ...(sourceBookFolderId ? {sourceBookFolderId} : {}),
@@ -1120,8 +1121,11 @@ async function clearReceipts(s: SyncSession, merged: Manifest) {
       )
         delete receipts[id];
   }
-  for (const [id, receipt] of Object.entries(s.state.movedPublications ?? {}))
-    if (merged.songs[id]?.fileId === receipt.fileId || merged.deletedSongs?.[id]) delete s.state.movedPublications![id];
+  for (const [key, receipt] of Object.entries(s.state.movedPublications ?? {})) {
+    const kind = keyedKind(key, receipt.id);
+    if (kind && (kind.links(merged)[receipt.id]?.fileId === receipt.fileId || merged[kind.deletedField]?.[receipt.id]))
+      delete s.state.movedPublications![key];
+  }
   for (const id of Object.keys(s.state.movedBooks ?? {}))
     if (s.state.manifest.books[id] && merged.books[id] && s.state.manifest.books[id].name === merged.books[id].name)
       delete s.state.movedBooks![id];
