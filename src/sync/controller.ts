@@ -211,6 +211,10 @@ export function syncController(
     let completed = false,
       /** Another device's lock has stood still: offered over after this Synkroniser only (#171 4). */
       abandoned: string | undefined;
+    // The dialog is shown only when the user pressed Synkroniser, never for an automatic run.
+    const offered = (rev: string) => {
+      if (manual && ticket === epoch && account()?.id === user.id) abandoned = rev;
+    };
     const received = syncStore.received(),
       /** Kjøringen har tatt inn noe fra Dropbox, også en automatisk kjøring med et valg i konfliktdialogen. */
       fetched = () => syncStore.received() !== received;
@@ -265,6 +269,13 @@ export function syncController(
             completed = !idle;
             break;
           } catch (cause) {
+            // A run that went through and offers other devices' first uploads over is finished (#171 4).
+            if (cause instanceof AbandonedSync && cause.finished) {
+              state = cause.finished as SyncState;
+              completed = !idle;
+              offered(cause.rev);
+              break;
+            }
             if (!(cause instanceof RetrySync)) throw cause;
             if (attempt === 2)
               throw new SyncFailure(
@@ -292,10 +303,8 @@ export function syncController(
       }
       channel.postMessage('changed');
     } catch (cause) {
-      if (cause instanceof AbandonedSync) {
-        // The dialog is shown only when the user pressed Synkroniser, never for an automatic run.
-        if (manual && ticket === epoch && account()?.id === user.id) abandoned = cause.rev;
-      } else if (cause instanceof DeferredSync) {
+      if (cause instanceof AbandonedSync) offered(cause.rev);
+      else if (cause instanceof DeferredSync) {
         if (wasManual && ticket === epoch && account()?.id === user.id) requestedManual = true;
         if (
           cause instanceof PublicationInProgress &&

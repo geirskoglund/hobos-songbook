@@ -202,7 +202,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     await recordFailure(s, error);
     throw error;
   }
-  throw new AbandonedSync(offer);
+  throw new AbandonedSync(offer, s.state);
 }
 
 /** Filen er endret i Dropbox siden siste kjente grunnlag, for alle filtyper (#176). */

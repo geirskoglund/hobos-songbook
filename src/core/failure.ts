@@ -100,13 +100,16 @@ export class PublicationInProgress extends DeferredSync {
 }
 /**
  * Another device's lock has stood unchanged for 3 minutes: its owner is regarded as gone (#171 4).
- * Synkroniser offers to take over the lock with this revision.
+ * Synkroniser offers to take over the lock with this revision. `finished`: the run went through apart
+ * from other devices' unfinished first uploads, and ended in this state; without it the run itself waits.
  */
-export class AbandonedSync extends DeferredSync {
+export class AbandonedSync<State = unknown> extends DeferredSync {
   readonly rev: string;
-  constructor(rev: string) {
+  readonly finished?: State;
+  constructor(rev: string, finished?: State) {
     super('remote', 'En annen enhet startet en synkronisering som ikke ble fullført.');
     this.rev = rev;
+    this.finished = finished;
   }
 }
 /** The lock could not be renewed: another device has taken over, and this run stops at once (#171 4). */

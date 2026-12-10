@@ -597,6 +597,37 @@ for (const [name, kind] of Object.entries(kinds)) {
       once(a, kind, 'b2', [a, b]);
     });
 
+  test(`#171 19: a Synkroniser that offers a failed first upload of a ${name} over has finished everything else and says so; one that offers a stalled lock over has not`, async t => {
+    t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
+    const {a, b} = await devices();
+    await failedFirstUpload(a, kind, 'a2');
+    b.change(d => kind.add(d, 'b2'));
+    await unfinished(b, a);
+    t.mock.timers.tick(3 * minute);
+    const {error} = await outcome(sync(b, a.files));
+    assert.ok(offered(error), String(error));
+    // The run went through: it is reported as finished, with the state it ended in.
+    assert.ok(error.finished, 'finished');
+    assert.equal(error.finished.failure, undefined);
+    assert.equal(error.finished.pending, true);
+    once(a, kind, 'b2', [b]);
+    assert.equal(lock(a).owner, null);
+    // A stalled lock defers the run itself: nothing is finished.
+    const c = fixture();
+    c.change(d => {
+      d.songs = [];
+      d.personal = [];
+    });
+    await sync(c, a.files);
+    await abandonedLock(a);
+    c.change(d => kind.add(d, 'c2'));
+    await waits(c, a);
+    t.mock.timers.tick(3 * minute);
+    const stalled = await outcome(sync(c, a.files));
+    assert.ok(offered(stalled.error), String(stalled.error));
+    assert.equal(stalled.error.finished, undefined);
+  });
+
   test(`#171 21: when the device with a failed first upload of a ${name} comes back before «Ta over», the takeover does not happen and no dialog follows`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices();

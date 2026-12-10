@@ -731,6 +731,62 @@ test('#171 18/19/23: Synkroniser waits for another device’s unfinished first u
   expect(Object.values(library().songs).filter(link => link.fileId === staged.id)).toHaveLength(1);
 });
 
+test('#171 19: a Synkroniser that finishes everything else and offers another device’s first upload over clears an earlier failure and refreshes the import list', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context, {sharing: true});
+  mock.shareForeign('https://www.dropbox.com/scl/fo/kilde/Bandet?rlkey=a', {files: {'/Alfa.cho': '{t: Alfa}\nOrd'}});
+  await page.clock.install();
+  await page.goto(url);
+  await importAndOpenSong(page, 'en.cho', '{t: Første}\nOrd');
+  await goSongs(page);
+  const library = () => JSON.parse(mock.find('/.app/library.json')?.text ?? '{"songs":{}}');
+  await expect.poll(() => Object.keys(library().songs).length).toBe(1);
+  await expect.poll(() => JSON.parse(mock.find('/.app/mutation.json').text).owner).toBe(null);
+  const {id, claims} = abandonedUpload(mock);
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await syncPage(page);
+  // Synkroniser notes the other device's unfinished first upload, without a dialog.
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(dialog).toHaveCount(0);
+  const status = await page.locator('#sync-status').textContent();
+  // A Synkroniser fails on the network.
+  mock.fault('/list_folder/continue', 0);
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#sync-status')).toContainText('Synkronisering feilet (Feilkode SYNC-002)');
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  // Another device registers an import meanwhile.
+  mock.put(
+    '/.app/imports.json',
+    JSON.stringify({
+      version: 1,
+      imports: {
+        bandet: {
+          name: 'Bandet',
+          folder: 'https://www.dropbox.com/scl/fo/kilde/Bandet?rlkey=a',
+          songbookId: 'standard',
+        },
+      },
+    }),
+  );
+  // After 3 minutes the next Synkroniser goes well and offers to take over.
+  await page.clock.fastForward(3 * 60_000);
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(takeoverText);
+  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  // The run is finished apart from the offer: the earlier failure is gone, the status is as after the
+  // Synkroniser before 3 minutes, and the import list is refreshed.
+  await expect(page.locator('#sync-status')).toHaveText(status);
+  await expect(page.locator('#import-list .row-title')).toHaveText(['Bandet']);
+  expect(claims()).toEqual([id]);
+});
+
 test('#171 2/19: «Avbryt» in the takeover dialog is followed by a postponed songbook name question', async ({
   page,
   context,
