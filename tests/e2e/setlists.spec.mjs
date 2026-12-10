@@ -3174,10 +3174,7 @@ test('#185: without network Publiser is disabled, and an unreachable Dropbox giv
   await page.route('**://*.dropboxapi.com/**', route => route.abort('failed'));
   await menu(page);
   await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
-  await expect(page.locator('#setlists-status')).toHaveText(
-    'Dropbox er utilgjengelig akkurat nå. Prøv igjen når forbindelsen er tilbake.',
-    {timeout: 12000},
-  );
+  await expect(page.locator('#setlists-status')).toHaveText('Dropbox utilgjengelig. Prøv senere.', {timeout: 12000});
   expect(mock.find('/Songbooks/Standard/Private/Øving.setlist')).toBeTruthy();
   await menu(page);
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();

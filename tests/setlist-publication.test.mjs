@@ -87,7 +87,9 @@ test('#185: messages about a setlist do not mention songs or the Publisering pag
   await f.run();
   const missing = await engine(f).executePublication([choice(true, 'finnes-ikke')]);
   assert.deepEqual(missing.completed, []);
-  assert.equal(missing.message, 'Kontroller tilkoblingen og at setlisten er synkronisert, og prøv igjen.');
+  assert.equal(missing.message, 'Publisering feilet. Prøv senere.');
+  const withdrawn = await engine(f).executePublication([choice(false, 'finnes-ikke')]);
+  assert.equal(withdrawn.message, 'Publisering feilet. Prøv senere.');
   const song = await engine(f).executePublication([{id: 'finnes-ikke', published: true}]);
   assert.equal(
     song.message,
@@ -101,14 +103,11 @@ test('#185: messages about a setlist do not mention songs or the Publisering pag
   f.change(d => (d.setlists.find(item => item.id === 'sl').name = 'Lokal endring'));
   const conflict = await engine(f).executePublication([choice()]);
   assert.deepEqual(conflict.completed, []);
-  assert.equal(conflict.message, 'Synkroniser og avklar versjonen av setlisten før du prøver igjen.');
+  assert.equal(conflict.message, 'Publisering feilet. Prøv senere.');
   assert.match(physical(f, link.fileId).path, /\/Private\//);
 
   const network = new SyncFailure({code: failureCodes.network, stage: 'dropbox.list'}, 'offline');
-  assert.equal(
-    publicationError(network, 'setlists'),
-    'Dropbox er utilgjengelig akkurat nå. Prøv igjen når forbindelsen er tilbake.',
-  );
+  assert.equal(publicationError(network, 'setlists'), 'Dropbox utilgjengelig. Prøv senere.');
   assert.equal(
     publicationError(network),
     'Dropbox er utilgjengelig akkurat nå. Åpne Publisering på nytt når forbindelsen er tilbake.',

@@ -117,9 +117,9 @@ const wording = {
     unreachable: 'Dropbox er utilgjengelig akkurat nå. Åpne Publisering på nytt når forbindelsen er tilbake.',
   },
   setlists: {
-    conflict: 'Synkroniser og avklar versjonen av setlisten før du prøver igjen.',
-    incomplete: 'Kontroller tilkoblingen og at setlisten er synkronisert, og prøv igjen.',
-    unreachable: 'Dropbox er utilgjengelig akkurat nå. Prøv igjen når forbindelsen er tilbake.',
+    conflict: 'Publisering feilet. Prøv senere.',
+    incomplete: 'Publisering feilet. Prøv senere.',
+    unreachable: 'Dropbox utilgjengelig. Prøv senere.',
   },
 } satisfies Record<FileKind['field'], Record<string, string>>;
 
