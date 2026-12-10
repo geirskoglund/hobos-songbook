@@ -351,17 +351,19 @@ export async function discover(s: SyncSession, remote: Manifest, published: Publ
 }
 
 /**
- * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). En sang eller setliste
- * enhetens egne slettinger har ført dit den står, flyttes dit den først lagrede målboken i Dropbox
- * tilsier, også en som aldri er lastet opp, og en som enhetens egne senere slettinger har flyttet videre
- * (#171 3). Har Dropbox alt flyttet elementet, gjelder stedet det har i Dropbox. Annet innhold røres ikke.
- * Det skjer én gang per sletting; senere flyttinger er brukerens egne. Er målboken ny for enheten, tar
- * enheten flyttingen inn når Synkroniser har hentet boken. Gjelder sanger og setlister likt.
+ * Sletter en annen enhet samme sangbok først, gjelder målboken den lagret (#161). Sangene og
+ * setlistene enhetens egen sletting flyttet, og som ennå står i enhetens eget mål, flyttes dit,
+ * også de som aldri er lastet opp. Det samme gjelder dem enhetens egne senere slettinger, som ennå ikke
+ * er fulgt, har flyttet videre fra målet (#171 3); en flytting for hånd underveis bryter kjeden. Har en
+ * annen enhet alt flyttet elementet i Dropbox, gjelder stedet det har der. Annet innhold i boken røres
+ * ikke. Det skjer én gang per sletting; senere flyttinger er brukerens egne. Har enheten selv slettet
+ * målboken, følges dens egen sletting videre. Er målboken ny for enheten, tar enheten flyttingen inn når
+ * Synkroniser har hentet boken. Gjelder sanger og setlister likt.
  */
 export async function followStoredTargets(s: SyncSession, library: Manifest, base: Manifest, manual: boolean) {
   const own = s.snapshot.journal.deletedBooks,
-    deletions = Object.values(own),
     followed = new Set(s.state.followedDeletions ?? []),
+    done = new Set(followed),
     known = new Set(s.snapshot.songbooks.map(book => book.id));
   // The library as this device will write it: its own deletions not yet there are added.
   const view = (id: string) => (library.books[id]?.deleted || !own[id] ? library.books[id] : own[id]);
@@ -376,52 +378,62 @@ export async function followStoredTargets(s: SyncSession, library: Manifest, bas
     }
     return undefined;
   };
-  // This device's deletions that Dropbox has as deleted and that are followed in this run.
-  const fresh = new Set(
-    deletions.filter(book => !followed.has(book.id) && library.books[book.id]?.deleted).map(book => book.id),
-  );
-  // The device's own deletions that brought the item where it stands, oldest first: the last deletion
-  // that moved the item, when the item still stands in its target, and back from it each earlier one
-  // that moved the item into the book the next one deleted. A move by hand between them ends the chain.
-  const chain = (kind: FileKind, item: {id: string; songbookId: string}) => {
-    const moved = deletions.flatMap((book, index) =>
-      book.target && book.moved?.[kind.field].includes(item.id) ? [index] : [],
-    );
-    let index = moved.pop();
-    if (index === undefined || deletions[index].target !== item.songbookId) return [];
-    const books = [deletions[index]];
-    for (index = moved.pop(); index !== undefined && deletions[index].target === books[0].id; index = moved.pop())
-      books.unshift(deletions[index]);
-    return books;
+  // This device's deletions followed in this run: the book its deletion moved items to, and the target
+  // stored first. An item in a book the device does not have is placed in another book when the app
+  // reads it: the run follows the target, and the device takes the move in when Synkroniser has fetched
+  // the book.
+  const moves: {id: string; from: string; to: string; moved: Record<FileKind['field'], string[]>}[] = [];
+  for (const [id, book] of Object.entries(own)) {
+    if (followed.has(id) || !library.books[id]?.deleted) continue;
+    const to = target(id);
+    if (manual || !to || known.has(to)) followed.add(id);
+    if (!book.target || !book.moved || !to || to === book.target) continue;
+    moves.push({id, from: book.target, to, moved: book.moved});
+  }
+  // Whether the device's own deletions not followed before this run moved the item on from the book to
+  // where it stands, the last of them being the last deletion that moved it. A move by hand ends the chain.
+  const movedOn = (kind: FileKind, item: {id: string; songbookId: string}, from: string) => {
+    const last = Object.values(own)
+      .filter(book => book.target && book.moved?.[kind.field].includes(item.id))
+      .at(-1);
+    const seen = new Set<string>();
+    let at = from,
+      step: (typeof own)[string] | undefined;
+    while (at !== item.songbookId) {
+      step = seen.has(at) || done.has(at) ? undefined : own[at];
+      if (!step?.target || !step.moved?.[kind.field].includes(item.id)) return false;
+      seen.add(at);
+      at = step.target;
+    }
+    return step !== undefined && step === last;
   };
-  // Where the item goes: where Dropbox has it, when another device has moved it there since this device
-  // synchronised; otherwise the target stored first for the book the chain started in.
-  const destination = (kind: FileKind, item: {id: string}, root: string) => {
-    const there = kind.links(library)[item.id]?.songbookId,
-      before = kind.links(base)[item.id]?.songbookId;
-    if (!there || !before || there === before) return target(root);
-    return library.books[there]?.deleted ? target(there) : there;
+  // The deletion the item follows: the last that moved it, when the item still stands in its target, as
+  // before; otherwise the first whose target the device's own later deletions moved the item on from.
+  const follows = (kind: FileKind, item: {id: string; songbookId: string}) => {
+    const mine = moves.filter(move => move.moved[kind.field].includes(item.id)),
+      last = mine.at(-1);
+    return last && last.from === item.songbookId ? last : mine.find(move => movedOn(kind, item, move.from));
   };
-  // Deletions whose items wait for a target book this device does not have yet.
-  const waiting = new Set<string>();
   const changes = Object.fromEntries(
     fileKinds.map(kind => [
       kind.field,
       kind.items(s.snapshot).flatMap(item => {
-        const books = chain(kind, item);
-        if (!books.some(book => fresh.has(book.id))) return [];
-        const to = destination(kind, item, books[0].id);
-        if (!to || to === item.songbookId) return [];
+        const move = follows(kind, item);
+        if (!move) return [];
+        // Another device has moved the item in Dropbox since this device synchronised: it stays there.
+        const there = kind.links(library)[item.id]?.songbookId,
+          before = kind.links(base)[item.id]?.songbookId,
+          to =
+            there && before && there !== before && library.books[there] && !library.books[there].deleted
+              ? there
+              : move.to;
+        if (to === item.songbookId) return [];
         const store = manual || known.has(to);
-        if (!store) for (const book of books) waiting.add(book.id);
+        if (!store) followed.delete(move.id);
         return [{item: {...item, songbookId: to}, store}];
       }),
     ]),
   ) as Record<FileKind['field'], {item: {id: string; songbookId: string}; store: boolean}[]>;
-  for (const id of fresh) {
-    const to = target(id);
-    if ((manual || !to || known.has(to)) && !waiting.has(id)) followed.add(id);
-  }
   const snapshot = s.snapshot as unknown as Record<FileKind['field'], {id: string}[]>;
   for (const kind of fileKinds)
     snapshot[kind.field] = snapshot[kind.field].map(

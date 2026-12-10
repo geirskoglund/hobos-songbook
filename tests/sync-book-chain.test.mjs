@@ -230,6 +230,41 @@ for (const [name, kind] of Object.entries(kinds)) {
       onceIn(a, b, kind, uploaded ? 'Jazz' : 'Folk');
     });
 
+  for (const [variant, steps] of [
+    ['deleted Pop with Rock as target', ['Pop>Rock']],
+    ['deleted Pop with Folk as target and moved it back to Rock by hand', ['Pop>Folk', 'hand>Rock']],
+  ])
+    test(`#171 2, 14: a ${name} B moved by hand from Rock to Pop after deleting Band, and then ${variant}, follows the target A stored first for Band`, async () => {
+      const {a, b} = await inBand(kind);
+      await deletedOnA(a);
+      deleteBook(b, 'Band', 'Rock');
+      moveTo(b, kind, 'Pop');
+      for (const step of steps)
+        if (step === 'hand>Rock') moveTo(b, kind, 'Rock');
+        else deleteBook(b, ...step.split('>'));
+      assert.equal(kind.items(b.data)[0].songbookId, bookId(b, 'Rock'));
+      await finishes(b, a);
+      await finishes(a);
+      onceIn(a, b, kind, 'Jazz');
+    });
+
+  test(`#171 14: a ${name} the user moved by hand after B's deletion of Band was followed, stays where B's later deletion moves it`, async () => {
+    const {a, b} = await inBand(kind);
+    await deletedOnA(a);
+    deleteBook(b, 'Band', 'Rock');
+    await finishes(b, a);
+    assert.equal(kind.items(b.data)[0].songbookId, bookId(b, 'Jazz'));
+    await finishes(a);
+    // The user moves the item from Jazz to Rock by hand, and both devices synchronise.
+    moveTo(b, kind, 'Rock');
+    await finishes(b, a);
+    await finishes(a);
+    deleteBook(b, 'Rock', 'Folk');
+    await finishes(b, a);
+    await finishes(a);
+    onceIn(a, b, kind, 'Folk');
+  });
+
   test(`#171 15: two devices deleting Band with different targets, with a ${name} in it, keep the target stored first`, async () => {
     const {a, b} = await inBand(kind);
     await deletedOnA(a);
