@@ -106,22 +106,20 @@ export function publicationView(source: SyncSnapshot, identities = syncIdentitie
   return {songs, setlists, books};
 }
 
+/** Meldingene i Publisering når valgene ikke er fullført, eller Dropbox ikke er å nå. */
+const songWording = {
+  conflict: 'Synkroniser og avklar sangversjonen før du prøver de gjenstående valgene igjen.',
+  incomplete: 'Kontroller tilkoblingen og at sangene er synkronisert, og prøv de gjenstående valgene igjen.',
+  unreachable: 'Dropbox er utilgjengelig akkurat nå. Åpne Publisering på nytt når forbindelsen er tilbake.',
+};
 /**
- * Ordlyden der valgene gjelder filtypen: Publisering viser sanger, og radmenyen i Setlister
- * publiserer én setliste uten å nevne sanger eller Publisering (#185).
+ * Meldingene i Setlister (#185): én når Dropbox ikke er å nå, og én for alle andre feil fra Publiser
+ * og Avpubliser.
  */
-const wording = {
-  songs: {
-    conflict: 'Synkroniser og avklar sangversjonen før du prøver de gjenstående valgene igjen.',
-    incomplete: 'Kontroller tilkoblingen og at sangene er synkronisert, og prøv de gjenstående valgene igjen.',
-    unreachable: 'Dropbox er utilgjengelig akkurat nå. Åpne Publisering på nytt når forbindelsen er tilbake.',
-  },
-  setlists: {
-    conflict: 'Publisering feilet. Prøv senere.',
-    incomplete: 'Publisering feilet. Prøv senere.',
-    unreachable: 'Dropbox utilgjengelig. Prøv senere.',
-  },
-} satisfies Record<FileKind['field'], Record<string, string>>;
+const setlistWording = {
+  failed: 'Publisering feilet. Prøv senere.',
+  unreachable: 'Dropbox utilgjengelig. Prøv senere.',
+};
 
 /** Filtypen meldingene til valgene gjelder: setlister når alle valgene er setlister, ellers sanger. */
 export const choicesField = (choices: PublicationChoice[]): FileKind['field'] =>
@@ -129,18 +127,19 @@ export const choicesField = (choices: PublicationChoice[]): FileKind['field'] =>
 
 /** Meldingen når valgene ikke er fullført: versjonen må avklares, eller noe annet hindret dem. */
 export const publicationMessage = (field: FileKind['field'], reason: 'conflict' | 'incomplete') =>
-  wording[field][reason];
+  field === 'setlists' ? setlistWording.failed : songWording[reason];
 
 export function publicationError(error: unknown, field: FileKind['field'] = 'songs'): string {
   const {code, action} = failureInfo(error, 'publication');
+  const unreachable = code === failureCodes.network || (error instanceof DeferredSync && error.reason === 'connection');
+  if (field === 'setlists') return unreachable ? setlistWording.unreachable : setlistWording.failed;
   if (code === failureCodes.throttled) return 'Dropbox ber om en pause. Prøv igjen om litt.';
   if (action === 'reconnect') return 'Koble til Dropbox på nytt i Synkronisering.';
   if (code === failureCodes.permission)
     return 'Dropbox ga ikke nødvendig tilgang. Kontroller tilkoblingen i Synkronisering.';
   if (action === 'check-move' || error instanceof PublicationInProgress)
     return 'Dropbox har ennå ikke bekreftet alle flyttingene. Prøv igjen for å kontrollere status.';
-  if (code === failureCodes.network || (error instanceof DeferredSync && error.reason === 'connection'))
-    return wording[field].unreachable;
+  if (unreachable) return songWording.unreachable;
   if (error instanceof DeferredSync && error.reason === 'remote')
     return 'Dropbox har en uferdig overføring. Prøv igjen når den er ferdig.';
   return 'Kunne ikke fullføre Dropbox-handlingen. Prøv igjen.';

@@ -14,6 +14,7 @@ import {listReturn, returnToList, restoreUpdateView, type UpdateView} from './up
 import type {FilePage, OpenFiles} from './open-files.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {PublicationChoice, PublicationResult, PublicationView} from '../sync/model.ts';
+import {publicationError} from '../sync/publication.ts';
 
 /**
  * Setlisteoversikten. Sangbokfilteret (D09) deler lagret valg med Sanger og Publisering, og en ny
@@ -249,8 +250,8 @@ export function startSetlists(
     try {
       const result = await options.publish([{id: item.id, published, field: 'setlists'}]);
       notice = result.message ?? '';
-    } catch {
-      notice = 'Kunne ikke fullføre Dropbox-handlingen. Prøv igjen.';
+    } catch (cause) {
+      notice = publicationError(cause, 'setlists');
     } finally {
       if (notice) unfinished = {id: item.id, published};
       publishing = false;
