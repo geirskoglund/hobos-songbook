@@ -78,8 +78,12 @@ export function startSetlists(
   /** Det radene i oversikten sist ble tegnet med. */
   let drawn = '';
   let writing: Promise<void> | undefined, nameEditor: ReturnType<typeof nameDialog> | undefined;
-  /** #185: meldingen fra siste Publiser eller Avpubliser, og om en publisering pågår. */
+  /**
+   * #185: meldingen fra siste Publiser eller Avpubliser, valget den gjelder, og om en publisering
+   * pågår. Meldingen står til valget er fullført, også når Synkroniser fullfører det.
+   */
   let notice = '',
+    unfinished: {id: string; published: boolean} | undefined,
     publishing = false,
     opening = false;
   const filter = songbookFilter('setlist-songbook-filter', 'setlists', options.books, options.selected, options.select);
@@ -240,6 +244,7 @@ export function startSetlists(
     if (publishing) return;
     publishing = true;
     notice = '';
+    unfinished = undefined;
     draw();
     try {
       const result = await options.publish([{id: item.id, published, field: 'setlists'}]);
@@ -247,6 +252,7 @@ export function startSetlists(
     } catch {
       notice = 'Kunne ikke fullføre Dropbox-handlingen. Prøv igjen.';
     } finally {
+      if (notice) unfinished = {id: item.id, published};
       publishing = false;
       draw();
     }
@@ -258,6 +264,18 @@ export function startSetlists(
   function shown() {
     draw();
     showOpen();
+    void settled();
+  }
+  /** Meldingen forsvinner når setlisten har fått publiseringsstatusen valget gjaldt. */
+  async function settled() {
+    const waiting = unfinished;
+    if (!waiting || publishing) return;
+    const view = await options.publication().catch(() => undefined);
+    const done = view?.setlists.find(setlist => setlist.id === waiting.id)?.published === waiting.published;
+    if (!done || unfinished !== waiting) return;
+    unfinished = undefined;
+    notice = '';
+    draw();
   }
   /** Åpen setliste viser lagret innhold og bibliotekets gjeldende sanger. */
   function showOpen() {
