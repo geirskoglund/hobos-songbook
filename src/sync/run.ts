@@ -200,13 +200,15 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       );
     complete &&= !Object.values(s.state.uploadIndex?.value.entries ?? {}).some(claim => !claimReady(claim, merged));
     // A file changed only in Dropbox waits for Synkroniser, for every file kind (#176).
-    if (
-      fileKinds.some(kind =>
-        Object.values(ready[kind.field]).some(
-          link => kind.items(s.snapshot).some(item => item.id === link.id) && unprocessed(s, kind, link),
-        ),
-      )
-    ) {
+    const changed = fileKinds.flatMap(kind =>
+      Object.values(ready[kind.field]).filter(
+        link => kind.items(s.snapshot).some(item => item.id === link.id) && unprocessed(s, kind, link),
+      ),
+    );
+    if (changed.length) {
+      // A folder this Synkroniser moved gave the files in it new revs, and Dropbox's answer gives no
+      // content_hash for them: they are read as a change, in a new plan in the same Synkroniser (#158).
+      if (manual && changed.some(link => inMovedFolder(s, link))) throw new RetrySync();
       complete = false;
       s.state.awaitingDownload = true;
     }
@@ -238,6 +240,12 @@ function unprocessed(s: SyncSession, kind: FileKind, link: FileLink) {
     pathKey(entry?.path ?? '') !== pathKey(link.path) ||
     !(kind.plan.settled?.(s, link, basis) ?? true)
   );
+}
+
+/** Filen ligger i en mappe denne kjøringen flyttet (#158). */
+function inMovedFolder(s: SyncSession, link: FileLink) {
+  const path = pathKey(s.index.find(link.fileId ?? link.path)?.path ?? link.path);
+  return s.movedFolders.some(folder => path.startsWith(pathKey(folder) + '/'));
 }
 
 /** Dropbox har endringer som ikke er tatt inn lokalt. */
@@ -847,10 +855,12 @@ async function moveFiles(
     for (const plan of plans) {
       const receipt = s.state[kind.movedField]?.[plan.link.id];
       if (receipt && plan.content) {
-        // A kind with a personal layer keeps the rev its personal file names (#158); a kind without one
-        // takes the rev Dropbox's own answer to this move gave the content the plan has (F1 c).
-        const rev = kind.plan.personal ? plan.content.rev : (s.movedRevs.get(plan.content.id) ?? plan.content.rev);
-        plan.content = {...plan.content, path: receipt.path, rev};
+        // The file takes the rev Dropbox's own answer to this move gave it only when the answer shows the
+        // content the plan has; otherwise it keeps its rev and is read as a change (#158). A kind with a
+        // personal layer writes the new rev in its personal file when it finishes (F1 c).
+        const moved = s.moved.get(plan.content.id),
+          same = moved?.hash && moved.hash === plan.content.hash;
+        plan.content = {...plan.content, path: receipt.path, rev: same ? moved.rev : plan.content.rev};
         plan.link.path = receipt.path;
       }
     }

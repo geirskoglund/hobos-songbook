@@ -103,7 +103,9 @@ export function indexedFiles(raw: RemoteFiles, state: SyncState) {
       // before the next inventory. A different or omitted path needs lookup.
       if (plan.publication && pathKey(path) !== pathKey(plan.to)) continue;
       result.value.path = path;
-      const old = find(result.value.id);
+      // The content_hash belongs to the rev: only the answer's own one goes with the new rev (#158).
+      const old = {...find(result.value.id)};
+      delete old.hash;
       put({...old, ...result.value, folder: result.value.folder ?? plan.folder ?? false});
     }
     return reply;
@@ -139,7 +141,15 @@ export function indexedFiles(raw: RemoteFiles, state: SyncState) {
       : {}),
     async inspectFile(path) {
       const result = await raw.read(path);
-      if (result) put({id: result.id, path: result.path, rev: result.rev, folder: false, size: textBytes(result.text)});
+      if (result)
+        put({
+          id: result.id,
+          path: result.path,
+          rev: result.rev,
+          folder: false,
+          size: textBytes(result.text),
+          ...(result.hash ? {hash: result.hash} : {}),
+        });
       else {
         const entry = find(path);
         if (entry) remove(entry.path);
@@ -176,11 +186,18 @@ export function indexedFiles(raw: RemoteFiles, state: SyncState) {
           if (basis && kind.plan.rev(basis) === entry.rev) text = kind.plan.baseText(basis, link.id);
         }
         if (text === undefined && confirmed.get(entry.id)?.rev === entry.rev) text = confirmed.get(entry.id)!.text;
-        if (text !== undefined) return {text, id: entry.id, rev: entry.rev, path: entry.path};
+        if (text !== undefined)
+          return {text, id: entry.id, rev: entry.rev, path: entry.path, ...(entry.hash ? {hash: entry.hash} : {})};
       }
       const result = await raw.read(path, entry?.path);
       if (result && !path.startsWith('rev:')) {
-        put({id: result.id, path: result.path, rev: result.rev, folder: false});
+        put({
+          id: result.id,
+          path: result.path,
+          rev: result.rev,
+          folder: false,
+          ...(result.hash ? {hash: result.hash} : {}),
+        });
         if (pathKey(result.path) === libraryPath)
           state.library = {id: result.id, rev: result.rev, value: parseManifest(result.text)};
       } else if (entry) remove(entry.path);
@@ -188,7 +205,13 @@ export function indexedFiles(raw: RemoteFiles, state: SyncState) {
     },
     async write(path, text, rev) {
       const result = await raw.write(path, text, rev);
-      put({id: result.id, path: result.path, rev: result.rev, folder: false});
+      put({
+        id: result.id,
+        path: result.path,
+        rev: result.rev,
+        folder: false,
+        ...(result.hash ? {hash: result.hash} : {}),
+      });
       if (pathKey(path) === libraryPath) state.library = {id: result.id, rev: result.rev, value: parseManifest(text)};
       if (pathKey(path) === uploadIndexPath)
         state.uploadIndex = {id: result.id, rev: result.rev, value: parseUploadIndex(text)};
@@ -209,6 +232,7 @@ export function indexedFiles(raw: RemoteFiles, state: SyncState) {
                   rev: result.value.rev,
                   folder: false,
                   size: textBytes(result.value.text),
+                  ...(result.value.hash ? {hash: result.value.hash} : {}),
                 });
             return results;
           },
