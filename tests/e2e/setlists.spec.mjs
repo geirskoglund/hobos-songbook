@@ -78,6 +78,23 @@ async function sessionClosed(page) {
     .toEqual({});
 }
 /**
+ * Endre info ends its edit session after the save has answered (#180). Listens from now on; the
+ * returned wait resolves when the session has ended, so the app has the change and asks for its run (#198).
+ */
+async function sessionEnded(page) {
+  await page.evaluate(() => {
+    window.sessionEnded = new Promise(resolve => {
+      const channel = new BroadcastChannel('hobos-songbook-test:private-sync');
+      channel.onmessage = event => {
+        if (event.data !== 'session-ended') return;
+        channel.close();
+        resolve();
+      };
+    });
+  });
+  return () => page.evaluate(() => window.sessionEnded);
+}
+/**
  * The device's data without the journal's generation, which the edit session around Endre info and
  * Slett counts up as an open song's does (#180).
  */
@@ -2105,7 +2122,10 @@ test('#176 9: a setlist changed here while another run is under way opens its co
     release = mock.hold('/upload', false, alpha);
   await rename('Alfa', 'Alfa 2');
   await expect.poll(() => mock.calls.slice(start).some(c => c.args?.path === alpha)).toBe(true);
+  // Dropbox answers slowly: the save is finished before the held answer comes (#198).
+  const ended = await sessionEnded(page);
   await rename('Beta', 'Lokal');
+  await ended();
   release();
   const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
   await expect(dialog).toContainText(
@@ -2150,7 +2170,10 @@ test('#176 9: a setlist changed here while the run with a conflict choice is und
   await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => mock.calls.slice(start).some(c => c.args?.path === beta)).toBe(true);
+  // Dropbox answers slowly: the save is finished before the held answer comes (#198).
+  const ended = await sessionEnded(page);
   await rename('Gamma', 'Gamma lokal');
+  await ended();
   release();
   await expect(dialog).toContainText(
     'Setlisten "Gamma lokal" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?',
