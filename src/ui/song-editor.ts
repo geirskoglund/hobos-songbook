@@ -14,7 +14,8 @@ import type {EditorContext, Point, ValueRequest} from './editor-context.ts';
 import {changeNote, noteAt, logicalLines} from '../domain/annotations.ts';
 import type {Highlight, Song, SongPersonal} from '../core/song.ts';
 import {shiftGridText} from '../domain/personal.ts';
-import {sourceLines, sourceChords, moveChord, setMetadata, transposeSong} from '../domain/source-edit.ts';
+import {sourceLines, sourceChords, moveChord, setMetadata, setTempo, transposeSong} from '../domain/source-edit.ts';
+import {parseChordPro} from '../domain/chordpro.ts';
 import {readOnlyImport, type EditSession} from '../domain/edit-session.ts';
 import {importedSong} from '../domain/song.ts';
 
@@ -87,6 +88,7 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
       value: request.start,
       submitOnly: ['Toneart', 'Akkord', 'Anvisning'].includes(request.name),
       numeric: request.numeric,
+      tempo: request.tempo,
       change: request.apply,
       closed: () => {
         popup = undefined;
@@ -167,6 +169,21 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
     }
     if (['title', 'key', 'time'].includes(name)) {
       metadata(name as 'title', button);
+      return;
+    }
+    if (name === 'tempo') {
+      // Bare sangens tempo i filen; en ugyldig tagg vises som «Uten tempo».
+      value({
+        name: 'Tempo',
+        icon: 'tempo',
+        anchor: button,
+        start: String(parseChordPro(session.song.original, session.song.title).tempo ?? 0),
+        tempo: true,
+        apply: text => {
+          const next = setTempo(session.song, Number(text));
+          if (next.original !== session.song.original) original(next);
+        },
+      });
       return;
     }
     if (name === 'raw') {

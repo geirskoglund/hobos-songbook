@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures.mjs';
-import {openMenu, editSong, rawEditor} from './song-helpers.mjs';
+import {openMenu, editSong, rawEditor, savedSongs, tool} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
@@ -83,7 +83,7 @@ test('#213: tempo is shown last on song rows, setlist rows and pills; a song wit
   await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
   await expect(pills).toHaveText(['G', '4/4']);
   await editSong(page);
-  await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4']);
+  await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', 'Uten tempo']);
 });
 
 test('#213: Råtekst has {tempo: } after {time: }, inserted like the other tag buttons', async ({page}) => {
@@ -98,4 +98,66 @@ test('#213: Råtekst has {tempo: } after {time: }, inserted like the other tag b
   await expect(field).toBeFocused();
   await expect(field).toHaveValue('{tempo: }' + songs[1].original);
   expect(await field.evaluate(f => f.selectionStart)).toBe('{tempo: '.length);
+});
+
+test('#214: Tempo in Filinnhold: tap a tempo, adjust with plus, see it on the song row, remove it with a long press', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await seed(page);
+  const library = page.locator('#song-list .list-row');
+  const saved = async () => (await savedSongs(page)).find(item => item.id === 'rolig').original;
+  await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await editSong(page);
+  const labels = await page
+    .locator('#edit-panel-file button')
+    .evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
+  expect(labels.indexOf('Tempo')).toBe(labels.indexOf('Takt') + 1);
+  await tool(page, 'Tempo');
+  const dialog = page.getByRole('dialog', {name: 'Tempo', exact: true}),
+    value = dialog.getByRole('spinbutton', {name: 'Tempo', exact: true}),
+    pad = dialog.getByText('Trykk takten', {exact: true});
+  await expect(value).toHaveText('Uten tempo');
+  await expect(dialog.getByRole('button', {name: 'Reduser tempo', exact: true})).toBeDisabled();
+  const box = await pad.boundingBox();
+  expect(box.height).toBeGreaterThanOrEqual(88);
+
+  // Four taps half a second apart: 120 BPM from the second tap, saved 2 seconds after the last.
+  await page.clock.pauseAt(Date.now() + 60_000);
+  for (const [i, shown] of ['Uten tempo', '120 BPM', '120 BPM', '120 BPM'].entries()) {
+    if (i) await page.clock.runFor(500);
+    await pad.hover();
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(value).toHaveText(shown);
+  }
+  expect(await saved()).toBe(songs[1].original);
+  await page.clock.runFor(2000);
+  await page.clock.resume();
+  await expect.poll(saved).toBe('{tempo: 120}\n' + songs[1].original);
+
+  await dialog.getByRole('button', {name: 'Øk tempo', exact: true}).click();
+  await expect(value).toHaveText('121 BPM');
+  await expect.poll(saved).toBe('{tempo: 121}\n' + songs[1].original);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  const pills = page.locator('.song-metadata > span');
+  await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', '121 BPM']);
+  await page.locator('#back').click();
+  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4', '121 BPM']);
+
+  // A long press on the value removes the tempo at once.
+  await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await tool(page, 'Tempo');
+  await expect(value).toHaveText('121 BPM');
+  await value.hover();
+  await page.mouse.down();
+  await page.clock.runFor(600);
+  await page.mouse.up();
+  await expect(value).toHaveText('Uten tempo');
+  await expect.poll(saved).toBe(songs[1].original);
+  await page.keyboard.press('Escape');
+  await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', 'Uten tempo']);
+  await page.locator('#back').click();
+  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4']);
 });

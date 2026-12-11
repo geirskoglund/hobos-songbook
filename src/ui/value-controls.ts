@@ -1,6 +1,8 @@
 import {actionButton, icon, textInput} from './controls.ts';
 import {dialogFrame, openDialog} from './dialog.ts';
 import {placeOverlay} from './layout.ts';
+import {createTempoMeter, maxTempo} from '../domain/tempo.ts';
+import {tempoText} from '../domain/song-details.ts';
 export function valueControl(options: {
   name: string;
   icon: string;
@@ -12,6 +14,8 @@ export function valueControl(options: {
     min: number;
     max: number;
   };
+  /** Tempokontrollen: D07 med trykkflaten «Trykk takten». */
+  tempo?: boolean;
   change: (value: string, submitted: boolean) => void;
   closed: () => void;
 }) {
@@ -39,8 +43,24 @@ export function valueControl(options: {
     }
   };
   let focus: HTMLElement,
-    finish = () => true;
-  if (options.numeric) {
+    finish = () => true,
+    stop = () => {};
+  if (options.tempo) {
+    const tempo = tempoValue({
+      name: options.name,
+      value: Number(options.value),
+      change: value => commit(String(value)),
+    });
+    box.classList.add('tempo-control');
+    box.append(symbol, tempo.row, tempo.pad, error);
+    focus = tempo.focus;
+    pending = tempo.pending;
+    finish = () => {
+      tempo.close();
+      return true;
+    };
+    stop = tempo.stop;
+  } else if (options.numeric) {
     const number = numericValue({
       name: options.name,
       ...options.numeric,
@@ -94,7 +114,7 @@ export function valueControl(options: {
     focus,
     place: () =>
       placeOverlay(box, undefined, {
-        width: options.numeric ? 230 : 320,
+        width: options.tempo ? 280 : options.numeric ? 230 : 320,
         point: options.point ?? {
           x: rect.left,
           y:
@@ -109,6 +129,7 @@ export function valueControl(options: {
     closed: () => {
       closing = true;
       clearTimeout(timer);
+      stop();
       options.closed();
     },
   });
@@ -131,6 +152,8 @@ export function numericValue(options: {
   change: (value: number) => void;
   /** Det skjermleseren sier i stedet for tallet, for eksempel når 0 betyr ingen verdi. */
   spoken?: (value: number) => string | undefined;
+  /** Det som vises i stedet for tallet, for eksempel «120 BPM». */
+  text?: (value: number) => string;
 }) {
   const {min, max} = options;
   let value = options.value;
@@ -147,7 +170,7 @@ export function numericValue(options: {
   less.setAttribute('aria-label', `Reduser ${options.name.toLowerCase()}`);
   more.setAttribute('aria-label', `Øk ${options.name.toLowerCase()}`);
   function show() {
-    number.textContent = String(value);
+    number.textContent = options.text?.(value) ?? String(value);
     number.setAttribute('aria-valuenow', String(value));
     const spoken = options.spoken?.(value);
     if (spoken) number.setAttribute('aria-valuetext', spoken);
@@ -179,5 +202,94 @@ export function numericValue(options: {
   });
   element.append(less, number, more);
   show();
-  return {element, focus: number, value: () => value};
+  return {
+    element,
+    focus: number,
+    value: () => value,
+    /** Viser en verdi som er endret utenfra, uten å melde den som en endring. */
+    display(n: number) {
+      value = n;
+      show();
+    },
+  };
+}
+
+/** Samme varighet som de andre lange trykkene i appen. */
+const holdTime = 450;
+
+/** Kaller `run` når et trykk med finger eller venstre museknapp holdes i `holdTime`. */
+function onHold(target: HTMLElement, run: () => void, down?: () => void) {
+  let timer = 0;
+  const stop = () => clearTimeout(timer);
+  target.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    stop();
+    down?.();
+    timer = window.setTimeout(run, holdTime);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) target.addEventListener(type, stop);
+  target.addEventListener('contextmenu', event => event.preventDefault());
+  return stop;
+}
+
+/**
+ * Tempokontrollen: D07 med «120 BPM» eller «Uten tempo» og trykkflaten «Trykk takten» under. Langt
+ * trykk på verdien eller trykkflaten gir «Uten tempo».
+ */
+function tempoValue(options: {name: string; value: number; change: (value: number) => void}) {
+  const text = (value: number) => (value ? tempoText(value) : 'Uten tempo');
+  const number = numericValue({
+    name: options.name,
+    min: 0,
+    max: maxTempo,
+    value: options.value,
+    text,
+    spoken: text,
+    change: value => meter.set(value),
+  });
+  const meter = createTempoMeter({
+    value: options.value,
+    clock: {
+      now: () => performance.now(),
+      later(run, ms) {
+        const timer = window.setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      },
+    },
+    save: options.change,
+    show: number.display,
+  });
+  const pad = document.createElement('div');
+  pad.className = 'tempo-tap';
+  pad.textContent = 'Trykk takten';
+  let flash = 0;
+  const stopValue = onHold(number.focus, () => meter.clear()),
+    stopPad = onHold(
+      pad,
+      () => {
+        meter.untap();
+        meter.clear();
+      },
+      () => {
+        meter.tap();
+        // Kort synlig respons på hvert trykk.
+        clearTimeout(flash);
+        pad.classList.add('tapped');
+        flash = window.setTimeout(() => pad.classList.remove('tapped'), 150);
+      },
+    );
+  return {
+    row: number.element,
+    pad,
+    focus: number.focus,
+    pending: meter.pending,
+    close: meter.close,
+    /** Kontrollen er borte: ventende tidtakere stoppes. */
+    stop() {
+      stopValue();
+      stopPad();
+      clearTimeout(flash);
+      meter.stop();
+    },
+  };
 }

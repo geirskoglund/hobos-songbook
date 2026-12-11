@@ -15,6 +15,7 @@ export interface ValueRequest {
   start: string;
   apply: (value: string, submitted: boolean) => void;
   numeric?: {min: number; max: number};
+  tempo?: boolean;
   point?: Point;
 }
 

@@ -1,6 +1,7 @@
 import {isChord} from './chordpro.ts';
 import {withOriginal} from './original.ts';
 import {shiftChord, shiftGridText} from './personal.ts';
+import {maxTempo} from './tempo.ts';
 import type {Song} from '../core/song.ts';
 interface SourceLine {
   index: number;
@@ -146,6 +147,38 @@ export function setMetadata(song: Song, field: 'title' | 'key' | 'time', value: 
         },
       ])
     : song;
+}
+/**
+ * Skriver sangens tempo: `{tempo: N}` endres der den står, legges ellers inn på linjen etter første
+ * `{time}` eller øverst i filen. 0 fjerner taggen. Flere tempotagger må rettes i Råtekst.
+ */
+export function setTempo(song: Song, tempo: number): Song {
+  if (!Number.isInteger(tempo) || tempo < 0 || tempo > maxTempo) throw Error('Tempo må være et helt tall.');
+  const rows = sourceLines(song.original),
+    matches = rows.filter(l => l.directive?.name === 'tempo');
+  if (matches.length > 1) throw Error('Flere tagger for dette feltet. Rett dem i Råtekst først.');
+  const row = matches[0];
+  if (row) {
+    if (!tempo) return patchSong(song, [{start: row.start, end: row.end, text: ''}]);
+    const d = row.directive!,
+      separated = /[:\s]$/.test(song.original.slice(row.start, d.start));
+    return patchSong(song, [
+      separated
+        ? {start: d.start, end: d.end, text: String(tempo)}
+        : {start: row.start, end: row.start + row.text.length, text: `{tempo: ${tempo}}`},
+    ]);
+  }
+  if (!tempo) return song;
+  const ending = lineEnding(song.original),
+    time = rows.find(l => l.directive?.name === 'time');
+  if (time)
+    return patchSong(song, [
+      time.ending
+        ? {start: time.end, end: time.end, text: `{tempo: ${tempo}}${time.ending}`}
+        : {start: time.end, end: time.end, text: `${ending}{tempo: ${tempo}}`},
+    ]);
+  const top = song.original.startsWith('﻿') ? 1 : 0;
+  return patchSong(song, [{start: top, end: top, text: `{tempo: ${tempo}}${ending}`}]);
 }
 export function sourceChords(line: SourceLine) {
   let removed = 0;

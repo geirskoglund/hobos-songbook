@@ -966,6 +966,35 @@ body:has(#update-notice:not([hidden])) {
   place-items: center;
   font-size: 17px;
 }
+.tempo-control .numeric-value {
+  grid-template-columns: 44px minmax(104px, auto) 44px;
+}
+.tempo-control .numeric-value [role='spinbutton'],
+.tempo-tap {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.tempo-tap {
+  grid-column: 1/-1;
+  min-height: 88px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-field);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 16px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tempo-tap.tapped {
+  background: var(--bg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tempo-tap.tapped {
+    background: var(--panel);
+  }
+}
 .song-metadata {
   display: flex;
   flex-wrap: wrap;
