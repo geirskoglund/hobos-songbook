@@ -22,10 +22,8 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
   logo.alt = '';
   logo.width = logo.height = 24;
   connect.prepend(logo);
-  const connectionStatus = document.createElement('p');
-  connectionStatus.className = 'hint';
-  connectionStatus.setAttribute('role', 'status');
-  disconnected.append(connect, connectionStatus);
+  // #160: only Koble til Dropbox before connecting; failures there are only logged locally.
+  disconnected.append(connect);
   const connected = document.createElement('div');
   connected.className = 'sync-connected';
   const panel = document.createElement('section');
@@ -189,7 +187,8 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
     }
   }
   root.append(disconnected, connected);
-  const messages = [connectionStatus, status].map(node => {
+  /** The status under Synkroniser: the error code is marked, and the copy icon follows a failure. */
+  function statusMessage(node: HTMLElement) {
     const text = document.createTextNode(''),
       code = document.createElement('span'),
       tail = document.createTextNode('');
@@ -232,7 +231,8 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
         node.hidden = !message;
       },
     };
-  });
+  }
+  const message = statusMessage(status);
   function render() {
     const account = controller.account();
     disconnected.hidden = Boolean(account);
@@ -243,11 +243,10 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
     if (wasRunning && !controller.running()) void refreshImports();
     wasRunning = controller.running();
     sync.disabled = controller.syncing() || navigator.onLine === false;
-    const message = controller.status(),
+    const text = controller.status(),
       hasReport = Boolean(controller.reportText());
-    messages[0].render(account ? '' : message, !account && hasReport);
-    messages[1].render(
-      account ? message : '',
+    message.render(
+      account ? text : '',
       Boolean(account) && hasReport,
       Boolean(account) && !hasReport && !controller.running() && Boolean(controller.timingText()),
     );

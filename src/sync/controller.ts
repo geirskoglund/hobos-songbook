@@ -309,7 +309,7 @@ export function syncController(
         if (
           cause instanceof PublicationInProgress &&
           previousFailure?.code === failureCodes.changed &&
-          previousFailure.action === 'check-move'
+          previousFailure.signal === 'check-move'
         )
           clearFailure();
       } else failed(cause);
@@ -751,7 +751,7 @@ export function syncController(
   function status() {
     const pieces: string[] = [];
     const user = account();
-    if (error) return statusFailure(error, Boolean(user));
+    if (error) return failureText(error);
     if (!user) return '';
     if (running) pieces.push('Synkroniserer…');
     if (pieces.length) return pieces[0];
@@ -759,17 +759,9 @@ export function syncController(
       ? `Sist synkronisert: ${new Date(state.lastManual).toLocaleString('nb-NO')}`
       : 'Ikke synkronisert';
   }
-  function statusFailure(failure: FailureInfo, connected: boolean) {
-    return failureText(
-      connected && (failure.action === 'reconnect' || failure.action === 'retry-login')
-        ? {...failure, action: undefined}
-        : failure,
-    );
-  }
   function reportText() {
-    const connected = Boolean(account()),
-      entry = errorEntry && (diagnostics.entry(errorEntry.id) ?? errorEntry);
-    return error && entry ? `${statusFailure(error, connected)}\n\n${diagnostics.text(entry)}` : null;
+    const entry = errorEntry && (diagnostics.entry(errorEntry.id) ?? errorEntry);
+    return error && entry ? `${failureText(error)}\n\n${diagnostics.text(entry)}` : null;
   }
   /** Test address only: the timing of recent runs, also after a successful sync. */
   function timingText() {

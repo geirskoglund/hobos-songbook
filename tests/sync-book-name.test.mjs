@@ -206,7 +206,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     assert.equal(offeredConflict((await sync(b, a)).conflicts, true)?.kind, 'book-name');
   });
 
-  test(`#171 2: a chosen name that another songbook has stops with guidance and loses no ${name}`, async () => {
+  test(`#171 2: a chosen name that another songbook has stops without help text and loses no ${name}`, async () => {
     const {a, b} = await twoNames(kind);
     // A also gives another songbook the name B chose.
     a.change(d => d.songbooks.push({id: 'other', name: 'Band B'}));
@@ -216,7 +216,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     const conflict = offeredConflict(state.conflicts, true);
     await assert.rejects(
       sync(b, a, {resolution: {conflict, choice: 'local'}}),
-      error => error.info?.code === failureCodes.bookName && error.info.action === 'book-names',
+      error => error.info?.code === failureCodes.bookName && !error.info.action,
     );
     assert.equal(library(a).books.band.name, 'Band A');
     once(a, b, kind, 'Band A');

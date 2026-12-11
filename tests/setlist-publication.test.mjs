@@ -116,7 +116,7 @@ test('#185: messages about a setlist do not mention songs or the Publisering pag
   const failures = [
     new PublicationInProgress(),
     new SyncFailure({code: failureCodes.throttled, stage: 'dropbox.move-batch'}, 'pause'),
-    new SyncFailure({code: failureCodes.authentication, stage: 'dropbox.token', action: 'reconnect'}, 'reconnect'),
+    new SyncFailure({code: failureCodes.authentication, stage: 'dropbox.token', signal: 'reconnect'}, 'reconnect'),
     new SyncFailure({code: failureCodes.permission, stage: 'dropbox.move-batch'}, 'permission'),
     new DeferredSync('remote', 'unfinished'),
     new Error('unexpected'),

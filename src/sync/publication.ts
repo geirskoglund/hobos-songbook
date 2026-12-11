@@ -130,14 +130,14 @@ export const publicationMessage = (field: FileKind['field'], reason: 'conflict' 
   field === 'setlists' ? setlistWording.failed : songWording[reason];
 
 export function publicationError(error: unknown, field: FileKind['field'] = 'songs'): string {
-  const {code, action} = failureInfo(error, 'publication');
+  const {code, signal} = failureInfo(error, 'publication');
   const unreachable = code === failureCodes.network || (error instanceof DeferredSync && error.reason === 'connection');
   if (field === 'setlists') return unreachable ? setlistWording.unreachable : setlistWording.failed;
   if (code === failureCodes.throttled) return 'Dropbox ber om en pause. Prøv igjen om litt.';
-  if (action === 'reconnect') return 'Koble til Dropbox på nytt i Synkronisering.';
+  if (signal === 'reconnect') return 'Koble til Dropbox på nytt i Synkronisering.';
   if (code === failureCodes.permission)
     return 'Dropbox ga ikke nødvendig tilgang. Kontroller tilkoblingen i Synkronisering.';
-  if (action === 'check-move' || error instanceof PublicationInProgress)
+  if (signal === 'check-move' || error instanceof PublicationInProgress)
     return 'Dropbox har ennå ikke bekreftet alle flyttingene. Prøv igjen for å kontrollere status.';
   if (unreachable) return songWording.unreachable;
   if (error instanceof DeferredSync && error.reason === 'remote')

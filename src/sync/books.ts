@@ -20,7 +20,7 @@ function remoteBookName(value: string, books: BookLink[], ownId?: string) {
     return songbookName(value, books, ownId);
   } catch (cause) {
     throw new SyncFailure(
-      {code: failureCodes.bookName, stage: 'sync.book-name', action: 'remote-book-names'},
+      {code: failureCodes.bookName, stage: 'sync.book-name'},
       'Ugyldig sangboknavn i Dropbox.',
       cause,
     );
@@ -109,7 +109,7 @@ export async function ensureBooks(s: SyncSession, merged: Manifest) {
         continue;
       }
       throw new SyncFailure(
-        {code: failureCodes.bookName, stage: 'sync.book-name', action: 'book-names'},
+        {code: failureCodes.bookName, stage: 'sync.book-name'},
         'Mappen tilhører en annen sangbok.',
       );
     }

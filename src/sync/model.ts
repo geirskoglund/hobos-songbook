@@ -309,10 +309,7 @@ export function mergeManifest(
   for (const book of Object.values(result.books).filter(b => !b.deleted)) {
     const key = book.name.normalize('NFC').toLocaleLowerCase('nb');
     if (names.has(key) && names.get(key) !== book.id)
-      throw new SyncFailure(
-        {code: failureCodes.bookName, stage: 'sync.book-name', action: 'book-names'},
-        'Flere sangbøker har samme navn.',
-      );
+      throw new SyncFailure({code: failureCodes.bookName, stage: 'sync.book-name'}, 'Flere sangbøker har samme navn.');
     names.set(key, book.id);
   }
   // Content of a deleted songbook follows its current target (#169). Without one, it waits (#173).

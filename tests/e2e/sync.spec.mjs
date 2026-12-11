@@ -151,7 +151,11 @@ test('AK37-01/10: local/no account, centered connect, no OAuth before click; N01
   }
   await page.screenshot({path: 'work/quality-disconnected-1440.png'});
   await page.locator('#dropbox-connect').click();
-  await expect(page.locator('.sync-connect [role=status]')).toContainText('faste appadressen');
+  // #160: a wrong app address is logged locally, but nothing is shown under Koble til Dropbox.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('hobos-songbook-test:sync-diagnostics-v1')))
+    .toContain('SYNC-021');
+  await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
   expect(mock.calls).toHaveLength(0);
 });
 test('AK37-02/04/07: real IndexedDB outbox, view/edit/settings pause, auto upload only on real exit', async ({
@@ -353,9 +357,10 @@ test('AK37-01: an invalid OAuth return without a saved account provides the visi
   await page.goto(url + '?code=wrong&state=wrong');
   await syncPage(page);
   await expect(page.locator('#dropbox-connect')).toBeVisible();
-  await expect(page.locator('.sync-connect [role=status]')).toHaveText(
-    'Synkronisering feilet (Feilkode SYNC-019). Start tilkoblingen på nytt med Koble til Dropbox.',
-  );
+  // #160: nothing is shown under Koble til Dropbox; the failed return is logged locally.
+  await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
+  const log = await page.evaluate(() => JSON.parse(localStorage.getItem('hobos-songbook-test:sync-diagnostics-v1')));
+  expect(log.entries.map(entry => entry.failure.code)).toContain('SYNC-019');
   expect(mock.calls).toHaveLength(0);
 });
 

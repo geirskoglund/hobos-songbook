@@ -73,10 +73,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
   const bad = (kind: NamespaceJob['kind'], message: string) =>
     new SyncFailure({code: failureCodes.response, stage: stage(kind)}, message);
   const invalid = () =>
-    new SyncFailure(
-      {code: failureCodes.manifest, stage: 'sync.namespace', action: 'mutation-state'},
-      'Ugyldig fullmakt i batchjournalen.',
-    );
+    new SyncFailure({code: failureCodes.manifest, stage: 'sync.namespace'}, 'Ugyldig fullmakt i batchjournalen.');
   const knownBooks = () => ({...state.manifest.books, ...state.folders, ...state.library?.value.books});
   /** Drops a job that Dropbox has made pointless; the next run plans again from a fresh listing. */
   async function drop() {
@@ -315,7 +312,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
                 !(job.submitted && pathKey(actual.path) === pathKey(intent.path))))
           )
             throw new SyncFailure(
-              {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-move'},
+              {code: failureCodes.bookChanges, stage: 'sync.namespace', signal: 'check-move'},
               'Arkivkilden er endret.',
             );
           // A link of any file kind still pointing to the book, or with its file in the folder (#168).
@@ -422,7 +419,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           await hooks.save();
         }
         throw new SyncFailure(
-          {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-folders'},
+          {code: failureCodes.bookChanges, stage: 'sync.namespace'},
           'Mappen ble opprettet under en annen forelder.',
         );
       }
@@ -619,7 +616,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
       if (entries.length === job.entries.length) return apply(job, {entries}, true);
       await hooks.save();
       throw new SyncFailure(
-        {code: failureCodes.changed, stage: stage('move'), action: 'check-move'},
+        {code: failureCodes.changed, stage: stage('move'), signal: 'check-move'},
         'Dropbox har ennå ikke bekreftet alle flyttingene.',
       );
     }
@@ -630,7 +627,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         if (!actual) {
           if (entry.archive || requireMoveProof)
             throw new SyncFailure(
-              {code: failureCodes.changed, stage: 'sync.namespace', action: 'check-move'},
+              {code: failureCodes.changed, stage: 'sync.namespace', signal: 'check-move'},
               'Flyttingen er fortsatt uavklart.',
             );
           entries.push({failure: {code: failureCodes.missingFile, stage: stage('move')}, missing: true});
@@ -651,7 +648,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
         }
         if (!moved || (requireMoveProof && reference && (!parent?.folder || parent.id !== reference)))
           throw new SyncFailure(
-            {code: failureCodes.changed, stage: 'sync.namespace', action: 'check-move'},
+            {code: failureCodes.changed, stage: 'sync.namespace', signal: 'check-move'},
             'Flyttingen er fortsatt uavklart.',
           );
         // A rev seen afterwards is no proof of the move: the file may have been written since.
@@ -670,12 +667,12 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           actual = await inspect(entry.path);
         if (entry.temporary)
           throw new SyncFailure(
-            {code: failureCodes.changed, stage: 'sync.namespace', action: 'check-folders'},
+            {code: failureCodes.changed, stage: 'sync.namespace'},
             'Opprettelsen av den midlertidige bokmappen er fortsatt uavklart.',
           );
         if (!actual?.folder || !actual.id)
           throw new SyncFailure(
-            {code: failureCodes.changed, stage: 'sync.namespace', action: 'check-folders'},
+            {code: failureCodes.changed, stage: 'sync.namespace'},
             'Mappeopprettelsen er fortsatt uavklart.',
           );
         entries.push({value: {id: actual.id, path: actual.path, folder: true}});
@@ -811,7 +808,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
     for (const id of job.quarantinedParents ?? [])
       if (await inspect(id))
         throw new SyncFailure(
-          {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-folders'},
+          {code: failureCodes.bookChanges, stage: 'sync.namespace'},
           'En uavklart foreldermappe finnes fortsatt.',
         );
     if (job.reply) {
@@ -901,7 +898,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           }
           if (current && !current.folder)
             throw new SyncFailure(
-              {code: failureCodes.folderOccupied, stage: 'dropbox.ensure-folder', action: 'folder-layout'},
+              {code: failureCodes.folderOccupied, stage: 'dropbox.ensure-folder'},
               'En fil står på mappeplassen.',
             );
           const parent = entry.path.slice(0, entry.path.lastIndexOf('/'));

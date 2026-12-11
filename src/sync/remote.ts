@@ -297,7 +297,7 @@ export function indexedFiles(raw: RemoteFiles, state: SyncState) {
       if (current) {
         if (!current.folder)
           throw new SyncFailure(
-            {code: failureCodes.folderOccupied, stage: 'dropbox.ensure-folder', action: 'folder-layout'},
+            {code: failureCodes.folderOccupied, stage: 'dropbox.ensure-folder'},
             'En fil står på en nødvendig mappeplassering.',
           );
         if (expectedId && pathKey(current.path) !== pathKey(path))
