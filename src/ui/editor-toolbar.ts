@@ -10,6 +10,7 @@ const fileTools: Entry[] = [
   ['title', 'Tittel', 'felles'],
   ['key', 'Toneart', 'key'],
   ['time', 'Takt', 'time'],
+  ['tempo', 'Tempo', 'tempo'],
   ['shared-grid', 'Akkordskjema', 'akkordskjema'],
   ['chord', 'Akkorder', 'akkord'],
   ['chorus', 'Refreng', 'refreng'],

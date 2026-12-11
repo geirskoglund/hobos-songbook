@@ -52,7 +52,8 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
   const time = element('span', parsed.time, 'song-key');
   time.setAttribute('aria-label', `Takt: ${parsed.time}`);
   metadata.append(time);
-  if (parsed.tempo) metadata.append(element('span', tempoText(parsed.tempo), 'song-key'));
+  if (parsed.tempo || editing)
+    metadata.append(element('span', parsed.tempo ? tempoText(parsed.tempo) : 'Uten tempo', 'song-key'));
   showChart();
   function showMetadata() {
     const state = current();

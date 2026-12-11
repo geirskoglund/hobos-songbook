@@ -316,7 +316,10 @@ export function startSongPage(
     /** Sangsiden i den felles økten: utgangen, ulagret-vernet og gjenopprettingen etter en oppdatering (#180). */
     file: {
       holder: kind.holder,
-      leave: async () => !session || (await saver.leave()),
+      leave: async () => {
+        editor?.settle();
+        return !session || (await saver.leave());
+      },
       async close() {
         editing = undefined;
         listView = undefined;

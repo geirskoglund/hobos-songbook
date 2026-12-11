@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures.mjs';
-import {openMenu, editSong, rawEditor} from './song-helpers.mjs';
+import {openMenu, editSong, rawEditor, savedSongs, tool, setDisplay} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
@@ -83,7 +83,7 @@ test('#213: tempo is shown last on song rows, setlist rows and pills; a song wit
   await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
   await expect(pills).toHaveText(['G', '4/4']);
   await editSong(page);
-  await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4']);
+  await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', 'Uten tempo']);
 });
 
 test('#213: Råtekst has {tempo: } after {time: }, inserted like the other tag buttons', async ({page}) => {
@@ -98,4 +98,199 @@ test('#213: Råtekst has {tempo: } after {time: }, inserted like the other tag b
   await expect(field).toBeFocused();
   await expect(field).toHaveValue('{tempo: }' + songs[1].original);
   expect(await field.evaluate(f => f.selectionStart)).toBe('{tempo: '.length);
+});
+
+test('#214: Tempo in Filinnhold: tap a tempo, adjust with plus, see it on the song row, remove it with a long press', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await seed(page);
+  const library = page.locator('#song-list .list-row');
+  const saved = async () => (await savedSongs(page)).find(item => item.id === 'rolig').original;
+  await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await editSong(page);
+  const labels = await page
+    .locator('#edit-panel-file button')
+    .evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
+  expect(labels.indexOf('Tempo')).toBe(labels.indexOf('Takt') + 1);
+  await tool(page, 'Tempo');
+  const dialog = page.getByRole('dialog', {name: 'Tempo', exact: true}),
+    value = dialog.getByRole('spinbutton', {name: 'Tempo', exact: true}),
+    pad = dialog.getByText('Trykk takten', {exact: true});
+  await expect(value).toHaveText('Uten tempo');
+  await expect(dialog.getByRole('button', {name: 'Reduser tempo', exact: true})).toBeDisabled();
+  const box = await pad.boundingBox();
+  expect(Math.abs(box.height - box.width)).toBeLessThan(1);
+  // Four taps half a second apart: 120 BPM from the second tap, saved 2 seconds after the last.
+  await page.clock.pauseAt(Date.now() + 60_000);
+  for (const [i, shown] of ['Uten tempo', '120 BPM', '120 BPM', '120 BPM'].entries()) {
+    if (i) await page.clock.runFor(500);
+    await pad.hover();
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(value).toHaveText(shown);
+  }
+  expect(await saved()).toBe(songs[1].original);
+  await page.clock.runFor(2000);
+  await page.clock.resume();
+  await expect.poll(saved).toBe('{tempo: 120}\n' + songs[1].original);
+
+  await dialog.getByRole('button', {name: 'Øk tempo', exact: true}).click();
+  await expect(value).toHaveText('121 BPM');
+  await expect.poll(saved).toBe('{tempo: 121}\n' + songs[1].original);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  const pills = page.locator('.song-metadata > span');
+  await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', '121 BPM']);
+  await page.locator('#back').click();
+  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4', '121 BPM']);
+
+  // A long press on the value removes the tempo at once.
+  await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await tool(page, 'Tempo');
+  await expect(value).toHaveText('121 BPM');
+  await value.hover();
+  await page.mouse.down();
+  await page.clock.runFor(600);
+  await page.mouse.up();
+  await expect(value).toHaveText('Uten tempo');
+  await expect.poll(saved).toBe(songs[1].original);
+  await page.keyboard.press('Escape');
+  await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', 'Uten tempo']);
+  await page.locator('#back').click();
+  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4']);
+});
+
+test('#214 7: leaving the song or Rediger during a measurement saves it like closing the control, without asking', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await seed(page);
+  const library = page.locator('#song-list .list-row');
+  const saved = async () => (await savedSongs(page)).find(item => item.id === 'rolig').original;
+  const pad = page.getByText('Trykk takten', {exact: true});
+  const measure = async () => {
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 60_000);
+    for (const i of [0, 1]) {
+      if (i) await page.clock.runFor(500);
+      await pad.hover();
+      await page.mouse.down();
+      await page.mouse.up();
+    }
+    await expect(page.getByRole('spinbutton', {name: 'Tempo', exact: true})).toHaveText('120 BPM');
+  };
+  // The user leaves while the control is still open, within 2 seconds of the last tap.
+  await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await tool(page, 'Tempo');
+  await measure();
+  await page.locator('#back').evaluate(button => button.click());
+  await page.clock.resume();
+  await expect(page.locator('#library')).toBeVisible();
+  await expect(page.getByRole('dialog', {name: 'Ulagrede endringer'})).toHaveCount(0);
+  await expect.poll(saved).toBe('{tempo: 120}\n' + songs[1].original);
+
+  // Visning during a measurement saves it too.
+  await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await tool(page, 'Tempo');
+  await page.getByRole('button', {name: 'Øk tempo', exact: true}).click();
+  await expect.poll(saved).toBe('{tempo: 121}\n' + songs[1].original);
+  await measure();
+  await page.locator('#edit-song').evaluate(button => button.click());
+  await page.clock.resume();
+  await expect(page.locator('.edit-toolbar')).toHaveCount(0);
+  await expect(page.getByRole('dialog', {name: 'Ulagrede endringer'})).toHaveCount(0);
+  await expect.poll(saved).toBe('{tempo: 120}\n' + songs[1].original);
+});
+
+test('#214: the tempo value sits inside the middle cell, centred between minus and plus, which stay put, also on two lines', async ({
+  page,
+}, testInfo) => {
+  await seed(page);
+  const library = page.locator('#song-list .list-row'),
+    widen = await page.addStyleTag({content: '/* */'});
+  // letter-spacing stands in for wider device fonts: 3px makes «Uten tempo» wider than the old fixed cell, 14px forces two lines.
+  for (const [spacing, fontSize] of [
+    [3, 22],
+    [3, 36],
+    [14, 36],
+  ]) {
+    await setDisplay(page, {fontSize});
+    await widen.evaluate((node, spacing) => {
+      node.textContent = `.tempo-control [role=spinbutton] { letter-spacing: ${spacing}px; }`;
+    }, spacing);
+    const positions = [];
+    for (const [title, shown, name] of [
+      ['Rolig', 'Uten tempo', 'uten'],
+      ['Rask', '120 BPM', 'tall'],
+    ]) {
+      await library.filter({hasText: title}).locator('.row-choice').click();
+      await editSong(page);
+      await tool(page, 'Tempo');
+      const dialog = page.getByRole('dialog', {name: 'Tempo', exact: true}),
+        value = dialog.getByRole('spinbutton', {name: 'Tempo', exact: true});
+      await expect(value).toHaveText(shown);
+      const [less, more, cell, pad, lines, signs] = await Promise.all([
+        dialog.getByRole('button', {name: 'Reduser tempo', exact: true}).boundingBox(),
+        dialog.getByRole('button', {name: 'Øk tempo', exact: true}).boundingBox(),
+        value.boundingBox(),
+        dialog.getByText('Trykk takten', {exact: true}).boundingBox(),
+        value.evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rects = [...range.getClientRects()],
+            all = range.getBoundingClientRect();
+          return {
+            count: new Set(rects.map(r => Math.round(r.top))).size,
+            left: all.left,
+            right: all.right,
+            top: all.top,
+            bottom: all.bottom,
+          };
+        }),
+        // The minus and plus signs themselves: a range around the text node in each button.
+        dialog.evaluate(node =>
+          ['Reduser tempo', 'Øk tempo'].map(label => {
+            const button = node.querySelector(`button[aria-label="${label}"]`),
+              range = document.createRange();
+            range.selectNodeContents(button);
+            const sign = range.getBoundingClientRect(),
+              box = button.getBoundingClientRect();
+            return {
+              left: sign.left,
+              right: sign.right,
+              centre: (sign.left + sign.right) / 2,
+              button: (box.left + box.right) / 2,
+            };
+          }),
+        ),
+      ]);
+      expect(lines.count).toBe(spacing > 10 ? 2 : 1);
+      // The whole text lies inside the middle cell, which lies between the buttons.
+      expect(lines.left).toBeGreaterThanOrEqual(cell.x - 0.5);
+      expect(lines.right).toBeLessThanOrEqual(cell.x + cell.width + 0.5);
+      expect(lines.top).toBeGreaterThanOrEqual(cell.y - 0.5);
+      expect(lines.bottom).toBeLessThanOrEqual(cell.y + cell.height + 0.5);
+      expect(cell.x).toBeGreaterThanOrEqual(less.x + less.width - 0.5);
+      expect(cell.x + cell.width).toBeLessThanOrEqual(more.x + 0.5);
+      // Centred between minus and plus, across and in height.
+      expect(Math.abs(lines.left - (less.x + less.width) - (more.x - lines.right))).toBeLessThan(1.5);
+      // The signs stand in the middle of their buttons, so the sign-to-text gaps are equal on both sides.
+      for (const sign of signs) expect(Math.abs(sign.centre - sign.button)).toBeLessThan(1);
+      expect(Math.abs(lines.left - signs[0].right - (signs[1].left - lines.right))).toBeLessThan(1.5);
+      expect(Math.abs((lines.top + lines.bottom) / 2 - (less.y + less.height / 2))).toBeLessThan(1.5);
+      expect(Math.abs(more.y + more.height / 2 - (less.y + less.height / 2))).toBeLessThan(0.5);
+      // The row does not run into the tap pad.
+      expect(Math.max(cell.y + cell.height, less.y + less.height)).toBeLessThanOrEqual(pad.y + 0.5);
+      positions.push([less.x, more.x]);
+      await page.screenshot({
+        path: testInfo.outputPath(`tempo-${fontSize}-${spacing > 10 ? 'to-linjer' : 'en-linje'}-${name}.png`),
+        clip: await dialog.boundingBox(),
+      });
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await page.locator('#back').click();
+      await expect(page.locator('#song-list')).toBeVisible();
+    }
+    expect(positions[1]).toEqual(positions[0]);
+  }
 });
