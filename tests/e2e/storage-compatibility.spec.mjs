@@ -101,7 +101,7 @@ test('the previously published v4 database upgrades without downgrade, replaceme
 }) => {
   const seeded = await seed(page);
   await page.goto(url);
-  await expect(page.locator('#song-list .row-choice')).toHaveText('Behold sangenD4/4Capo 2: CStemming: DADGAD');
+  await expect(page.locator('#song-list .row-choice')).toHaveText('Behold sangenDCapo 2: CStemming: DADGAD4/4');
   await expect(page.locator('#retry-storage')).toBeHidden();
   // v5 (#180 6): a setlist stored before setlists belonged to a songbook is in Standard, as a song.
   const before = {...seeded, version: 5, setlists: [{...setlist, songbookId: 'standard'}]};
