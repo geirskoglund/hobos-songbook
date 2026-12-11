@@ -19,6 +19,7 @@ import {originalFilename} from './filenames.ts';
 import type {SyncSession} from './session.ts';
 import {personalOf} from './local-work.ts';
 import {bookPath, personalPath} from '../core/paths.ts';
+import {answered} from './shared-imports.ts';
 function fromRemote(link: SongLink, text: string): Song {
   const parsed = parseChordPro(text, link.origin.filename.replace(/\.[^.]+$/, ''));
   return {
@@ -458,8 +459,14 @@ export function destination(s: SyncSession, kind: FileKind, link: FileLink, book
   const parent = bookFolder(s, link, books);
   const currentPath = s.index.find(link.fileId ?? link.path)?.path ?? link.path,
     current = kind.locate(currentPath);
-  // An imported copy stays where the import placed it; only the import moves it.
-  if (current?.area === 'Import') return currentPath.slice(0, currentPath.lastIndexOf('/'));
+  // An imported copy stays where the import placed it; only the import moves it. A file whose import no
+  // longer exists follows its songbook, with the same path in the book's Import folder (#183).
+  if (current?.area === 'Import') {
+    const folder = currentPath.slice(0, currentPath.lastIndexOf('/'));
+    return answered(s, link) || pathKey(current.bookPath) === pathKey(parent)
+      ? folder
+      : parent + folder.slice(current.bookPath.length);
+  }
   // Only confirmed book transfers change Shared to Private. File edits within
   // the same book stay where Dropbox currently has the file.
   const area = current && pathKey(current.bookPath) === pathKey(parent) ? current.area : 'Private';

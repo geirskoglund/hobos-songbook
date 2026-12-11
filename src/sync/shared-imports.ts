@@ -412,18 +412,22 @@ async function moveCopies(s: SyncSession, work: ImportWork) {
 
 /**
  * #128 F10: an item of a kind that is not kept when its file is gone from the source (`keptWhenGone`)
- * is removed. Its copy leaves the import folder, so the name is free for a new file in the source
- * (#183), and the item gets a deletion mark, with the file already gone. A copy changed since is
- * left for the next Synkroniser.
+ * is removed. So is a kept item whose name the source has given another file: the source's file wins
+ * (#183). Its copy leaves the import folder, so the name is free for the file in the source, and the
+ * item gets a deletion mark, with the file already gone. A copy moved out of the import folder by hand
+ * is left to the mark, which puts it in its songbook's Deleted folder as any deleted file. A copy
+ * changed since is left for the next Synkroniser.
  */
 async function removeGone(s: SyncSession, work: ImportWork, merged: Manifest) {
   const next = work.next!,
-    inside = pathKey(work.base) + '/';
+    inside = pathKey(work.base) + '/',
+    named = new Set(Object.values(next.files).flatMap(file => (file.gone ? [] : [pathKey(file.path)])));
   for (const [id, file] of Object.entries(next.files)) {
     const kind = kindOf(file);
-    if (!file.gone || kind.keptWhenGone) continue;
-    const own = file.own && s.index.find(file.own.id);
-    if (own && !own.folder && own.rev && pathKey(own.path).startsWith(inside)) {
+    if (!file.gone || (kind.keptWhenGone && !named.has(pathKey(file.path)))) continue;
+    const own = file.own && s.index.find(file.own.id),
+      moved = Boolean(own && !own.folder && !pathKey(own.path).startsWith(inside));
+    if (own && !own.folder && own.rev && !moved) {
       if (!s.index.files.deleteFile) {
         work.complete = false;
         continue;
@@ -437,7 +441,7 @@ async function removeGone(s: SyncSession, work: ImportWork, merged: Manifest) {
       }
     }
     const link = linksOf(kind, merged)[file.songId];
-    if (link) markDeleted(kind, merged, link, true);
+    if (link) markDeleted(kind, merged, link, !moved);
     delete next.files[id];
   }
 }
@@ -648,6 +652,21 @@ export async function removeImports(s: SyncSession, remote: Manifest) {
     for (const link of [...Object.values(linksOf(kind, s.state.manifest)), ...Object.values(linksOf(kind, remote))])
       if (removing.has(sourceOf(link) ?? '') || inside(link.fileId)) markDeleted(kind, remote, link);
   await s.namespace.remove(folders);
+}
+
+/**
+ * #183: the imports that answer for the files in their import folders: the registered ones, and those
+ * being removed with their content. A file in an import folder from any other import has lost its
+ * source and follows its songbook as other files do (`destination`).
+ */
+export async function answeringImports(s: SyncSession) {
+  const {imports, removals} = await registeredImports(s);
+  s.answering = new Set([...imports, ...removals].map(item => item.id));
+}
+/** The link's file is in the folder of an import that answers for it (#183). */
+export function answered(s: SyncSession, link: object) {
+  const origin = (link as {origin?: Song['origin']}).origin;
+  return origin?.kind === 'external' && s.answering.has(origin.sourceId ?? '');
 }
 
 /** After the library is written: the removals of this run are done and leave the import list. */
