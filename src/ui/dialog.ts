@@ -95,27 +95,71 @@ export function openDialog(box: HTMLDialogElement, options: DialogOptions = {}) 
   return {close, cancel};
 }
 
-export function confirmImportCopy(filename: string, opener: HTMLElement): Promise<boolean> {
+/** Et spørsmål under importen, med svaret fra footeren. Escape og trykk utenfor gir `cancel`. */
+function importQuestion<T>(
+  name: string,
+  question: string,
+  actions: {id: string; label: string; value: T; icon?: string; primary?: boolean}[],
+  cancel: T,
+  opener: HTMLElement,
+): Promise<T> {
   return new Promise(resolve => {
-    const box = dialogFrame('Importer kopi', 'edit-popup import-copy');
+    const box = dialogFrame(name, 'edit-popup import-copy');
     const text = document.createElement('p');
-    text.textContent = `Fil ${filename} er allerede importert. Vil du importere en kopi?`;
-    const finish = (accepted: boolean) => {
+    text.textContent = question;
+    const finish = (value: T) => {
       dialog.close();
-      resolve(accepted);
+      resolve(value);
     };
-    const actions = dialogFooter([
-      {id: 'cancel', label: 'Avbryt', run: () => finish(false), icon: 'kryss'},
-      {id: 'import', label: 'Importer', primary: true, run: () => finish(true), icon: 'importer'},
-    ]);
-    box.append(text, actions);
+    const footer = dialogFooter(actions.map(({value, ...action}) => ({...action, run: () => finish(value)})));
+    box.append(text, footer);
     const dialog = openDialog(box, {
       opener,
-      focus: actions.querySelector('button')!,
+      focus: footer.querySelector('button')!,
       outside: true,
-      cancel: () => finish(false),
+      cancel: () => finish(cancel),
     });
   });
+}
+const copyQuestion = (filename: string) => `Fil ${filename} er allerede importert. Vil du importere en kopi?`;
+export function confirmImportCopy(filename: string, opener: HTMLElement): Promise<boolean> {
+  return importQuestion(
+    'Importer kopi',
+    copyQuestion(filename),
+    [
+      {id: 'cancel', label: 'Avbryt', value: false, icon: 'kryss'},
+      {id: 'import', label: 'Importer', value: true, primary: true, icon: 'importer'},
+    ],
+    false,
+    opener,
+  );
+}
+/** Kopispørsmålet når brukeren har valgt flere filer (#190). */
+export function askImportCopy(filename: string, opener: HTMLElement) {
+  return importQuestion<'stop' | 'skip' | 'import'>(
+    'Importer kopi',
+    copyQuestion(filename),
+    [
+      {id: 'stop', label: 'Avslutt', value: 'stop'},
+      {id: 'skip', label: 'Hopp over', value: 'skip'},
+      {id: 'import', label: 'Importer', value: 'import', primary: true},
+    ],
+    'stop',
+    opener,
+  );
+}
+/** En fil som ikke blir sang når brukeren har valgt flere filer (#190). */
+export function askImportProblem(problem: string, opener: HTMLElement) {
+  return importQuestion<'stop' | 'continue'>(
+    'Importer',
+    problem,
+    [
+      {id: 'stop', label: 'Avslutt', value: 'stop', icon: 'avbryt'},
+      {id: 'continue', label: 'Fortsett', value: 'continue', primary: true, icon: 'ok'},
+    ],
+    'stop',
+    opener,
+  );
 }
 /** Filtypen i spørsmålet om en mulig kopi når en sangbok slettes, som ord i teksten. */
 const transferNouns = {songs: ['Sangen', 'sangen'], setlists: ['Setlisten', 'setlisten']} as const;

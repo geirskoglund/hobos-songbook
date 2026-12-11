@@ -1,11 +1,10 @@
-import {confirmImportCopy} from './dialog.ts';
+import {askImportCopy, askImportProblem, confirmImportCopy} from './dialog.ts';
 import {byId} from './dom.ts';
 import type {SongLibrary} from './song-library.ts';
-import {classifyImport} from '../domain/import.ts';
-import {createSong} from '../domain/song.ts';
+import {importFiles} from '../domain/import.ts';
 import type {songStorage} from '../storage/songs.ts';
 
-/** Legg til sang: valg av sangbok, og import av en ChordPro-fil. Eier importtilstanden. */
+/** Legg til sang: valg av sangbok, og import av én eller flere tekstfiler (#190). Eier importtilstanden. */
 export function startSongImport(
   storage: ReturnType<typeof songStorage>,
   library: SongLibrary,
@@ -33,41 +32,47 @@ export function startSongImport(
     library.lockImport(value);
   }
   async function importSelected() {
-    const selected = file.files?.[0];
-    if (!selected || importing || !importBook) return;
+    const selected = [...(file.files ?? [])];
+    if (!selected.length || importing || !importBook) return;
     setImporting(true);
-    library.message('Leser og lagrer sangen…');
+    const several = selected.length > 1;
     try {
-      let bytes: ArrayBuffer;
-      try {
-        bytes = await selected.arrayBuffer();
-      } catch {
-        throw new Error('Filen kunne ikke leses. Velg filen på nytt og prøv igjen.');
-      }
-      const song = createSong(selected.name, new Uint8Array(bytes), importBook);
-      const existing = await storage.list();
-      if (
-        classifyImport({filename: selected.name}, existing) === 'possible-copy' &&
-        !(await confirmImportCopy(selected.name, library.addButton))
-      ) {
-        library.draw();
-        return;
-      }
-      const saved = await library.saveInBook(
-        song.songbookId,
-        () => library.addButton,
-        async id => {
-          song.songbookId = id;
-          await storage.add(song);
-          return true;
+      const result = await importFiles(
+        selected.map(chosen => ({
+          name: chosen.name,
+          size: chosen.size,
+          read: async () => new Uint8Array(await chosen.arrayBuffer()),
+        })),
+        importBook,
+        {
+          existing: () => storage.list(),
+          progress: text => library.message(text),
+          copy: async filename =>
+            several
+              ? askImportCopy(filename, library.addButton)
+              : (await confirmImportCopy(filename, library.addButton))
+                ? 'import'
+                : 'stop',
+          problem: text => askImportProblem(text, library.addButton),
+          save: async song => {
+            const book = await library.saveInBook(
+              song.songbookId,
+              () => library.addButton,
+              async id => {
+                song.songbookId = id;
+                await storage.add(song);
+                return id;
+              },
+            );
+            if (book) library.saved('songs', song);
+            return book;
+          },
         },
       );
-      if (!saved) {
-        library.message('Importen er avbrutt. Ingen sang er lagret.');
-        return;
-      }
-      library.saved('songs', song);
-      await options.imported();
+      if (result.error) library.message(result.error, true);
+      else if (result.saved) await options.imported();
+      else if (result.cancelled) library.message('Importen er avbrutt. Ingen sang er lagret.');
+      else library.draw();
     } catch (error) {
       library.message(
         error instanceof Error ? error.message : 'Filen kunne ikke leses eller lagres. Prøv igjen.',

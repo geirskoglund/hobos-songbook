@@ -33,6 +33,8 @@ export interface Song {
   title: string;
   key: string | null;
   origin: SongOrigin;
+  /** Filens uendrede tekst når importen la til en title-tagg (#190). Kopien i Originals får denne. */
+  source?: string;
 }
 export interface SongPersonal {
   songId: string;

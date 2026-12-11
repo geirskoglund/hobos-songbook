@@ -783,7 +783,7 @@ test('failed and cancelled imports keep the suggestion; filename-copy confirmati
   await page
     .locator('#song-file')
     .setInputFiles({name: 'feil.txt', mimeType: 'text/plain', buffer: Buffer.from([0xff, 0xfe])});
-  await expect(page.locator('#library-status')).toContainText('UTF-8');
+  await expect(page.locator('#library-status')).toHaveText('Innholdet i feil.txt kunne ikke leses');
   expect(await savedSongs(page)).toEqual([]);
   let step = await newStep(page);
   await expect(step.getByRole('button', {name: 'Sangbok: Standard', exact: true})).toBeVisible();

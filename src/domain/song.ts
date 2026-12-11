@@ -13,10 +13,26 @@ export function decodeSong(bytes: Uint8Array): string {
     throw new Error('Filen ser ut til å være binær. Velg en tekstfil i ChordPro- eller TXT-format.');
   return original;
 }
+/** Endelsene importen tar imot. */
+export const importable = (filename: string) =>
+  acceptedExtensions.split(',').some(extension => filename.toLowerCase().endsWith(extension));
+const titleTag = /^\{(?:title|t)(?:(?:\s*:\s*|\s+).*?)?\s*\}$/i;
+/**
+ * Teksten med `{title: <filnavn uten endelse>}` først, etter en eventuell BOM, når den ikke har en title-
+ * eller t-tagg (#190). Linjeskiftet er filens eget; resten av teksten er uendret.
+ */
+export function withTitle(text: string, filename: string) {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+  if (lines.some(line => titleTag.test(line.trim()))) return text;
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '',
+    eol = /\r\n|\n|\r/.exec(text)?.[0] ?? '\n';
+  return `${bom}{title: ${filename.replace(/\.[^.]+$/, '') || filename}}${eol}${text.slice(bom.length)}`;
+}
 export function createSong(filename: string, bytes: Uint8Array, songbookId: string): Song {
-  if (!acceptedExtensions.split(',').some(extension => filename.toLowerCase().endsWith(extension)))
+  if (!importable(filename))
     throw new Error('Velg en ChordPro-fil (.cho, .chordpro, .chopro, .crd, .pro, .chord) eller .txt.');
-  const original = decodeSong(bytes);
+  const source = decodeSong(bytes),
+    original = withTitle(source, filename);
   const parsed = parseChordPro(original, filename.replace(/\.[^.]+$/, '') || filename);
   return {
     id: crypto.randomUUID(),
@@ -25,6 +41,7 @@ export function createSong(filename: string, bytes: Uint8Array, songbookId: stri
     title: parsed.title,
     key: parsed.key,
     origin: {kind: 'local', filename, importedAt: new Date().toISOString()},
+    ...(source === original ? {} : {source}),
   };
 }
 /** A song fetched from an import's shared folder. Its file content is read-only (#101 F16). */

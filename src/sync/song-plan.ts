@@ -439,7 +439,7 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
       songId: link.id,
       kind: 'original',
       path,
-      text: local.original,
+      text: local.source ?? local.original,
       rev: null,
       link: {...link},
       base: {original: chosenSong.original, personal: nextPerson},
