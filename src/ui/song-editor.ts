@@ -373,7 +373,7 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
       const target = event.target as Element;
       if (
         toolbar.element.contains(target) ||
-        target.closest('[data-element-selected],.highlight-controls,.chorus-handle')
+        target.closest('[data-element-selected],.highlight-controls,.chorus-handle,.tempo-play')
       )
         return;
       if (selected) {

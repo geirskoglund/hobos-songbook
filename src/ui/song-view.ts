@@ -17,6 +17,8 @@ export interface SongViewOptions {
   current: () => SongPersonal;
   /** Redigeringsverktøylinjen, når sangen vises i redigeringsmodus. */
   toolbar?: HTMLElement;
+  /** Play-knappen etter tempopillen, når tempoet er over 0. */
+  tempoButton: (bpm: number) => HTMLElement;
   chartReleased: boolean;
   chartChanged: (released: boolean) => void;
   /** Lagrer om en gjentatt refrengforekomst skal vises utfoldet. */
@@ -55,6 +57,7 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
   // Personlig tempo vises i stedet for sangens, uten egen merking.
   const tempo = shownTempo(parsed.tempo, current());
   if (tempo || editing) metadata.append(element('span', tempo ? tempoText(tempo) : 'Uten tempo', 'song-key'));
+  if (tempo) metadata.append(options.tempoButton(tempo));
   showChart();
   function showMetadata() {
     const state = current();

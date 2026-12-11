@@ -1,5 +1,16 @@
 import {test, expect} from './fixtures.mjs';
-import {openMenu, editSong, rawEditor, savedSongs, savedPersonal, tool, setDisplay} from './song-helpers.mjs';
+import {
+  openMenu,
+  editSong,
+  rawEditor,
+  savedSongs,
+  savedPersonal,
+  tool,
+  setDisplay,
+  openSettings,
+  closeSettings,
+  selectElement,
+} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
@@ -368,4 +379,109 @@ test('#215: a personal tempo on an imported song is shown on the song row and in
   await page.locator('#back').click();
   await expect(row).toHaveText(['D', '4/4', '120 BPM']);
   expect(await file()).toBe(imported.original);
+});
+
+test('#216: a play button after the tempo pill plays the tempo and toggles to stop; only shown with a tempo', async ({
+  page,
+}) => {
+  await seed(page);
+  const library = page.locator('#song-list .list-row');
+  const play = page.getByRole('button', {name: 'Spill av tempo', exact: true}),
+    stop = page.getByRole('button', {name: 'Stopp tempo', exact: true});
+
+  // Without tempo there is no button, in Visning or Rediger.
+  await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await expect(page.locator('#song-title')).toHaveText('Rolig');
+  await expect(play).toHaveCount(0);
+  await editSong(page);
+  await expect(play).toHaveCount(0);
+  await page.locator('#back').click();
+
+  // With tempo the button is last in the pill row, right after the tempo pill, at least 44 × 44 px.
+  await library.filter({hasText: 'Rask'}).locator('.row-choice').click();
+  await expect(play).toBeVisible();
+  await expect(page.locator('.song-metadata > :last-child')).toHaveAccessibleName('Spill av tempo');
+  await expect(page.locator('.song-metadata > :nth-last-child(2)')).toHaveText('120 BPM');
+  const box = await play.boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+
+  // Play becomes stop; stop becomes play again.
+  await play.click();
+  await expect(stop).toBeVisible();
+  await expect(play).toHaveCount(0);
+  await stop.click();
+  await expect(play).toBeVisible();
+
+  // In Rediger it works whatever tool is chosen, and leaves the choice alone.
+  await editSong(page);
+  await page.getByRole('tab', {name: 'Filinnhold', exact: true}).click();
+  const chord = page.getByRole('button', {name: 'Akkorder', exact: true});
+  await chord.click();
+  await expect(chord).toHaveAttribute('aria-pressed', 'true');
+  await play.click();
+  await expect(stop).toBeVisible();
+  await expect(chord).toHaveAttribute('aria-pressed', 'true');
+  await stop.click();
+  await expect(play).toBeVisible();
+  await expect(chord).toHaveAttribute('aria-pressed', 'true');
+  // A chosen element stays chosen.
+  await chord.click();
+  await expect(chord).toHaveAttribute('aria-pressed', 'false');
+  await selectElement(page, page.locator('#song-body .chord[data-chord-start]').first());
+  await play.click();
+  await expect(stop).toBeVisible();
+  await expect(page.locator('[data-element-selected]')).toHaveCount(1);
+  await stop.click();
+  await expect(play).toBeVisible();
+  await expect(page.locator('[data-element-selected]')).toHaveCount(1);
+});
+
+test('#216 5: playback stops when the song is left, Innstillinger opens or the app is hidden, and does not start again', async ({
+  page,
+}) => {
+  await seed(page);
+  const library = page.locator('#song-list .list-row');
+  const play = page.getByRole('button', {name: 'Spill av tempo', exact: true}),
+    stop = page.getByRole('button', {name: 'Stopp tempo', exact: true});
+  await library.filter({hasText: 'Rask'}).locator('.row-choice').click();
+
+  // Innstillinger.
+  await play.click();
+  await expect(stop).toBeVisible();
+  await openSettings(page);
+  await closeSettings(page);
+  await expect(play).toBeVisible();
+
+  // The app is hidden, also when the screen locks.
+  await play.click();
+  await expect(stop).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', {value: 'visible', configurable: true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(play).toBeVisible();
+
+  // Leaving the song: the song opened again shows play.
+  await play.click();
+  await expect(stop).toBeVisible();
+  await page.locator('#back').click();
+  await library.filter({hasText: 'Rask'}).locator('.row-choice').click();
+  await expect(play).toBeVisible();
+});
+
+test('#216 6: changing the tempo during playback stops it', async ({page}) => {
+  await seed(page);
+  await page.locator('#song-list .list-row').filter({hasText: 'Rask'}).locator('.row-choice').click();
+  await editSong(page);
+  await page.getByRole('button', {name: 'Spill av tempo', exact: true}).click();
+  await expect(page.getByRole('button', {name: 'Stopp tempo', exact: true})).toBeVisible();
+  await tool(page, 'Tempo', true);
+  const dialog = page.getByRole('dialog', {name: 'Tempo', exact: true});
+  await dialog.getByRole('button', {name: 'Øk tempo', exact: true}).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.song-metadata > :nth-last-child(2)')).toHaveText('1 BPM');
+  await expect(page.getByRole('button', {name: 'Spill av tempo', exact: true})).toBeVisible();
 });

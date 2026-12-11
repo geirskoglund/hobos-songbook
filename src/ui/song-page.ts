@@ -4,6 +4,7 @@ import {showPage} from './layout.ts';
 import {openRawEditor} from './original-editor.ts';
 import {createSongEditor} from './song-editor.ts';
 import {renderSongView} from './song-view.ts';
+import {createTempoPlayer} from './tempo-player.ts';
 import {createDraftSaver, type DraftKind} from './draft-saver.ts';
 import {attachAnnotationGeometry} from './annotations.ts';
 import {attachSongSpacing} from './song-spacing.ts';
@@ -14,6 +15,7 @@ import type {navigation} from './navigation.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
 import {createEditSession, type EditSession} from '../domain/edit-session.ts';
 import {newSong} from '../domain/original.ts';
+import {shownTempo} from '../domain/song-details.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {songStorage} from '../storage/songs.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
@@ -44,6 +46,7 @@ export function startSongPage(
     visualPersonal = '',
     chartReleasedState = false;
   const chorusWrites = new Set<Promise<unknown>>();
+  const tempoPlayer = createTempoPlayer();
   let sessionEdited = false,
     creating = false,
     leaving = false,
@@ -230,6 +233,7 @@ export function startSongPage(
     document.body.classList.toggle('editing-active', Boolean(editing));
     if (resume) reader.style.visibility = 'hidden';
     const parsed = parseChordPro(shown.original, shown.title);
+    tempoPlayer.shown(shown.id, shownTempo(parsed.tempo, personal) ?? 0);
     disposeView();
     editor?.unmount();
     editor?.element.remove();
@@ -240,6 +244,7 @@ export function startSongPage(
       personal,
       current: personalState,
       toolbar: editing ? editor.element : undefined,
+      tempoButton: bpm => tempoPlayer.button(shown.id, bpm),
       chartReleased: chartReleasedState,
       chartChanged: released => (chartReleasedState = released),
       saveChorus: (occurrence, expanded) => saveChorus(shown, occurrence, expanded),
@@ -281,6 +286,7 @@ export function startSongPage(
   async function resetSong() {
     await Promise.all(chorusWrites);
     sessionEdited = false;
+    tempoPlayer.stop();
     cancelAnimationFrame(renderFrame);
     renderFrame = 0;
     editMenu.hidden = true;
