@@ -12,7 +12,7 @@ export const songFilename = (song: Song) =>
 /** Filnavnet en ny setliste får. Navnet inne i filen gjelder; filnavnet endres ikke senere. */
 export const setlistFilename = (name: string) => `${safeFilename(name).trim() || 'Setliste'}.setlist`;
 /** Keep import identity policy independent of UI/storage; source identity can extend this input later. */
-export function classifyImport(candidate: ImportCandidate, existing: Song[]): 'new' | 'possible-copy' {
+function classifyImport(candidate: ImportCandidate, existing: Song[]): 'new' | 'possible-copy' {
   return existing.some(song => sameImportFilename(song.origin.filename, candidate.filename)) ? 'possible-copy' : 'new';
 }
 /** Den største filen importen leser (#190). */
