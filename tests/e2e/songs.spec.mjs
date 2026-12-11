@@ -121,7 +121,7 @@ test('invalid files, transaction abort, unavailable database and unavailable pre
   await page
     .locator('#song-file')
     .setInputFiles({name: 'uleselig.txt', mimeType: 'text/plain', buffer: Buffer.from('tekst')});
-  await expect(page.locator('#library-status')).toContainText('Filen kunne ikke leses');
+  await expect(page.locator('#library-status')).toHaveText('Innholdet i uleselig.txt kunne ikke leses');
   expect(await savedSongs(page)).toEqual(before);
   await page.evaluate(() => {
     File.prototype.arrayBuffer = window.originalRead;

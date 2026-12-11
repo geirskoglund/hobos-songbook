@@ -102,7 +102,7 @@ test('long hold and keyboard move notes with stable IDs; Escape cancels a held m
 test('chart cells keep content width, explicit empty beats, shape and labels after personal editing', async ({
   page,
 }) => {
-  const source = '{sog: shape="4x4"}\nVers |: Am | F | C | G :|\n{eog}\nTekst';
+  const source = '{t: grid}\n{sog: shape="4x4"}\nVers |: Am | F | C | G :|\n{eog}\nTekst';
   await importAndOpenSong(page, 'grid.cho', source);
   const bars = page.locator('.grid-row').first().locator('.grid-measure');
   await expect(bars).toHaveCount(4);
