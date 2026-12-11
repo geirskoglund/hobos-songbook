@@ -120,7 +120,25 @@ test('#214: Tempo in Filinnhold: tap a tempo, adjust with plus, see it on the so
   await expect(value).toHaveText('Uten tempo');
   await expect(dialog.getByRole('button', {name: 'Reduser tempo', exact: true})).toBeDisabled();
   const box = await pad.boundingBox();
-  expect(box.height).toBeGreaterThanOrEqual(88);
+  expect(Math.abs(box.height - box.width)).toBeLessThan(1);
+  // Minus and plus stay in place whatever the value is, with the text centred between them.
+  const layout = async () => {
+    const [less, more, text] = await Promise.all([
+      dialog.getByRole('button', {name: 'Reduser tempo', exact: true}).boundingBox(),
+      dialog.getByRole('button', {name: 'Øk tempo', exact: true}).boundingBox(),
+      value.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const r = range.getBoundingClientRect();
+        return {left: r.left, right: r.right};
+      }),
+    ]);
+    expect(Math.abs(text.left - (less.x + less.width) - (more.x - text.right))).toBeLessThan(1.5);
+    return [less.x, more.x];
+  };
+  // A slightly wider font, as on some devices, must not move the buttons either.
+  await page.addStyleTag({content: '.tempo-control [role=spinbutton] { letter-spacing: 2px; }'});
+  const empty = await layout();
 
   // Four taps half a second apart: 120 BPM from the second tap, saved 2 seconds after the last.
   await page.clock.pauseAt(Date.now() + 60_000);
@@ -138,6 +156,7 @@ test('#214: Tempo in Filinnhold: tap a tempo, adjust with plus, see it on the so
 
   await dialog.getByRole('button', {name: 'Øk tempo', exact: true}).click();
   await expect(value).toHaveText('121 BPM');
+  expect(await layout()).toEqual(empty);
   await expect.poll(saved).toBe('{tempo: 121}\n' + songs[1].original);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);

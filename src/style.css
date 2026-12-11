@@ -967,7 +967,7 @@ body:has(#update-notice:not([hidden])) {
   font-size: 17px;
 }
 .tempo-control .numeric-value {
-  grid-template-columns: 44px minmax(104px, auto) 44px;
+  grid-template-columns: 44px 120px 44px;
 }
 .tempo-control .numeric-value [role='spinbutton'],
 .tempo-tap {
@@ -977,7 +977,7 @@ body:has(#update-notice:not([hidden])) {
 }
 .tempo-tap {
   grid-column: 1/-1;
-  min-height: 88px;
+  aspect-ratio: 1;
   display: grid;
   place-items: center;
   border-radius: var(--radius-field);
