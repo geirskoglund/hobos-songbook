@@ -10,7 +10,7 @@ interface XmlElement {
 }
 type XmlNode = XmlElement | string;
 /** Et avsnitt med linjeskiftene inne i avsnittet som `\n`, og om stilen gjør det til tittel. */
-interface Paragraph {
+export interface Paragraph {
   text: string;
   title: boolean;
 }
@@ -525,13 +525,11 @@ function zipParagraphs(filename: string, bytes: Uint8Array): Paragraph[] {
 }
 
 /**
- * Teksten i et Word-, LibreOffice- eller RTF-dokument som ChordPro (#191, #192): ett avsnitt per linje i
- * dokumentets rekkefølge, linjeskift inne i avsnitt som nye linjer og høyst én tom linje på rad. Er første avsnitt
- * med tekst formatert som Tittel eller Overskrift, blir det `{title: …}`. Kaster når dokumentet ikke kan leses
- * eller ikke har tekst.
+ * Avsnittene som ChordPro (#191, #192, #193): ett avsnitt per linje i rekkefølge, linjeskift inne i avsnitt som nye
+ * linjer og høyst én tom linje på rad. Er første avsnitt med tekst en tittel, blir det `{title: …}`. Kaster når
+ * avsnittene ikke har tekst.
  */
-export function readDocument(filename: string, bytes: Uint8Array): string {
-  const paragraphs = /\.rtf$/i.test(filename) ? rtfParagraphs(bytes) : zipParagraphs(filename, bytes);
+export function documentText(paragraphs: Paragraph[]): string {
   const first = paragraphs.find(p => p.text.trim());
   if (!first) throw new Error('Dokumentet har ingen tekst');
   const lines: string[] = [];
@@ -544,4 +542,13 @@ export function readDocument(filename: string, bytes: Uint8Array): string {
   while (lines.length && !lines.at(-1)) lines.pop();
   const title = first.title ? [`{title: ${first.text.replace(/\s+/g, ' ').trim()}}`] : [];
   return [...title, ...lines].join('\n') + '\n';
+}
+
+/**
+ * Teksten i et Word-, LibreOffice- eller RTF-dokument som ChordPro (#191, #192). Er første avsnitt med tekst
+ * formatert som Tittel eller Overskrift, blir det `{title: …}`. Kaster når dokumentet ikke kan leses eller ikke har
+ * tekst.
+ */
+export function readDocument(filename: string, bytes: Uint8Array): string {
+  return documentText(/\.rtf$/i.test(filename) ? rtfParagraphs(bytes) : zipParagraphs(filename, bytes));
 }

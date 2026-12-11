@@ -2,12 +2,13 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {importFiles, songFilename} from '../src/domain/import.ts';
-import {createSong} from '../src/domain/song.ts';
+import {createSong, importable, importSong} from '../src/domain/song.ts';
 import {originalFilename} from '../src/sync/filenames.ts';
 
 // Prøvefilene er laget med Microsoft Word av tests/fixtures/documents/lag-prøvefiler.ps1.
 // Filene som slutter på .word.odt, er lagret av Word som OpenDocument-tekst, ikke av LibreOffice.
-// Unntaket er textedit-etterligning.rtf, som er håndlaget etter TextEdits RTF-oppbygging (se testen for den).
+// Unntakene er textedit-etterligning.rtf, som er håndlaget etter TextEdits RTF-oppbygging (se testen for den),
+// og passord.pdf, som skriptet skriver og krypterer selv fordi Word ikke lagrer PDF med passord via COM.
 const fixture = name => new Uint8Array(readFileSync(new URL(`fixtures/documents/${name}`, import.meta.url)));
 const formats = ['docx', 'word.odt', 'rtf'];
 /** Filnavnet uten endelse er tittelen; .word.odt-filene beholder «.word». */
@@ -16,6 +17,12 @@ const song = (name, bytes = fixture(name)) => createSong(name, bytes, 'band');
 const body = ['C       G/B     Am', 'Over fjellet', 'brenner lyset', '', 'F\tC\tG', '  Og natta    synger'];
 const lines = (...rows) => rows.join('\n') + '\n';
 const file = (name, bytes = fixture(name)) => ({name, size: bytes.length, read: async () => bytes});
+const pdf = name => importSong(name, fixture(name), 'band');
+/** Akkordene i akkordlinjen med ordet i tekstlinjen under som starter høyst ett tegn fra akkorden. */
+const chordsOver = (chords, text) =>
+  [...chords.matchAll(/\S+/g)].map(
+    chord => `${chord[0]} ${[...text.matchAll(/\S+/g)].find(word => Math.abs(word.index - chord.index) <= 1)?.[0]}`,
+  );
 /** Feilteksten importen gir for én fil. */
 async function error(name, bytes) {
   const result = await importFiles([file(name, bytes)], 'band', {
@@ -182,4 +189,81 @@ test('#192 rtf: a section break ends the paragraph', () => {
 
 test('#192 rtf: a paragraph that is hidden in full is left out without a blank line', () => {
   assert.equal(song('skjult-avsnitt.rtf').original, lines('{title: skjult-avsnitt}', 'En', 'To'));
+});
+
+test('#193 pdf: the extension is accepted, also in capitals', () => {
+  assert.ok(importable('Sang.pdf'));
+  assert.ok(importable('SANG.PDF'));
+});
+
+test('#193 pdf: one column with a large title gives the title tag, the lines in order and one blank line at a clear gap', async () => {
+  // Word-dokumentet har et bilde og tre tomme avsnitt mellom versene; bildet tas ikke med, og det blir én tom linje.
+  const [title, chords, text, blank, chords2, text2, indented, ...rest] = (await pdf('en-spalte.pdf')).original.split(
+    '\n',
+  );
+  assert.equal(title, '{title: Nordlys}');
+  assert.deepEqual(chordsOver(chords, text), ['C Over', 'G brenner', 'Am lyset']);
+  assert.equal(text, 'Over fjellet brenner lyset');
+  assert.equal(blank, '');
+  assert.deepEqual(chordsOver(chords2, text2), ['F Og', 'C stille', 'G vidda', 'Dm blå']);
+  assert.equal(text2, 'Og natta synger stille over vidda i det blå');
+  assert.match(indented, /^ +og venter$/);
+  assert.deepEqual(rest, ['']);
+});
+
+test('#193 pdf: the first text in ordinary size stays a line, and the filename is the title', async () => {
+  const [title, first, chords, text, blank, chords2, text2] = (await pdf('vanlig-tittel.pdf')).original.split('\n');
+  assert.deepEqual(
+    [title, first, text, blank, text2],
+    [
+      '{title: vanlig-tittel}',
+      'Nordlys',
+      'Over fjellet brenner lyset',
+      '',
+      'Og natta synger stille over vidda i det blå',
+    ],
+  );
+  assert.deepEqual(chordsOver(chords, text), ['C Over', 'G brenner', 'Am lyset']);
+  assert.deepEqual(chordsOver(chords2, text2), ['F Og', 'C stille', 'G vidda', 'Dm blå']);
+});
+
+test('#193 pdf: two columns give the title over both first, then the whole left column before the right', async () => {
+  const [title, chords, text, ...rest] = (await pdf('to-spalter.pdf')).original.split('\n');
+  assert.equal(title, '{title: Nordlys}');
+  assert.deepEqual(chordsOver(chords, text), ['D fjellet', 'Em lyset']);
+  assert.equal(text, 'Over fjellet brenner lyset');
+  assert.deepEqual(rest, ['Venstre to', '', 'Venstre tre', 'Høyre en', 'Høyre to', 'Høyre tre', '']);
+});
+
+test('#193 pdf: page numbers alone at the top or bottom are left out, and page breaks give no blank lines', async () => {
+  assert.equal(
+    (await pdf('flere-sider.pdf')).original,
+    lines(
+      '{title: flere-sider}',
+      'Vers en linje en',
+      'Vers en linje to',
+      '',
+      'Vers to linje en',
+      'Vers to linje to',
+      'Vers to linje tre',
+    ),
+  );
+});
+
+test('#193 pdf: the song file is named .cho, and no copy goes to Originals', async () => {
+  const imported = await pdf('en-spalte.pdf');
+  assert.equal(songFilename(imported), 'en-spalte.cho');
+  assert.equal(originalFilename(imported), null);
+  assert.equal(imported.source, undefined);
+  assert.equal(imported.title, 'Nordlys');
+});
+
+test('#193 pdf: a scanned, damaged or password protected PDF gives the unreadable dialog', async () => {
+  // skannet.pdf har bare et bilde av tekst, skadet.pdf er de første 2000 bytene av en-spalte.pdf.
+  for (const name of ['skannet.pdf', 'skadet.pdf', 'passord.pdf'])
+    assert.equal(await error(name), `Innholdet i ${name} kunne ikke leses`);
+  assert.equal(
+    await error('tekst.pdf', new TextEncoder().encode('{t: Tekst}\nOrd\n')),
+    'Innholdet i tekst.pdf kunne ikke leses',
+  );
 });

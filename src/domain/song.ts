@@ -1,7 +1,8 @@
 import type {Song} from '../core/song.ts';
 import {parseChordPro} from './chordpro.ts';
 import {documentFile, readDocument} from './document.ts';
-const acceptedExtensions = '.cho,.chordpro,.chopro,.crd,.pro,.chord,.txt,.docx,.odt,.rtf';
+import {pdfFile, readPdf} from './pdf.ts';
+const acceptedExtensions = '.cho,.chordpro,.chopro,.crd,.pro,.chord,.txt,.docx,.odt,.rtf,.pdf';
 export function decodeSong(bytes: Uint8Array): string {
   let original: string;
   try {
@@ -32,11 +33,19 @@ export function withTitle(text: string, filename: string) {
 export function createSong(filename: string, bytes: Uint8Array, songbookId: string): Song {
   if (!importable(filename))
     throw new Error(
-      'Velg en ChordPro-fil (.cho, .chordpro, .chopro, .crd, .pro, .chord), .txt, .docx, .odt eller .rtf.',
+      'Velg en ChordPro-fil (.cho, .chordpro, .chopro, .crd, .pro, .chord), .txt, .docx, .odt, .rtf eller .pdf.',
     );
+  if (pdfFile(filename)) throw new Error('En PDF leses av importSong.');
   // Et Word-, LibreOffice- eller RTF-dokument blir ren tekst; bare tekstfiler har en kilde som kopieres til Originals.
-  const source = documentFile(filename) ? undefined : decodeSong(bytes),
-    original = withTitle(source ?? readDocument(filename, bytes), filename);
+  const source = documentFile(filename) ? undefined : decodeSong(bytes);
+  return songFrom(filename, withTitle(source ?? readDocument(filename, bytes), filename), songbookId, source);
+}
+/** Som createSong, men leser også PDF (#193). En PDF blir ren tekst, uten kopi i Originals. */
+export async function importSong(filename: string, bytes: Uint8Array, songbookId: string): Promise<Song> {
+  if (!pdfFile(filename)) return createSong(filename, bytes, songbookId);
+  return songFrom(filename, withTitle(await readPdf(bytes), filename), songbookId);
+}
+function songFrom(filename: string, original: string, songbookId: string, source?: string): Song {
   const parsed = parseChordPro(original, filename.replace(/\.[^.]+$/, '') || filename);
   return {
     id: crypto.randomUUID(),

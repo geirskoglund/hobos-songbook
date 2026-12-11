@@ -1,5 +1,5 @@
 import type {Song} from '../core/song.ts';
-import {createSong, importable} from './song.ts';
+import {importable, importSong} from './song.ts';
 interface ImportCandidate {
   filename: string;
 }
@@ -47,7 +47,7 @@ async function readSong(file: ImportFile, songbookId: string): Promise<Song | st
   const unreadable = `Innholdet i ${file.name} kunne ikke leses`;
   if (!importable(file.name)) return unreadable;
   try {
-    return createSong(file.name, await file.read(), songbookId);
+    return await importSong(file.name, await file.read(), songbookId);
   } catch {
     return unreadable;
   }
