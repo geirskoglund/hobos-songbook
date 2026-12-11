@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures.mjs';
-import {openMenu, editSong, rawEditor, savedSongs, tool, setDisplay} from './song-helpers.mjs';
+import {openMenu, editSong, rawEditor, savedSongs, savedPersonal, tool, setDisplay} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
@@ -293,4 +293,79 @@ test('#214: the tempo value sits inside the middle cell, centred between minus a
     }
     expect(positions[1]).toEqual(positions[0]);
   }
+});
+
+test('#215: a personal tempo on an imported song is shown on the song row and in the song view, and never changes the file', async ({
+  page,
+}) => {
+  const imported = {
+    ...song('delt', 'Delt', '{title: Delt}\n{key: D}\n{tempo: 120}\n[D]Ord\n'),
+    origin: {kind: 'external', filename: 'delt.cho', importedAt: '2026-01-01'},
+  };
+  songs.push(imported);
+  try {
+    await page.clock.install();
+    await seed(page);
+  } finally {
+    songs.pop();
+  }
+  const library = page.locator('#song-list .list-row'),
+    row = library.filter({hasText: 'Delt'}).locator('.row-metadata span'),
+    pills = page.locator('.song-metadata > span');
+  const tempo = async () => (await savedPersonal(page)).find(item => item.songId === 'delt')?.tempo;
+  const file = async () => (await savedSongs(page)).find(item => item.id === 'delt').original;
+  await expect(row).toHaveText(['D', '4/4', '120 BPM']);
+
+  // Egentilpasning has Tempo after Stemming; the control shows only the personal tempo.
+  await library.filter({hasText: 'Delt'}).locator('.row-choice').click();
+  await editSong(page);
+  const labels = await page
+    .locator('#edit-panel-personal button')
+    .evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
+  expect(labels.indexOf('Tempo')).toBe(labels.indexOf('Stemming') + 1);
+  await page.locator('#edit-panel-personal').getByRole('button', {name: 'Tempo', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Tempo', exact: true}),
+    value = dialog.getByRole('spinbutton', {name: 'Tempo', exact: true}),
+    pad = dialog.getByText('Trykk takten', {exact: true});
+  await expect(value).toHaveText('Uten tempo');
+  await page.clock.pauseAt(Date.now() + 60_000);
+  for (const i of [0, 1, 2, 3]) {
+    if (i) await page.clock.runFor(600);
+    await pad.hover();
+    await page.mouse.down();
+    await page.mouse.up();
+  }
+  await expect(value).toHaveText('100 BPM');
+  await page.clock.runFor(2000);
+  await page.clock.resume();
+  await expect.poll(tempo).toBe(100);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(pills).toHaveText(['D', 'Uten capo', 'Standard stemming', '4/4', '100 BPM']);
+  expect(await file()).toBe(imported.original);
+
+  // Visning and the song row show the personal tempo, without their own marking.
+  await editSong(page);
+  await page.getByRole('button', {name: 'Visning', exact: true}).click();
+  await expect(pills).toHaveText(['D', '4/4', '100 BPM']);
+  await expect(pills.last()).toHaveAttribute('class', 'song-key');
+  await page.locator('#back').click();
+  await expect(row).toHaveText(['D', '4/4', '100 BPM']);
+
+  // «Uten tempo» removes the personal tempo, and the song's tempo applies again.
+  await library.filter({hasText: 'Delt'}).locator('.row-choice').click();
+  await editSong(page);
+  await page.locator('#edit-panel-personal').getByRole('button', {name: 'Tempo', exact: true}).click();
+  await expect(value).toHaveText('100 BPM');
+  await value.hover();
+  await page.mouse.down();
+  await page.clock.runFor(600);
+  await page.mouse.up();
+  await expect(value).toHaveText('Uten tempo');
+  await expect.poll(tempo).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(pills).toHaveText(['D', 'Uten capo', 'Standard stemming', '4/4', '120 BPM']);
+  await page.locator('#back').click();
+  await expect(row).toHaveText(['D', '4/4', '120 BPM']);
+  expect(await file()).toBe(imported.original);
 });

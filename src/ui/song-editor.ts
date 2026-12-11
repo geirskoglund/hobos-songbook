@@ -216,6 +216,20 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
       });
       return;
     }
+    if (name === 'personal-tempo') {
+      // Bare det personlige tempoet; «Uten tempo» (0) fjerner det, og sangens tempo gjelder igjen.
+      value({
+        name: 'Tempo',
+        icon: 'tempo',
+        anchor: button,
+        start: String(session.personal.tempo ?? 0),
+        tempo: true,
+        apply: text => {
+          if (Number(text) !== (session.personal.tempo ?? 0)) update(s => ({...s, tempo: Number(text)}));
+        },
+      });
+      return;
+    }
     if (name === 'tuning') {
       value({
         name: 'Stemming',

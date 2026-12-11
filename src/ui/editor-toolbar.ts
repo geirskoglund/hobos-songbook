@@ -22,6 +22,7 @@ const fileTools: Entry[] = [
 const personalTools: Entry[] = [
   ['capo', 'Capo', 'capo'],
   ['tuning', 'Stemming', 'stemming'],
+  ['personal-tempo', 'Tempo', 'tempo'],
   ['grid', 'Akkordskjema', 'akkordskjema'],
   ['note', 'Notater', 'notat'],
   ['highlight', 'Gulmarkering', 'gulmarkering'],

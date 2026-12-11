@@ -228,3 +228,43 @@ test('everything changed from opening to closing the control is one undo step', 
   assert.equal(session.song.original, initial.original);
   assert.equal(session.canUndo(), false);
 });
+
+test('#215: a personal tempo on an imported song is one undo step, is autosaved like capo and never changes the file', () => {
+  const initial = {
+      ...song('{title: T}\n{tempo: 120}\nOrd'),
+      origin: {kind: 'external', filename: 'T.cho', importedAt: 'now'},
+    },
+    session = createEditSession(initial, {songId: 'stable', chorus: {}, version: 3, capo: 2});
+  const clock = fakeClock();
+  session.beginGroup();
+  const control = createTempoMeter({
+    value: session.personal.tempo ?? 0,
+    clock,
+    save: n => session.update(s => ({...s, tempo: n})),
+    show: () => {},
+  });
+  for (const gap of [0, 600, 600]) {
+    clock.advance(gap);
+    control.tap();
+  }
+  clock.advance(2000);
+  control.set(control.value() + 1);
+  control.close();
+  session.endGroup();
+  assert.equal(session.personal.tempo, 101);
+  assert.equal(session.personal.capo, 2);
+  assert.equal(session.song.original, initial.original);
+  // The change is pending for autosave, and its saved state is the personal layer only.
+  assert.equal(session.dirty(), true);
+  assert.equal(session.originalDirty(), false);
+  assert.equal(session.undo(), true);
+  assert.equal(session.personal.tempo ?? 0, 0);
+  assert.equal(session.canUndo(), false);
+  assert.equal(session.redo(), true);
+  assert.equal(session.personal.tempo, 101);
+  // «Uten tempo» removes the personal tempo, as its own undo step.
+  session.update(s => ({...s, tempo: 0}));
+  assert.equal(session.undo(), true);
+  assert.equal(session.personal.tempo, 101);
+  assert.equal(session.song.original, initial.original);
+});

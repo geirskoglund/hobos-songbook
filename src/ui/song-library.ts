@@ -50,7 +50,7 @@ export function startSongLibrary(
   /** Filene, hver filtype under sitt felt, slik de sist ble lest eller lagret. */
   let files: LibraryFiles = byField(() => []) as unknown as LibraryFiles,
     songbooks: Songbook[] = [],
-    listPersonal = new Map<string, Pick<SongPersonal, 'songId' | 'capo' | 'tuning'>>();
+    listPersonal = new Map<string, Pick<SongPersonal, 'songId' | 'capo' | 'tuning' | 'tempo'>>();
   /** Feilen fra siste lesing av biblioteket. */
   let readError: string | undefined;
   /** En lesing av biblioteket pågår. */
