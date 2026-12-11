@@ -5,6 +5,7 @@ import {renderContent, type DynamicsContext} from './song-content.ts';
 import type {parseChordPro} from '../domain/chordpro.ts';
 import {gripKey, transposeChord, transposeGrid} from '../domain/personal.ts';
 import {selectSongGrid} from '../domain/song-grid.ts';
+import {tempoText} from '../domain/song-details.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 
 export interface SongViewOptions {
@@ -39,9 +40,6 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
     key.setAttribute('aria-label', `Toneart: ${parsed.key}`);
     metadata.append(key);
   }
-  const time = element('span', parsed.time, 'song-key');
-  time.setAttribute('aria-label', `Takt: ${parsed.time}`);
-  metadata.append(time);
   article.append(metadata);
   let disposeDock = () => {};
   let chartReleased = options.chartReleased;
@@ -50,6 +48,11 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
   article.append(chartArea);
   if (toolbar) article.prepend(toolbar);
   showMetadata();
+  // Pillene: toneart, capo, stemming, takt, tempo.
+  const time = element('span', parsed.time, 'song-key');
+  time.setAttribute('aria-label', `Takt: ${parsed.time}`);
+  metadata.append(time);
+  if (parsed.tempo) metadata.append(element('span', tempoText(parsed.tempo), 'song-key'));
   showChart();
   function showMetadata() {
     const state = current();
