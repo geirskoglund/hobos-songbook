@@ -315,3 +315,43 @@ test('#190: a failed save stops the import with the error and keeps the songs al
   await expect(page.locator('#add-song')).toBeEnabled();
   expect((await savedSongs(page)).map(song => song.title)).toEqual(['En']);
 });
+
+test('#191: Word and LibreOffice files are imported without network to .cho files, with no copy in Originals', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  expect((await page.locator('#song-file').getAttribute('accept')).split(',')).toEqual(
+    expect.arrayContaining(['.txt', '.cho', '.docx', '.odt']),
+  );
+  await context.setOffline(true);
+  await beginImport(page);
+  // Prøvefilene er laget med Word; .odt-filen er lagret av Word som OpenDocument-tekst.
+  const fixture = name => `tests/fixtures/documents/${name}`;
+  await page
+    .locator('#song-file')
+    .setInputFiles([fixture('tittel.docx'), fixture('utelatt.word.odt'), fixture('skadet.docx')]);
+  const problem = box(page, 'Importer');
+  await expect(problem).toContainText('Innholdet i skadet.docx kunne ikke leses');
+  await button(problem, 'Fortsett').click();
+  await expect
+    .poll(async () => (await savedSongs(page)).map(song => song.title).sort())
+    .toEqual(['Nordlys', 'utelatt.word']);
+  const songs = await savedSongs(page);
+  expect(songs.find(song => song.title === 'utelatt.word').original).toBe(
+    '{title: utelatt.word}\nSangen\nFørste linje\nAndre linje\n',
+  );
+  await context.setOffline(false);
+  await openMenu(page);
+  await button(page, 'Synkronisering').click();
+  await page.locator('#dropbox-sync').click();
+  await expect.poll(() => Object.keys(manifest(mock).songs).length).toBe(2);
+  expect(mock.find('/Songbooks/Standard/Private/tittel.cho').text).toMatch(/^\{title: Nordlys\}\nC {7}G\/B {5}Am\n/);
+  expect(mock.find('/Songbooks/Standard/Private/utelatt.word.cho').text).toBe(
+    songs.find(s => s.title === 'utelatt.word').original,
+  );
+  expect([...mock.entries.values()].filter(entry => /\/Originals\//i.test(entry.path_display ?? ''))).toEqual([]);
+});

@@ -1,6 +1,7 @@
 import type {Song} from '../core/song.ts';
 import {parseChordPro} from './chordpro.ts';
-const acceptedExtensions = '.cho,.chordpro,.chopro,.crd,.pro,.chord,.txt';
+import {documentFile, readDocument} from './document.ts';
+const acceptedExtensions = '.cho,.chordpro,.chopro,.crd,.pro,.chord,.txt,.docx,.odt';
 export function decodeSong(bytes: Uint8Array): string {
   let original: string;
   try {
@@ -30,9 +31,10 @@ export function withTitle(text: string, filename: string) {
 }
 export function createSong(filename: string, bytes: Uint8Array, songbookId: string): Song {
   if (!importable(filename))
-    throw new Error('Velg en ChordPro-fil (.cho, .chordpro, .chopro, .crd, .pro, .chord) eller .txt.');
-  const source = decodeSong(bytes),
-    original = withTitle(source, filename);
+    throw new Error('Velg en ChordPro-fil (.cho, .chordpro, .chopro, .crd, .pro, .chord), .txt, .docx eller .odt.');
+  // Et Word- eller LibreOffice-dokument blir ren tekst; bare tekstfiler har en kilde som kopieres til Originals.
+  const source = documentFile(filename) ? undefined : decodeSong(bytes),
+    original = withTitle(source ?? readDocument(filename, bytes), filename);
   const parsed = parseChordPro(original, filename.replace(/\.[^.]+$/, '') || filename);
   return {
     id: crypto.randomUUID(),
@@ -41,7 +43,7 @@ export function createSong(filename: string, bytes: Uint8Array, songbookId: stri
     title: parsed.title,
     key: parsed.key,
     origin: {kind: 'local', filename, importedAt: new Date().toISOString()},
-    ...(source === original ? {} : {source}),
+    ...(source === undefined || source === original ? {} : {source}),
   };
 }
 /** A song fetched from an import's shared folder. Its file content is read-only (#101 F16). */
