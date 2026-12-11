@@ -18,6 +18,7 @@ import {sourceLines, sourceChords, moveChord, setMetadata, setTempo, transposeSo
 import {parseChordPro} from '../domain/chordpro.ts';
 import {readOnlyImport, type EditSession} from '../domain/edit-session.ts';
 import {importedSong} from '../domain/song.ts';
+import {personalTempoAllowed} from '../domain/song-details.ts';
 
 /**
  * Redigeringsmodus for én sang. Editoren eier verktøyet, valget og den åpne kontrollen; delmodulene
@@ -43,7 +44,12 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
         settle?: () => void;
       }
     | undefined;
-  const toolbar = createEditorToolbar(run, {file: !importedSong(session.song)});
+  // En importert sang endres ikke i økten, så det er nok å avgjøre eget tempo én gang (#223).
+  const imported = importedSong(session.song);
+  const toolbar = createEditorToolbar(run, {
+    file: !imported,
+    personalTempo: personalTempoAllowed(parseChordPro(session.song.original, session.song.title).tempo, imported),
+  });
   function paintTools() {
     toolbar.paint({canUndo: session.canUndo(), canRedo: session.canRedo(), selected: Boolean(selected), tool});
     body?.setAttribute('data-tool', tool ?? '');

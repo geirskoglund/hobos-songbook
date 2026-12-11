@@ -7,6 +7,7 @@ import {gripKey, transposeChord, transposeGrid} from '../domain/personal.ts';
 import {selectSongGrid} from '../domain/song-grid.ts';
 import {shownTempo, tempoText} from '../domain/song-details.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
+import {importedSong} from '../domain/song.ts';
 
 export interface SongViewOptions {
   song: Song;
@@ -54,8 +55,8 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
   const time = element('span', parsed.time, 'song-key');
   time.setAttribute('aria-label', `Takt: ${parsed.time}`);
   metadata.append(time);
-  // Personlig tempo vises i stedet for sangens, uten egen merking.
-  const tempo = shownTempo(parsed.tempo, current());
+  // Eget tempo vises bare i en importert sang uten tempo, uten egen merking (#223).
+  const tempo = shownTempo(parsed.tempo, current(), importedSong(song));
   if (tempo || editing) metadata.append(element('span', tempo ? tempoText(tempo) : 'Uten tempo', 'song-key'));
   if (tempo) metadata.append(options.tempoButton(tempo));
   showChart();

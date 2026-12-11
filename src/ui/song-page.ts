@@ -16,6 +16,7 @@ import {parseChordPro} from '../domain/chordpro.ts';
 import {createEditSession, type EditSession} from '../domain/edit-session.ts';
 import {newSong} from '../domain/original.ts';
 import {shownTempo} from '../domain/song-details.ts';
+import {importedSong} from '../domain/song.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {songStorage} from '../storage/songs.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
@@ -233,7 +234,7 @@ export function startSongPage(
     document.body.classList.toggle('editing-active', Boolean(editing));
     if (resume) reader.style.visibility = 'hidden';
     const parsed = parseChordPro(shown.original, shown.title);
-    tempoPlayer.shown(shown.id, shownTempo(parsed.tempo, personal) ?? 0);
+    tempoPlayer.shown(shown.id, shownTempo(parsed.tempo, personal, importedSong(shown)) ?? 0);
     disposeView();
     editor?.unmount();
     editor?.element.remove();

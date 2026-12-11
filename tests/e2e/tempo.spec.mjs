@@ -306,11 +306,11 @@ test('#214: the tempo value sits inside the middle cell, centred between minus a
   }
 });
 
-test('#215: a personal tempo on an imported song is shown on the song row and in the song view, and never changes the file', async ({
+test('#223 4: a personal tempo on an imported song without tempo is shown on the song row and in the song view, and never changes the file', async ({
   page,
 }) => {
   const imported = {
-    ...song('delt', 'Delt', '{title: Delt}\n{key: D}\n{tempo: 120}\n[D]Ord\n'),
+    ...song('delt', 'Delt', '{title: Delt}\n{key: D}\n[D]Ord\n'),
     origin: {kind: 'external', filename: 'delt.cho', importedAt: '2026-01-01'},
   };
   songs.push(imported);
@@ -325,7 +325,7 @@ test('#215: a personal tempo on an imported song is shown on the song row and in
     pills = page.locator('.song-metadata > span');
   const tempo = async () => (await savedPersonal(page)).find(item => item.songId === 'delt')?.tempo;
   const file = async () => (await savedSongs(page)).find(item => item.id === 'delt').original;
-  await expect(row).toHaveText(['D', '4/4', '120 BPM']);
+  await expect(row).toHaveText(['D', '4/4']);
 
   // Egentilpasning has Tempo after Stemming; the control shows only the personal tempo.
   await library.filter({hasText: 'Delt'}).locator('.row-choice').click();
@@ -363,7 +363,7 @@ test('#215: a personal tempo on an imported song is shown on the song row and in
   await page.locator('#back').click();
   await expect(row).toHaveText(['D', '4/4', '100 BPM']);
 
-  // «Uten tempo» removes the personal tempo, and the song's tempo applies again.
+  // «Uten tempo» removes the personal tempo, and the song has no tempo again.
   await library.filter({hasText: 'Delt'}).locator('.row-choice').click();
   await editSong(page);
   await page.locator('#edit-panel-personal').getByRole('button', {name: 'Tempo', exact: true}).click();
@@ -375,10 +375,58 @@ test('#215: a personal tempo on an imported song is shown on the song row and in
   await expect(value).toHaveText('Uten tempo');
   await expect.poll(tempo).toBe(0);
   await page.keyboard.press('Escape');
-  await expect(pills).toHaveText(['D', 'Uten capo', 'Standard stemming', '4/4', '120 BPM']);
+  await expect(pills).toHaveText(['D', 'Uten capo', 'Standard stemming', '4/4', 'Uten tempo']);
   await page.locator('#back').click();
-  await expect(row).toHaveText(['D', '4/4', '120 BPM']);
+  await expect(row).toHaveText(['D', '4/4']);
   expect(await file()).toBe(imported.original);
+});
+
+test('#223 2, 3: Tempo in Egentilpasning is disabled in own songs and in imported songs with tempo, where the song tempo wins', async ({
+  page,
+}) => {
+  const imported = {
+    ...song('delt', 'Delt', '{title: Delt}\n{key: D}\n{tempo: 120}\n[D]Ord\n'),
+    origin: {kind: 'external', filename: 'delt.cho', importedAt: '2026-01-01'},
+  };
+  songs.push(imported);
+  // Personal tempi set earlier, on an own song with tempo, an own song without, and the imported song.
+  personal.push({songId: 'delt', version: 3, chorus: {}, tempo: 96});
+  personal.push({songId: 'rolig', version: 3, chorus: {}, tempo: 80});
+  personal[0] = {...personal[0], tempo: 90};
+  try {
+    await seed(page);
+  } finally {
+    songs.pop();
+    personal.splice(1);
+    delete personal[0].tempo;
+  }
+  const library = page.locator('#song-list .list-row'),
+    pills = page.locator('.song-metadata > span'),
+    personalTempo = page.locator('#edit-panel-personal').getByRole('button', {name: 'Tempo', exact: true});
+  await expect(library.filter({hasText: 'Delt'}).locator('.row-metadata span')).toHaveText(['D', '4/4', '120 BPM']);
+  await expect(library.filter({hasText: 'Rask'}).locator('.row-metadata span')).toHaveText(withTempo);
+  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4']);
+
+  for (const [title, shown] of [
+    ['Delt', ['D', '4/4', '120 BPM']],
+    ['Rask', withTempo.map(text => text.replace('Stemming: ', ''))],
+    ['Rolig', ['G', '4/4']],
+  ]) {
+    await library.filter({hasText: title}).locator('.row-choice').click();
+    await expect(pills).toHaveText(shown);
+    await editSong(page);
+    // An imported song has only Egentilpasning, without tabs.
+    if (title !== 'Delt') await page.getByRole('tab', {name: 'Egentilpasning', exact: true}).click();
+    await expect(personalTempo).toBeVisible();
+    await expect(personalTempo).toBeDisabled();
+    // Tempo in Filinnhold stays available in own songs.
+    if (title !== 'Delt') {
+      await page.getByRole('tab', {name: 'Filinnhold', exact: true}).click();
+      await expect(page.locator('#edit-panel-file').getByRole('button', {name: 'Tempo', exact: true})).toBeEnabled();
+    }
+    await page.getByRole('button', {name: 'Visning', exact: true}).click();
+    await page.locator('#back').click();
+  }
 });
 
 test('#216: a play button after the tempo pill plays the tempo and toggles to stop; only shown with a tempo', async ({
@@ -478,11 +526,11 @@ test('#216 6: changing the tempo during playback stops it', async ({page}) => {
   await editSong(page);
   await page.getByRole('button', {name: 'Spill av tempo', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Stopp tempo', exact: true})).toBeVisible();
-  await tool(page, 'Tempo', true);
+  await tool(page, 'Tempo');
   const dialog = page.getByRole('dialog', {name: 'Tempo', exact: true});
   await dialog.getByRole('button', {name: 'Øk tempo', exact: true}).click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.song-metadata > :nth-last-child(2)')).toHaveText('1 BPM');
+  await expect(page.locator('.song-metadata > :nth-last-child(2)')).toHaveText('121 BPM');
   await expect(page.getByRole('button', {name: 'Spill av tempo', exact: true})).toBeVisible();
 });
 
