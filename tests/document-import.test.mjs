@@ -7,8 +7,11 @@ import {originalFilename} from '../src/sync/filenames.ts';
 
 // Prøvefilene er laget med Microsoft Word av tests/fixtures/documents/lag-prøvefiler.ps1.
 // Filene som slutter på .word.odt, er lagret av Word som OpenDocument-tekst, ikke av LibreOffice.
+// Unntaket er textedit-etterligning.rtf, som er håndlaget etter TextEdits RTF-oppbygging (se testen for den).
 const fixture = name => new Uint8Array(readFileSync(new URL(`fixtures/documents/${name}`, import.meta.url)));
-const formats = ['docx', 'word.odt'];
+const formats = ['docx', 'word.odt', 'rtf'];
+/** Filnavnet uten endelse er tittelen; .word.odt-filene beholder «.word». */
+const stem = format => (format === 'word.odt' ? '.word' : '');
 const song = (name, bytes = fixture(name)) => createSong(name, bytes, 'band');
 const body = ['C       G/B     Am', 'Over fjellet', 'brenner lyset', '', 'F\tC\tG', '  Og natta    synger'];
 const lines = (...rows) => rows.join('\n') + '\n';
@@ -26,31 +29,31 @@ async function error(name, bytes) {
 }
 
 for (const format of formats) {
-  test(`#191 ${format}: the Title style gives the title tag; paragraphs, line breaks, blank lines and chord spacing are kept`, () => {
+  test(`#191/#192 ${format}: the Title style gives the title tag; paragraphs, line breaks, blank lines and chord spacing are kept`, () => {
     assert.equal(song(`tittel.${format}`).original, lines('{title: Nordlys}', ...body));
   });
 
-  test(`#191 ${format}: a Heading style on the first paragraph with text gives the title tag`, () => {
+  test(`#191/#192 ${format}: a Heading style on the first paragraph with text gives the title tag`, () => {
     assert.equal(song(`overskrift.${format}`).original, lines('{title: Nordlys}', ...body));
   });
 
-  test(`#191 ${format}: without a title style the filename is the title and all the text follows`, () => {
+  test(`#191/#192 ${format}: without a title style the filename is the title and all the text follows`, () => {
     const name = `uten-tittelstil.${format}`;
     assert.equal(song(name).original, lines(`{title: ${name.replace(/\.[^.]+$/, '')}}`, 'Nordlys', ...body));
   });
 
-  test(`#191 ${format}: two columns come in document order, the left column first`, () => {
+  test(`#191/#192 ${format}: two columns come in document order, the left column first`, () => {
     assert.equal(
       song(`spalter.${format}`).original,
-      lines(`{title: spalter${format === 'docx' ? '' : '.word'}}`, 'Venstre 1', 'Venstre 2', 'Høyre 1', 'Høyre 2'),
+      lines(`{title: spalter${stem(format)}}`, 'Venstre 1', 'Venstre 2', 'Høyre 1', 'Høyre 2'),
     );
   });
 
-  test(`#191 ${format}: a table is read column by column`, () => {
+  test(`#191/#192 ${format}: a table is read column by column`, () => {
     assert.equal(
       song(`tabell.${format}`).original,
       lines(
-        `{title: tabell${format === 'docx' ? '' : '.word'}}`,
+        `{title: tabell${stem(format)}}`,
         'Før tabellen',
         'Am      C',
         'Vers en',
@@ -63,53 +66,93 @@ for (const format of formats) {
     );
   });
 
-  test(`#191 ${format}: pictures, text boxes, header, footer, footnotes and comments are left out`, () => {
+  test(`#191/#192 ${format}: pictures, text boxes, header, footer, footnotes and comments are left out`, () => {
     assert.equal(
       song(`utelatt.${format}`).original,
-      lines(`{title: utelatt${format === 'docx' ? '' : '.word'}}`, 'Sangen', 'Første linje', 'Andre linje'),
+      lines(`{title: utelatt${stem(format)}}`, 'Sangen', 'Første linje', 'Andre linje'),
     );
   });
 
-  test(`#191 ${format}: deleted text in tracked changes is left out and inserted text is kept`, () => {
+  test(`#191/#192 ${format}: deleted text in tracked changes is left out and inserted text is kept`, () => {
     // Word lagrer ikke sporede endringer i .odt, men godtar dem; .odt-filen viser bare resultatet.
     assert.equal(
       song(`sporede-endringer.${format}`).original,
-      lines(
-        `{title: sporede-endringer${format === 'docx' ? '' : '.word'}}`,
-        'Sangen',
-        'Ny linje som blir',
-        '',
-        'Innsatt avsnitt',
-      ),
+      lines(`{title: sporede-endringer${stem(format)}}`, 'Sangen', 'Ny linje som blir', '', 'Innsatt avsnitt'),
     );
   });
 
-  test(`#191 ${format}: the song file is named .cho, and no copy goes to Originals`, () => {
+  test(`#191/#192 ${format}: the song file is named .cho, and no copy goes to Originals`, () => {
     const imported = song(`tittel.${format}`);
-    assert.equal(songFilename(imported), `tittel${format === 'docx' ? '' : '.word'}.cho`);
+    assert.equal(songFilename(imported), `tittel${stem(format)}.cho`);
     assert.equal(originalFilename(imported), null);
     assert.equal(imported.source, undefined);
     assert.equal(imported.title, 'Nordlys');
   });
 }
 
-test('#191: an empty, damaged or password protected document gives the unreadable dialog', async () => {
-  for (const name of ['tom.docx', 'tom.word.odt', 'skadet.docx', 'skadet.word.odt', 'passord.docx'])
+test('#191/#192: an empty, damaged or password protected document gives the unreadable dialog', async () => {
+  for (const name of [
+    'tom.docx',
+    'tom.word.odt',
+    'tom.rtf',
+    'skadet.docx',
+    'skadet.word.odt',
+    'skadet.rtf',
+    'passord.docx',
+  ])
     assert.equal(await error(name), `Innholdet i ${name} kunne ikke leses`);
 });
 
-test('#191: a file that is not what its extension says gives the unreadable dialog', async () => {
+test('#191/#192: a file that is not what its extension says gives the unreadable dialog', async () => {
   const cases = [
     ['tekst.docx', new TextEncoder().encode('{t: Tekst}\nOrd\n')],
     ['tekst.odt', new TextEncoder().encode('{t: Tekst}\nOrd\n')],
     ['odt.docx', fixture('tittel.word.odt')],
     ['word.odt', fixture('tittel.docx')],
+    ['tekst.rtf', new TextEncoder().encode('{t: Tekst}\nOrd\n')],
+    ['docx.rtf', fixture('tittel.docx')],
   ];
   for (const [name, bytes] of cases) assert.equal(await error(name, bytes), `Innholdet i ${name} kunne ikke leses`);
 });
 
-test('#191: the extensions are case-insensitive', () => {
+test('#191/#192: the extensions are case-insensitive', () => {
   assert.equal(song('TITTEL.DOCX', fixture('tittel.docx')).title, 'Nordlys');
+  assert.equal(song('TITTEL.RTF', fixture('tittel.rtf')).title, 'Nordlys');
+});
+
+test("#192 rtf: letters outside English come out right, whether stored as \\'xx or \\uN", () => {
+  // Word lagrer æ, ø og å som \'xx i dokumentets tegnsett, č og ő i et sentraleuropeisk og Ω i et gresk skrifttegnsett,
+  // og gitar-emojien som to \uN.
+  assert.equal(
+    song('tegn.rtf').original,
+    lines('{title: Blåbærsyltetøy}', 'Æ Ø Å æ ø å', 'Čeština ő Ω \u{1F3B8}', 'Am      Dm'),
+  );
+});
+
+test('#192 rtf: hidden text and field codes are left out, and the text a field shows is kept', () => {
+  assert.equal(
+    song('skjult-og-felt.rtf').original,
+    lines('{title: skjult-og-felt}', 'Sangen', 'Første linje', 'Andre linje lenke'),
+  );
+});
+
+test('#192 rtf: a file as TextEdit writes it gives paragraphs, line breaks, chord lines and the filename as title', () => {
+  // HÅNDLAGET ETTERLIGNING: TextEdit finnes ikke på Windows. textedit-etterligning.rtf er skrevet for hånd etter
+  // TextEdits kjente Cocoa RTF-oppbygging (\cocoartf-hode, \ansicpg1252, \'xx, \uc0\uN og \ som linjeslutt).
+  // TextEdit har ingen tittelstiler, så filnavnet blir tittel.
+  assert.equal(
+    song('textedit-etterligning.rtf').original,
+    lines(
+      '{title: textedit-etterligning}',
+      'Blåbærsyltetøy',
+      '',
+      'G       D       Em',
+      'Over fjellet',
+      'brenner lyset',
+      'F\tC\tG',
+      'Æ Ø Å ő',
+    ),
+  );
 });
 
 test('#191 odt: deleted text kept in the tracked changes is left out, as LibreOffice stores it', async () => {

@@ -1,7 +1,7 @@
 import type {Song} from '../core/song.ts';
 import {parseChordPro} from './chordpro.ts';
 import {documentFile, readDocument} from './document.ts';
-const acceptedExtensions = '.cho,.chordpro,.chopro,.crd,.pro,.chord,.txt,.docx,.odt';
+const acceptedExtensions = '.cho,.chordpro,.chopro,.crd,.pro,.chord,.txt,.docx,.odt,.rtf';
 export function decodeSong(bytes: Uint8Array): string {
   let original: string;
   try {
@@ -31,8 +31,10 @@ export function withTitle(text: string, filename: string) {
 }
 export function createSong(filename: string, bytes: Uint8Array, songbookId: string): Song {
   if (!importable(filename))
-    throw new Error('Velg en ChordPro-fil (.cho, .chordpro, .chopro, .crd, .pro, .chord), .txt, .docx eller .odt.');
-  // Et Word- eller LibreOffice-dokument blir ren tekst; bare tekstfiler har en kilde som kopieres til Originals.
+    throw new Error(
+      'Velg en ChordPro-fil (.cho, .chordpro, .chopro, .crd, .pro, .chord), .txt, .docx, .odt eller .rtf.',
+    );
+  // Et Word-, LibreOffice- eller RTF-dokument blir ren tekst; bare tekstfiler har en kilde som kopieres til Originals.
   const source = documentFile(filename) ? undefined : decodeSong(bytes),
     original = withTitle(source ?? readDocument(filename, bytes), filename);
   const parsed = parseChordPro(original, filename.replace(/\.[^.]+$/, '') || filename);

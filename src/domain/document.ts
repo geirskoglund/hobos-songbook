@@ -1,7 +1,7 @@
 import {unzipSync} from 'fflate';
 
-/** Word- og LibreOffice-dokumentene importen gjør om til ChordPro (#191). */
-export const documentFile = (filename: string) => /\.(?:docx|odt)$/i.test(filename);
+/** Word-, LibreOffice- og RTF-dokumentene importen gjør om til ChordPro (#191, #192). */
+export const documentFile = (filename: string) => /\.(?:docx|odt|rtf)$/i.test(filename);
 
 interface XmlElement {
   name: string;
@@ -224,13 +224,286 @@ function odtParagraphs(files: Record<string, string>): Paragraph[] {
   return blocks(body);
 }
 
-/**
- * Teksten i et Word- eller LibreOffice-dokument som ChordPro (#191): ett avsnitt per linje i dokumentets
- * rekkefølge, linjeskift inne i avsnitt som nye linjer og høyst én tom linje på rad. Er første avsnitt med
- * tekst formatert som Tittel eller Overskrift, blir det `{title: …}`. Kaster når dokumentet ikke kan leses
- * eller ikke har tekst.
- */
-export function readDocument(filename: string, bytes: Uint8Array): string {
+/** Gruppene i RTF som ikke er sangtekst. Grupper som starter med `\*`, hoppes også over. */
+const rtfSkipped = new Set([
+  'colortbl',
+  'info',
+  'pict',
+  'object',
+  'header',
+  'headerl',
+  'headerr',
+  'headerf',
+  'footer',
+  'footerl',
+  'footerr',
+  'footerf',
+  'footnote',
+  'annotation',
+  'shp',
+  'shprslt',
+  'shppict',
+  'nonshppict',
+  'do',
+  'fldinst',
+  'xe',
+  'tc',
+  'txe',
+  'pntext',
+  'listtext',
+  'falt',
+  'upr',
+  'template',
+  'revtbl',
+  'rsidtbl',
+  'listtable',
+  'listoverridetable',
+  'filetbl',
+  'pgdsctbl',
+  'ftnsep',
+  'ftnsepc',
+  'ftncn',
+  'aftnsep',
+  'aftnsepc',
+  'aftncn',
+  'pnseclvl',
+]);
+/** Tegnene RTF har egne kontrollord for. */
+const rtfCharacters: Record<string, string> = {
+  emdash: '\u2014',
+  endash: '\u2013',
+  emspace: '\u2003',
+  enspace: '\u2002',
+  qmspace: '\u2005',
+  bullet: '\u2022',
+  lquote: '\u2018',
+  rquote: '\u2019',
+  ldblquote: '\u201C',
+  rdblquote: '\u201D',
+};
+/** Tegnsettet til et skrifttegnsett (`\fcharsetN`); 0 og 1 er dokumentets eget. */
+const rtfCharsets: Record<number, number> = {
+  77: 10000,
+  128: 932,
+  129: 949,
+  134: 936,
+  136: 950,
+  161: 1253,
+  162: 1254,
+  163: 1258,
+  177: 1255,
+  178: 1256,
+  186: 1257,
+  204: 1251,
+  222: 874,
+  238: 1250,
+};
+const codepageLabels: Record<number, string> = {
+  10000: 'macintosh',
+  932: 'shift_jis',
+  949: 'euc-kr',
+  936: 'gbk',
+  950: 'big5',
+};
+const decoders = new Map<number, TextDecoder>();
+function codepageDecoder(codepage: number) {
+  let decoder = decoders.get(codepage);
+  if (!decoder) {
+    try {
+      decoder = new TextDecoder(codepageLabels[codepage] ?? `windows-${codepage}`);
+    } catch {
+      decoder = new TextDecoder('windows-1252');
+    }
+    decoders.set(codepage, decoder);
+  }
+  return decoder;
+}
+interface RtfState {
+  /** text: sangtekst; skip: ikke sangtekst; fonts og styles: skrift- og stiltabellen. */
+  mode: 'text' | 'skip' | 'fonts' | 'styles';
+  /** Antall reservetegn etter `\uN`. */
+  uc: number;
+  font: number | undefined;
+  style: number;
+  /** Skjult tekst eller slettet tekst i sporede endringer. */
+  hidden: boolean;
+  table: boolean;
+}
+/** Avsnittene i et RTF-dokument (#192). Tabeller leses kolonne for kolonne, som i #191. */
+function rtfParagraphs(bytes: Uint8Array): Paragraph[] {
+  if (!/^\{\\rtf/.test(String.fromCharCode(...bytes.subarray(0, 5)))) throw new Error('Ikke en RTF-fil');
+  let codepage = 1252,
+    defaultFont: number | undefined;
+  const fonts = new Map<number, number>(),
+    titles = new Set<number>();
+  // Oppføringen i skrift- eller stiltabellen som leses: nummer, tegnsett og navn fram til semikolon.
+  let entry = {number: 0, codepage: 0, kind: 's', name: ''};
+  const result: Paragraph[] = [];
+  let rows: Paragraph[][][] = [],
+    row: Paragraph[][] = [],
+    cell: Paragraph[] = [];
+  let text = '',
+    pending: number[] = [],
+    pendingCodepage = 0,
+    fallback = 0;
+  let state: RtfState = {mode: 'text', uc: 1, font: undefined, style: 0, hidden: false, table: false};
+  const stack: RtfState[] = [];
+  const fontCodepage = () => fonts.get(state.font ?? defaultFont ?? -1) || codepage;
+  const flush = () => {
+    if (pending.length) text += codepageDecoder(pendingCodepage).decode(new Uint8Array(pending));
+    pending = [];
+  };
+  const add = (value: string) => {
+    if (state.mode === 'skip' || (state.mode === 'text' && state.hidden)) return;
+    flush();
+    if (state.mode === 'text') text += value;
+    else entry.name += value;
+  };
+  const addByte = (byte: number) => {
+    if (state.mode !== 'text' || state.hidden) {
+      if (state.mode === 'fonts' || state.mode === 'styles') entry.name += String.fromCharCode(byte);
+      return;
+    }
+    const current = fontCodepage();
+    if (pending.length && current !== pendingCodepage) flush();
+    pendingCodepage = current;
+    pending.push(byte);
+  };
+  const endEntry = () => {
+    if (state.mode === 'fonts') fonts.set(entry.number, entry.codepage);
+    else if (
+      entry.kind === 's' &&
+      entry.name.split(',').some(name => /^(?:title|tittel|heading [1-9]|overskrift [1-9])$/i.test(name.trim()))
+    )
+      titles.add(entry.number);
+    entry = {number: 0, codepage: 0, kind: 's', name: ''};
+  };
+  const flushTable = () => {
+    if (cell.length) row.push(cell);
+    if (row.length) rows.push(row);
+    if (rows.length) result.push(...byColumn(rows));
+    rows = [];
+    row = [];
+    cell = [];
+  };
+  const endParagraph = () => {
+    flush();
+    const paragraph = {text: text.replace(/[\u2028\u2029]/g, '\n'), title: titles.has(state.style)};
+    text = '';
+    if (state.table) cell.push(paragraph);
+    else {
+      flushTable();
+      result.push(paragraph);
+    }
+  };
+  const control = (word: string, parameter: number | undefined) => {
+    if (state.mode === 'fonts' || state.mode === 'styles') {
+      if (state.mode === 'fonts' ? word === 'f' : ['s', 'cs', 'ts', 'ds'].includes(word)) {
+        entry.number = parameter ?? 0;
+        entry.kind = state.mode === 'fonts' ? 's' : word;
+      } else if (word === 'fcharset') entry.codepage = rtfCharsets[parameter ?? 0] ?? 0;
+      else if (word === 'cpg') entry.codepage = parameter ?? 0;
+      else if (rtfSkipped.has(word)) state.mode = 'skip';
+      return;
+    }
+    if (state.mode === 'skip') return;
+    if (rtfSkipped.has(word)) state.mode = 'skip';
+    else if (word === 'fonttbl') state.mode = 'fonts';
+    else if (word === 'stylesheet') state.mode = 'styles';
+    else if (word === 'ansicpg') codepage = parameter ?? codepage;
+    else if (word === 'mac') codepage = 10000;
+    else if (word === 'deff') defaultFont = parameter;
+    else if (word === 'uc') state.uc = parameter ?? 1;
+    else if (word === 'f') state.font = parameter;
+    else if (word === 's') state.style = parameter ?? 0;
+    else if (word === 'v' || word === 'deleted') state.hidden = parameter !== 0;
+    else if (word === 'plain') {
+      state.hidden = false;
+      state.font = undefined;
+    } else if (word === 'pard') {
+      state.style = 0;
+      state.table = false;
+    } else if (word === 'intbl') state.table = true;
+    else if (word === 'par' || word === 'nestcell') endParagraph();
+    else if (word === 'cell') {
+      endParagraph();
+      row.push(cell);
+      cell = [];
+    } else if (word === 'row') {
+      rows.push(row);
+      row = [];
+    } else if (word === 'line') add('\n');
+    else if (word === 'tab') add('\t');
+    // Et spalte- eller sideskift først i avsnittet er bare et nytt sted på siden, ikke en ny linje.
+    else if (word === 'page' || word === 'column') {
+      flush();
+      if (text) add('\n');
+    } else if (word === 'u' && parameter !== undefined) {
+      add(String.fromCharCode(parameter < 0 ? parameter + 65536 : parameter));
+      fallback = state.uc;
+    } else if (rtfCharacters[word]) add(rtfCharacters[word]);
+  };
+  let at = 0;
+  while (at < bytes.length) {
+    const byte = bytes[at++];
+    if (byte === 0x7b) {
+      stack.push(state);
+      state = {...state};
+      fallback = 0;
+      // En gruppe som starter med \*, er en tilvalgt del som hoppes over.
+      if (bytes[at] === 0x5c && bytes[at + 1] === 0x2a) state.mode = 'skip';
+    } else if (byte === 0x7d) {
+      if (!stack.length) throw new Error('Feil i RTF');
+      flush();
+      state = stack.pop()!;
+      fallback = 0;
+    } else if (byte === 0x5c) {
+      const next = bytes[at];
+      if (next === undefined) throw new Error('Ufullstendig RTF');
+      if ((next >= 0x61 && next <= 0x7a) || (next >= 0x41 && next <= 0x5a)) {
+        let end = at;
+        while (end < bytes.length && /[a-zA-Z]/.test(String.fromCharCode(bytes[end]))) end++;
+        const word = String.fromCharCode(...bytes.subarray(at, end));
+        let digits = end;
+        if (bytes[digits] === 0x2d) digits++;
+        while (digits < bytes.length && bytes[digits] >= 0x30 && bytes[digits] <= 0x39) digits++;
+        const number = String.fromCharCode(...bytes.subarray(end, digits));
+        const parameter = /\d/.test(number) ? Number(number) : undefined;
+        at = /\d/.test(number) ? digits : end;
+        if (bytes[at] === 0x20) at++;
+        // \binN står foran N byte med binærdata.
+        if (word === 'bin') at += parameter ?? 0;
+        else if (fallback > 0 && word !== 'u') fallback--;
+        else control(word, parameter);
+      } else if (next === 0x27) {
+        const hex = String.fromCharCode(bytes[at + 1], bytes[at + 2]);
+        at += 3;
+        if (!/^[0-9a-fA-F]{2}$/.test(hex)) throw new Error('Feil i RTF');
+        if (fallback > 0) fallback--;
+        else addByte(parseInt(hex, 16));
+      } else {
+        at++;
+        if (fallback > 0) fallback--;
+        else if (next === 0x5c || next === 0x7b || next === 0x7d) add(String.fromCharCode(next));
+        else if (next === 0x0a || next === 0x0d) control('par', undefined);
+        else if (next === 0x7e) add('\u00A0');
+        else if (next === 0x5f) add('-');
+      }
+    } else if (byte === 0x0a || byte === 0x0d) continue;
+    else if (fallback > 0) fallback--;
+    else if (byte === 0x3b && (state.mode === 'fonts' || state.mode === 'styles')) endEntry();
+    else if (byte === 0x09) add('\t');
+    else if (byte >= 0x80) addByte(byte);
+    else if (byte >= 0x20) add(String.fromCharCode(byte));
+  }
+  if (stack.length) throw new Error('Ufullstendig RTF');
+  endParagraph();
+  flushTable();
+  return result;
+}
+
+/** Avsnittene i et Word- eller LibreOffice-dokument, som er en zip-fil med XML. */
+function zipParagraphs(filename: string, bytes: Uint8Array): Paragraph[] {
   const docx = /\.docx$/i.test(filename);
   const parts = docx
     ? ['word/document.xml', 'word/styles.xml']
@@ -239,7 +512,17 @@ export function readDocument(filename: string, bytes: Uint8Array): string {
   const decoder = new TextDecoder('utf-8', {fatal: true});
   const files = Object.fromEntries(Object.entries(zip).map(([name, data]) => [name, decoder.decode(data)]));
   if (!files[parts[docx ? 0 : 1]]) throw new Error('Mangler dokumentet');
-  const paragraphs = docx ? docxParagraphs(files) : odtParagraphs(files);
+  return docx ? docxParagraphs(files) : odtParagraphs(files);
+}
+
+/**
+ * Teksten i et Word-, LibreOffice- eller RTF-dokument som ChordPro (#191, #192): ett avsnitt per linje i
+ * dokumentets rekkefølge, linjeskift inne i avsnitt som nye linjer og høyst én tom linje på rad. Er første avsnitt
+ * med tekst formatert som Tittel eller Overskrift, blir det `{title: …}`. Kaster når dokumentet ikke kan leses
+ * eller ikke har tekst.
+ */
+export function readDocument(filename: string, bytes: Uint8Array): string {
+  const paragraphs = /\.rtf$/i.test(filename) ? rtfParagraphs(bytes) : zipParagraphs(filename, bytes);
   const first = paragraphs.find(p => p.text.trim());
   if (!first) throw new Error('Dokumentet har ingen tekst');
   const lines: string[] = [];
