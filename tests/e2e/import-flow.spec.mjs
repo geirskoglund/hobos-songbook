@@ -142,7 +142,8 @@ test('offline import errors and cancellation keep the filter; retry returns to t
   await beginImport(page, 'Band');
   await selectFile(page, 'feil.txt', Buffer.from([0xff, 0xfe]));
   await expect(page.locator('#library-status')).toBeVisible();
-  await expect(page.locator('#library-status')).toContainText('UTF-8');
+  await expect(page.locator('#library-status')).toHaveText('Innholdet i feil.txt kunne ikke leses');
+  await expect(page.locator('#library-status')).toHaveAttribute('data-error', 'true');
   await expect(page.locator('#songbook-filter')).toHaveText('Standard');
   expect(await savedSongs(page)).toEqual([]);
   await beginImport(page, 'Band');
@@ -176,4 +177,141 @@ test('offline import errors and cancellation keep the filter; retry returns to t
   await page.reload();
   await expect(page.locator('#songbook-filter')).toHaveText('Band');
   await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
+});
+
+const files = list =>
+  list.map(([name, text]) => ({
+    name,
+    mimeType: 'text/plain',
+    buffer: Buffer.isBuffer(text) ? text : Buffer.from(text),
+  }));
+
+test('#190: several files are imported in order with one dialog per problem, and the upload waits for the end', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await beginImport(page);
+  await page.locator('#song-file').setInputFiles(files([['Kopi.cho', '{t: Første}\nOrd']]));
+  await expect.poll(async () => (await savedSongs(page)).length).toBe(1);
+  await expect.poll(() => Object.keys(manifest(mock).songs).length).toBe(1);
+  await beginImport(page);
+  await page.locator('#song-file').setInputFiles(
+    files([
+      ['Uten tittel.txt', '\uFEFFOrd\r\n'],
+      ['tom.cho', ' \n'],
+      ['Kopi.cho', '{t: Kopi}\nOrd'],
+      ['bilde.png', 'ikke tekst'],
+      ['Kopi.cho', '{t: Kopi igjen}\nOrd'],
+      ['Siste.cho', '{t: Siste}\nOrd'],
+    ]),
+  );
+  const problem = box(page, 'Importer');
+  await expect(problem).toContainText('Innholdet i tom.cho kunne ikke leses');
+  await expect(page.locator('#library-status')).toHaveText('Importerer 2 av 6…');
+  expect(await problem.locator('footer button').allTextContents()).toEqual(['Avslutt', 'Fortsett']);
+  expect(Object.keys(manifest(mock).songs)).toHaveLength(1);
+  await button(problem, 'Fortsett').click();
+  const copy = box(page, 'Importer kopi');
+  await expect(copy).toContainText('Fil Kopi.cho er allerede importert. Vil du importere en kopi?');
+  expect(await copy.locator('footer button').allTextContents()).toEqual(['Avslutt', 'Hopp over', 'Importer']);
+  await expect(copy.locator('footer')).toHaveAttribute('data-count', '3');
+  await button(copy, 'Importer').click();
+  await expect(problem).toContainText('Innholdet i bilde.png kunne ikke leses');
+  await button(problem, 'Fortsett').click();
+  await expect(copy).toBeVisible();
+  await button(copy, 'Hopp over').click();
+  await expect(copy).toBeHidden();
+  await expect(page.locator('#library')).toBeVisible();
+  await expect(page.locator('#songbook-filter')).toHaveText('Standard');
+  await expect
+    .poll(async () => (await savedSongs(page)).map(song => song.title).sort())
+    .toEqual(['Første', 'Kopi', 'Siste', 'Uten tittel']);
+  expect((await savedSongs(page)).find(song => song.title === 'Uten tittel').original).toBe(
+    '\uFEFF{title: Uten tittel}\r\nOrd\r\n',
+  );
+  await expect.poll(() => Object.keys(manifest(mock).songs).length).toBe(4);
+  expect(mock.find('/Songbooks/Standard/Private/Uten tittel.cho').text).toBe('\uFEFF{title: Uten tittel}\r\nOrd\r\n');
+  expect(mock.find('/Songbooks/Standard/Originals/Uten tittel.txt').text).toBe('\uFEFFOrd\r\n');
+  expect(mock.find('/Songbooks/Standard/Private/Kopi (2).cho').text).toBe('{t: Kopi}\nOrd');
+});
+
+test('#190: Avslutt stops the import, keeps the songs already imported, and a too large file is not read', async ({
+  page,
+  context,
+}) => {
+  await dropboxMock(context, {connected: false});
+  await page.goto(url);
+  await expect(page.locator('#add-song')).toBeEnabled();
+  await beginImport(page);
+  await page.locator('#song-file').setInputFiles(
+    files([
+      ['Først.cho', '{t: Først}'],
+      ['Stor.cho', Buffer.alloc(10_000_001, 65)],
+      ['Etter.cho', '{t: Etter}'],
+    ]),
+  );
+  const problem = box(page, 'Importer');
+  await expect(problem).toContainText('Stor.cho er større enn 10 MB');
+  await button(problem, 'Avslutt').click();
+  await expect(problem).toBeHidden();
+  await expect(page.locator('#add-song')).toBeEnabled();
+  expect((await savedSongs(page)).map(song => song.title)).toEqual(['Først']);
+  await beginImport(page);
+  await page.locator('#song-file').setInputFiles(
+    files([
+      ['Først.cho', '{t: Igjen}'],
+      ['Etter.cho', '{t: Etter}'],
+    ]),
+  );
+  const copy = box(page, 'Importer kopi');
+  await expect(copy).toContainText('Fil Først.cho er allerede importert.');
+  await page.keyboard.press('Escape');
+  await expect(copy).toBeHidden();
+  await expect(page.locator('#add-song')).toBeEnabled();
+  expect(await savedSongs(page)).toHaveLength(1);
+  await beginImport(page);
+  await page.locator('#song-file').setInputFiles(files([['Stor.cho', Buffer.alloc(10_000_001, 65)]]));
+  await expect(page.locator('#library-status')).toHaveText('Stor.cho er større enn 10 MB');
+  await expect(page.locator('#library-status')).toHaveAttribute('data-error', 'true');
+  await beginImport(page);
+  await page.locator('#song-file').setInputFiles(files([['Først.cho', '{t: Igjen}']]));
+  const single = box(page, 'Importer kopi');
+  await expect(single).toContainText('Fil Først.cho er allerede importert. Vil du importere en kopi?');
+  expect(await single.locator('footer button').allTextContents()).toEqual(['Avbryt', 'Importer']);
+  await button(single, 'Avbryt').click();
+  expect(await savedSongs(page)).toHaveLength(1);
+});
+
+test('#190: a failed save stops the import with the error and keeps the songs already saved', async ({
+  page,
+  context,
+}) => {
+  await dropboxMock(context, {connected: false});
+  await page.goto(url);
+  await expect(page.locator('#add-song')).toBeEnabled();
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    let songs = 0;
+    IDBObjectStore.prototype.add = function (...args) {
+      const r = add.apply(this, args);
+      if (this.name === 'songs' && ++songs === 2) this.transaction.abort();
+      return r;
+    };
+  });
+  await beginImport(page);
+  await page.locator('#song-file').setInputFiles(
+    files([
+      ['En.cho', '{t: En}'],
+      ['To.cho', '{t: To}'],
+      ['Tre.cho', '{t: Tre}'],
+    ]),
+  );
+  await expect(page.locator('#library-status')).toHaveAttribute('data-error', 'true');
+  await expect(page.locator('#library-status')).toContainText('Kunne ikke lagre sangen.');
+  await expect(page.locator('#add-song')).toBeEnabled();
+  expect((await savedSongs(page)).map(song => song.title)).toEqual(['En']);
 });
