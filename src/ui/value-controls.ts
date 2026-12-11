@@ -266,6 +266,8 @@ function tempoValue(options: {name: string; value: number; change: (value: numbe
   const pad = document.createElement('div');
   pad.className = 'tempo-tap';
   pad.textContent = 'Trykk takten';
+  // Raske trykk skal ikke zoome; noen mobilnettlesere zoomer ved dobbelttrykk tross touch-action.
+  pad.addEventListener('touchend', event => event.preventDefault(), {passive: false});
   let flash = 0;
   const stopValue = onHold(number.focus, () => meter.clear()),
     stopPad = onHold(

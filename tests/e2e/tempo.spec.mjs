@@ -485,3 +485,19 @@ test('#216 6: changing the tempo during playback stops it', async ({page}) => {
   await expect(page.locator('.song-metadata > :nth-last-child(2)')).toHaveText('1 BPM');
   await expect(page.getByRole('button', {name: 'Spill av tempo', exact: true})).toBeVisible();
 });
+
+test('#216 14: fast taps on Trykk takten do not let the phone zoom', async ({page}) => {
+  await seed(page);
+  await page.locator('#song-list .list-row').filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await tool(page, 'Tempo');
+  const pad = page.getByRole('dialog', {name: 'Tempo', exact: true}).getByText('Trykk takten', {exact: true});
+  await expect(pad).toBeVisible();
+  // Mobile browsers zoom on a fast second tap unless the touch's default action is cancelled.
+  const zoomAllowed = await pad.evaluate(node => {
+    const touch = new Touch({identifier: 1, target: node, clientX: 10, clientY: 10});
+    return node.dispatchEvent(
+      new TouchEvent('touchend', {bubbles: true, cancelable: true, touches: [], changedTouches: [touch]}),
+    );
+  });
+  expect(zoomAllowed).toBe(false);
+});
