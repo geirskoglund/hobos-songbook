@@ -76,11 +76,9 @@ Ekstern arbeidskopimarkering og separat fileksport leveres i #21; privat Dropbox
 - **[B]** Appen endrer aldri en delt kilde; kildesynken er lesende. Synk overskriver ikke upubliserte arbeidskopier.
 - **[B]** Dersom originalen er endret etter opprettelse av arbeidskopien, varsles konflikt med sammenligning av opprinnelig kilde, oppdatert kilde og arbeidskopi. Ingen versjon overskrives automatisk. Brukeren bestemmer og kan utsette håndtering.
 
-### Refreng og eldre markører
+### Refreng
 
 - **[B]** Første `{soc}…{eoc}` viser hele teksten med overskriften «Refreng» og kan ikke foldes. Senere `{chorus}`-henvisninger har samme overskrift og åpnes/lukkes individuelt ved direkte trykk. Personlig tilstand lagres per forekomst og gjenopprettes ved neste åpning; nye gjentakelser starter sammenfoldet. Ingen separat kort/utvidet-innstilling. Originalfilen endres ikke.
-- **[B]** Import foreslår `[Solo]`/`[Fele]` som `{comment: Solo}`/`{comment: Fele}`. Gjentatt `[Ref]` foreslås som `{chorus}` bare når et tidligere refreng er definert, ellers som `{comment: Refreng}`. Eldre markører skal ikke automatisk tolkes som akkorder bare fordi de bruker klammer.
-- **[TEKNISK]** Parser, konverteringsregler og håndtering av tvetydighet klargjøres ved senere implementering. Automatisk bulkbehandling følger #33 uten godkjenning per fil; manuell etterredigering bruker eksisterende editor.
 
 ## 4. Sangvisning, personlige notater og capo
 
@@ -102,14 +100,12 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 - **[B]** `{key: ...}` er faktisk toneart, uavhengig av personlig capo. I sangvisningen vises verdien alene i en diskret pille uten ledetekst. En egen pille ved siden av viser for eksempel «Capo 7: Am». Capo skrives ikke i felles sangfil. Faktisk toneart og personlig capo-/grepstoneart er synlige samtidig, også på setlisteraden, slik at musikere kan kommunisere riktig toneart.
 - **[B]** Personlig capo bestemmer visningen av både tekstakkorder og akkordskjema, samt innskriving av akkorder og begge skjemakildene. Det finnes ikke et separat akkordvisningsvalg. Dette endrer ikke originalakkorder eller sangens toneart.
 - **[B]** Nye filer tolkes som faktiske akkorder som standard. Eldre filer med noterte capo-grep må konverteres/tolkes eksplisitt; de antas ikke automatisk å være faktiske akkorder. Originalen omskrives aldri uten bevisst godkjenning.
-- **[B]** Import må forstå kombinasjoner som `key: D`, `capo: 2`, `relative key: C`: D er faktisk toneart, C grepene ved capo 2. Forslag kan normaliseres til faktiske akkorder med kontroll/godkjenning før lagring. Ulike eldre notasjoner må kartlegges.
-- **[B]** Eldre akkordlinjer uten klammer, taktstreker `|` og rene akkordskjemaer hjelpes over til standard ChordPro. `{start_of_grid}`/`{end_of_grid}` brukes for rene skjemaer med taktstreker, repetisjon og transponering. Skjemaer er fullverdige sanger uten krav om å flette akkorder inn i tekst. Originalakkorder normaliseres til faktiske akkorder; personlig capo påvirker bare visningen.
-- **[B]** Arbeidsflyten er åpne/importere eldre fil → forslag → kontroll/redigering → godkjenning → lagring. Appen bistår med opprydding; den krever ikke at filene ryddes manuelt først.
+- **[B]** `{start_of_grid}`/`{end_of_grid}` brukes for rene skjemaer med taktstreker, repetisjon og transponering. Skjemaer er fullverdige sanger uten krav om å flette akkorder inn i tekst. Originalakkorder normaliseres til faktiske akkorder; personlig capo påvirker bare visningen.
+- **[B]** Arbeidsflyten er åpne eldre fil → forslag → kontroll/redigering → godkjenning → lagring. Appen bistår med opprydding; den krever ikke at filene ryddes manuelt først.
 - **[B]** Alternativ gitarstemming og capo er personlige innstillinger per sang. Stemming er tekst og endrer ikke grep automatisk. Verdiene huskes per sang, også på tvers av setlister, og endres bare i «Rediger», aldri direkte i fremføringsvisningen eller på setlisteraden. Manglende toneart/akkorder skal ikke gi oppdiktet grepstoneart eller hindre øvrige tilpasninger.
 - **[B]** Capo velges med minus og pluss rundt et rent tall, uten tekstfelt. Bare heltall fra 0 til 11 er lovlige; knappene deaktiveres ved grensene uten å gå rundt. Treffområdene er minst 44 px; piltaster og Home/End gir tastaturalternativ. Capo 0 er standard, heter «Uten capo» i redigering og skjules under fremføring. Stemming uten avvik heter «Standard stemming».
 - **[B]** Pillene viser toneart, takt, capo og stemming i denne rekkefølgen. Pillene er beskyttet i begge modi; verdiene redigeres via verktøylinjen. Takt leses som fritekst fra originalens første `{time: ...}`, også «Valsetakt» og «4/4 Trainbeat», og vises i begge modi med 4/4 som standard; det er ikke personlige data.
 - **[B]** Lokal endring mellom angitte tonearter via Toneart-verktøyet transponerer inline-akkorder, alle felles grid og personlig skjema samlet én gang, med uendret capo/stemming. Ingen separat transponeringsknapp eller automatisk toneartsgjetting. Fremtidig ekstern filoppdatering skal ikke automatisk transponere personlig skjema eller spørre om dette; manuell korrigering aksepteres. Dette er en annen funksjon enn capo. Direkte råtekstendring av key-taggen er bokstavelig kilderedigering og utløser ingen ekstra transponering.
-- **[TEKNISK]** Konkrete parseregler for eldre akkordlinjer/taktstreker/capo-grep og sikre usikkerhetstilfeller gjenstår til senere implementering.
 
 ### Felles og personlig akkordskjema
 
@@ -177,7 +173,7 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 - **[B]** Egen redigeringsmodus viser legg til/fjern/flytt-kontroller. Vanlig bruk/fremføring skjuler dem for å hindre utilsiktede endringer. Ingen separat «Konsertmodus» i v1: manuell synk og eksplisitte redigeringsmodi gir vernet.
 - **[B]** Hele setlisten slettes fra oversikten etter eksplisitt bekreftelse, aldri med sletting av refererte sanger.
 - **[B]** Pauser og påminnelser flyttes som sanger.
-- **[B]** Oversikten har nyeste setliste først og tillater manuell omorganisering. Automatisk gjenåpning av sist brukte setliste er ikke prioritert/krevd i v1; brukeren velger fra oversikten.
+- **[B]** Oversikten har nyeste setliste først. Automatisk gjenåpning av sist brukte setliste er ikke prioritert/krevd i v1; brukeren velger fra oversikten.
 
 ### Publisering
 
