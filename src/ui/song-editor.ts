@@ -40,6 +40,7 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
         close: () => void;
         dirty: () => boolean;
         discard?: () => void;
+        settle?: () => void;
       }
     | undefined;
   const toolbar = createEditorToolbar(run, {file: !importedSong(session.song)});
@@ -405,6 +406,8 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
       paintTools();
     },
     dirty: () => Boolean(popup?.dirty()),
+    /** Brukeren går ut av sangen eller redigeringen: en løpende tempomåling lagres. */
+    settle: () => popup?.settle?.(),
     markSaved: paintTools,
     openGrid,
     selection: () => highlighter?.selection(),

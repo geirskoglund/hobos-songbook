@@ -44,6 +44,7 @@ export function valueControl(options: {
   };
   let focus: HTMLElement,
     finish = () => true,
+    settle = () => {},
     stop = () => {};
   if (options.tempo) {
     const tempo = tempoValue({
@@ -59,6 +60,7 @@ export function valueControl(options: {
       tempo.close();
       return true;
     };
+    settle = tempo.close;
     stop = tempo.stop;
   } else if (options.numeric) {
     const number = numericValue({
@@ -136,6 +138,8 @@ export function valueControl(options: {
   return {
     close,
     discard: () => lifecycle.close(),
+    /** Brukeren går ut: en løpende tempomåling lagres som ved lukking. */
+    settle: () => settle(),
     dirty: () => invalid || pending(),
   };
 }

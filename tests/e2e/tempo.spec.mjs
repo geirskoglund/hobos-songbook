@@ -161,3 +161,44 @@ test('#214: Tempo in Filinnhold: tap a tempo, adjust with plus, see it on the so
   await page.locator('#back').click();
   await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4']);
 });
+
+test('#214 7: leaving the song or Rediger during a measurement saves it like closing the control, without asking', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await seed(page);
+  const library = page.locator('#song-list .list-row');
+  const saved = async () => (await savedSongs(page)).find(item => item.id === 'rolig').original;
+  const pad = page.getByText('Trykk takten', {exact: true});
+  const measure = async () => {
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 60_000);
+    for (const i of [0, 1]) {
+      if (i) await page.clock.runFor(500);
+      await pad.hover();
+      await page.mouse.down();
+      await page.mouse.up();
+    }
+    await expect(page.getByRole('spinbutton', {name: 'Tempo', exact: true})).toHaveText('120 BPM');
+  };
+  // The user leaves while the control is still open, within 2 seconds of the last tap.
+  await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await tool(page, 'Tempo');
+  await measure();
+  await page.locator('#back').evaluate(button => button.click());
+  await page.clock.resume();
+  await expect(page.locator('#library')).toBeVisible();
+  await expect(page.getByRole('dialog', {name: 'Ulagrede endringer'})).toHaveCount(0);
+  await expect.poll(saved).toBe('{tempo: 120}\n' + songs[1].original);
+
+  // Visning during a measurement saves it too.
+  await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
+  await tool(page, 'Tempo');
+  await page.getByRole('button', {name: 'Øk tempo', exact: true}).click();
+  await expect.poll(saved).toBe('{tempo: 121}\n' + songs[1].original);
+  await measure();
+  await page.locator('#edit-song').evaluate(button => button.click());
+  await page.clock.resume();
+  await expect(page.locator('.edit-toolbar')).toHaveCount(0);
+  await expect(page.getByRole('dialog', {name: 'Ulagrede endringer'})).toHaveCount(0);
+  await expect.poll(saved).toBe('{tempo: 120}\n' + songs[1].original);
+});
