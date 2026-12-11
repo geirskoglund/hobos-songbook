@@ -176,10 +176,19 @@ test('tempo is read from the first tempo tag: a whole number from 0 to 1200, whe
   assert.equal(tempo('{tempo: 0}\n{tempo: 140}'), null);
 });
 
-test('a valid first tempo tag is not shown in the song text; other tempo tags are shown as before', () => {
+test('no tempo tag is shown in the song text, whether it gives a tempo or not', () => {
   const texts = original =>
     parseChordPro(original, 'T').blocks.map(block => block.text ?? block.segments?.map(s => s.text).join(''));
   assert.deepEqual(texts('{tempo: 120}\nOrd'), ['Ord']);
-  assert.deepEqual(texts('{tempo: rask}\nOrd'), ['{tempo: rask}', 'Ord']);
-  assert.deepEqual(texts('{tempo: 120}\nOrd\n{tempo: 140}'), ['Ord', '{tempo: 140}']);
+  assert.deepEqual(texts('{tempo: 0}\nOrd'), ['Ord']);
+  assert.deepEqual(texts('{tempo: rask}\nOrd'), ['Ord']);
+  assert.deepEqual(texts('{tempo}\nOrd'), ['Ord']);
+  assert.deepEqual(texts('{tempo: 120}\nOrd\n{tempo: 140}\n{tempo: rask}'), ['Ord']);
+  const grid = parseChordPro('{start_of_grid}\n{tempo: 140}\n| C |\n{end_of_grid}', 'T').blocks[0];
+  assert.deepEqual(
+    grid.rows.filter(row => row.kind === 'unknown'),
+    [],
+  );
+  const original = '{tempo: rask}\n{tempo: 140}\nOrd';
+  assert.equal(parseChordPro(original, 'T').tempo, null);
 });

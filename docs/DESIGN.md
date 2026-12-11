@@ -240,7 +240,7 @@ Dialoger bruker én gjenbrukbar ramme/livssyklus og integrert footer med 1, 2 el
 
 - Fremføring prioriterer lesbarhet og nødvendig informasjon uten å åpne notater/menyer. Manuell scroll, ingen autoscroll. Ingen unødig lys/støy eller preg av gammeldags administrasjon.
 - Fast mørkt Organisk-tema i v1, uavhengig av OS. Personlig skriftstørrelse huskes på tvers av sanger. Wake Lock der støttet, med brukerinnstilling og ærlig håndtering av plattformbegrensninger. Ingen ekstra fullskjermkontroll kreves.
-- Biblioteket er én alfabetisk liste med husket sangbokfilter. Rader viser tittel, faktisk toneart, takt og personlige avvik for capo/grep og stemming. Ingen søk/bokstavgrupper i v1.
+- Biblioteket er én alfabetisk liste med husket sangbokfilter. Radene viser tittel med metadata som beskrevet for startsiden Sanger. Ingen søk/bokstavgrupper i v1.
 - Personlige notater/markeringer er synlige under spilling, endres i den felles redigeringsmodusen og skrives i énlinjefelt; visningen kan bryte lange notater etter bredden. Selektive gule tekstspenn/hele linjer støttes; ingen ekstra vertikal strek eller frihånd.
 - **Vedtatt retning, tatt i bruk:** notater mot høyre side når plassen tillater det, også i overlegg med halvgjennomsiktig bakgrunn slik at underliggende tekst kan skimtes. Den implementerte betjeningen står under «Sangredigering og personlige tilpasninger». Fysisk lesbarhet og bruk med skjermtastatur gjenstår å verifisere, uten generelt overlappsforbud.
 - Faktisk toneart, capo og grep er samtidig synlige, også i den senere sangraden inne i en setliste. Stemming vises som tekst, på raden bare ved avvik fra standard. Capo endres i «Rediger» og bestemmer akkordvisningen.

@@ -125,12 +125,12 @@ export function parseChordPro(original: string, fallbackTitle: string): ParsedSo
           }
           break;
         case 'tempo': {
-          // Bare første tagg teller, og 0 er ingen tempo. Gyldig første tagg vises ikke i sangteksten;
-          // ugyldige og senere tagger vises som før.
-          const read = !tempoSeen && /^\s*\d+\s*$/.test(value) && Number(value) <= 1200;
-          if (!tempoSeen) song.tempo = read && Number(value) > 0 ? Number(value) : null;
+          // Bare første tagg teller. En ugyldig tagg er som 0: ingen tempo. Ingen tempotagg vises i sangteksten.
+          if (!tempoSeen) {
+            const valid = /^\s*\d+\s*$/.test(value) && Number(value) <= 1200;
+            song.tempo = valid && Number(value) > 0 ? Number(value) : null;
+          }
           tempoSeen = true;
-          if (!read) emitInstruction({kind: 'unknown', text: line, sourceLine: index});
           break;
         }
         case 'comment':
