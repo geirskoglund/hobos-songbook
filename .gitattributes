@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Prøvefilene for RTF-importen lagres byte for byte slik Word skrev dem (#192).
+tests/fixtures/documents/*.rtf -text

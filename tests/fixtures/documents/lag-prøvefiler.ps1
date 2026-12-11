@@ -1,5 +1,6 @@
-﻿# Lager prøvefilene for importen av Word- og LibreOffice-filer (#191) med Microsoft Word via COM.
+﻿# Lager prøvefilene for importen av Word-, LibreOffice- og RTF-filer (#191, #192) med Microsoft Word via COM.
 # .odt-filene er lagret av Word som OpenDocument-tekst, ikke av LibreOffice; derfor «word» i navnet.
+# .rtf-filene er lagret av Word. textedit-etterligning.rtf er håndlaget og lages ikke her.
 # Kjør: powershell -ExecutionPolicy Bypass -File tests/fixtures/documents/lag-prøvefiler.ps1
 $ErrorActionPreference = 'Stop'
 $dir = $PSScriptRoot
@@ -29,6 +30,11 @@ function Set-Style($doc, $index, $style) {
 function Save-Both($doc, $name) {
   $doc.SaveAs2([string](Join-Path $dir "$name.docx"), [int]16)
   $doc.SaveAs2([string](Join-Path $dir "$name.word.odt"), [int]23)
+  $doc.SaveAs2([string](Join-Path $dir "$name.rtf"), [int]6)
+  $doc.Close(0)
+}
+function Save-Rtf($doc, $name) {
+  $doc.SaveAs2([string](Join-Path $dir "$name.rtf"), [int]6)
   $doc.Close(0)
 }
 try {
@@ -95,6 +101,29 @@ try {
   $doc.Content.InsertAfter("`rInnsatt avsnitt")
   Save-Both $doc 'sporede-endringer'
 
+  # Tegn utenfor engelsk: æ, ø og å lagres som \'xx, tegn utenfor tegnsettet (č, ő, Ω, gitar-emoji) som \uN.
+  $doc = $word.Documents.Add()
+  $guitar = [char]::ConvertFromUtf32(0x1F3B8)
+  Write-Paragraphs $doc @('Blåbærsyltetøy', 'Æ Ø Å æ ø å', "Čeština ő Ω $guitar", 'Am      Dm')
+  Set-Style $doc 1 -63
+  Save-Rtf $doc 'tegn'
+
+  # Skjult tekst og felt: den skjulte teksten og feltkoden tas ikke med, feltets viste tekst tas med.
+  $doc = $word.Documents.Add()
+  Write-Paragraphs $doc @('Sangen', 'Første linje', 'Andre linje')
+  $line = $doc.Paragraphs.Item(2).Range
+  $line.MoveEnd(1, -1) | Out-Null
+  $line.Collapse(0)
+  $line.InsertAfter(' skjult')
+  $line.Font.Hidden = 1
+  $link = $doc.Paragraphs.Item(3).Range
+  $link.MoveEnd(1, -1) | Out-Null
+  $link.Collapse(0)
+  $link.InsertAfter(' ')
+  $link.Collapse(0)
+  $doc.Hyperlinks.Add($link, 'https://example.com/', [Type]::Missing, [Type]::Missing, 'lenke') | Out-Null
+  Save-Rtf $doc 'skjult-og-felt'
+
   # Passordbeskyttet.
   $doc = $word.Documents.Add()
   Write-Paragraphs $doc @('Hemmelig')
@@ -106,12 +135,13 @@ try {
   $doc = $word.Documents.Add()
   $doc.SaveAs2([string](Join-Path $dir 'tom.docx'), [int]16)
   $doc.SaveAs2([string](Join-Path $dir 'tom.word.odt'), [int]23)
+  $doc.SaveAs2([string](Join-Path $dir 'tom.rtf'), [int]6)
   $doc.Close(0)
 } finally {
   $word.Quit()
 }
 # Skadet: de første 2000 bytene av en ekte fil.
-foreach ($name in 'tittel.docx', 'tittel.word.odt') {
+foreach ($name in 'tittel.docx', 'tittel.word.odt', 'tittel.rtf') {
   $bytes = [IO.File]::ReadAllBytes((Join-Path $dir $name))
   [IO.File]::WriteAllBytes((Join-Path $dir ('skadet' + $name.Substring(6))), $bytes[0..1999])
 }
