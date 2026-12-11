@@ -967,7 +967,7 @@ body:has(#update-notice:not([hidden])) {
   font-size: 17px;
 }
 .tempo-control .numeric-value {
-  grid-template-columns: 44px 120px 44px;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
 }
 .tempo-control .numeric-value [role='spinbutton'],
 .tempo-tap {
