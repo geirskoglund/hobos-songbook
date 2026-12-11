@@ -85,7 +85,8 @@ export function changeEntry(entry: unknown): RemoteEntry {
     kind = tag(entry),
     id = field(entry, 'id'),
     rev = field(entry, 'rev'),
-    size = field(entry, 'size');
+    size = field(entry, 'size'),
+    hash = field(entry, 'content_hash');
   if (typeof path !== 'string' || !path.startsWith('/')) throw invalid();
   if (kind === 'deleted') return {path, deleted: true};
   if ((kind !== 'file' && kind !== 'folder') || typeof id !== 'string' || !id) throw invalid();
@@ -93,7 +94,14 @@ export function changeEntry(entry: unknown): RemoteEntry {
   if (typeof rev !== 'string' || !rev) throw invalid();
   if (size !== undefined && (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0))
     throw new SyncFailure({code: failureCodes.response, stage: 'dropbox.list'}, 'Ugyldig filstørrelse.');
-  return {id, path, folder: false, rev, ...(size !== undefined ? {size} : {})};
+  return {
+    id,
+    path,
+    folder: false,
+    rev,
+    ...(size !== undefined ? {size} : {}),
+    ...(typeof hash === 'string' && hash ? {hash} : {}),
+  };
 }
 
 /** Svaret fra files/move_batch_v2 (launch) eller files/move_batch/check_v2. */
@@ -112,6 +120,7 @@ export function moveReply(value: unknown, launch: boolean): MoveReply {
           metaKind = tag(meta),
           id = field(meta, 'id'),
           rev = field(meta, 'rev'),
+          hash = field(meta, 'content_hash'),
           path = displayPath(meta);
         if (
           (metaKind !== 'file' && metaKind !== 'folder') ||
@@ -129,6 +138,7 @@ export function moveReply(value: unknown, launch: boolean): MoveReply {
             id,
             path: typeof path === 'string' ? path : '',
             ...(typeof rev === 'string' && rev ? {rev} : {}),
+            ...(metaKind === 'file' && typeof hash === 'string' && hash ? {hash} : {}),
             ...(metaKind === 'folder' ? {folder: true} : {}),
           },
         };

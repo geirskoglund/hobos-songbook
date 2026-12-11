@@ -33,8 +33,8 @@ type Hooks = {
   freshList: RemoteFiles['list'];
   find(path: string): RemoteEntry | undefined;
   removed(entry: DeleteEntry): void;
-  /** `rev` only from Dropbox's own answer to the move, never from a later lookup. */
-  moved(entry: MoveEntry, value: {id: string; path: string; rev?: string}): void;
+  /** `rev` and `hash` only from Dropbox's own answer to the move, never from a later lookup. */
+  moved(entry: MoveEntry, value: {id: string; path: string; rev?: string; hash?: string}): void;
 };
 const parentPath = (path: string) => path.slice(0, path.lastIndexOf('/'));
 class MissingCreatedFolder extends Error {}
@@ -539,6 +539,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           id: move.fileId,
           path,
           ...('value' in result && result.value.rev ? {rev: result.value.rev} : {}),
+          ...('value' in result && result.value.hash ? {hash: result.value.hash} : {}),
         });
         if (pathKey(path) !== pathKey(move.to))
           failure = {failure: {code: failureCodes.changed, stage: stage(job.kind)}};

@@ -131,7 +131,11 @@ test('dropbox reply: move replies accept known variants and reject unknown tags'
     {
       '.tag': 'complete',
       entries: [
-        {'.tag': 'success', success: {'.tag': 'file', id: 'id:1', rev: 'r', path_display: '/B.cho', size: 1}},
+        {
+          '.tag': 'success',
+          success: {'.tag': 'file', id: 'id:1', rev: 'r', path_display: '/B.cho', size: 1, content_hash: 'h'},
+        },
+        {'.tag': 'success', success: {'.tag': 'file', id: 'id:3', rev: 's', path_display: '/C.cho', size: 1}},
         {'.tag': 'success', success: {'.tag': 'folder', id: 'id:2', path_lower: '/f', name: 'F'}},
         {
           '.tag': 'failure',
@@ -142,12 +146,14 @@ test('dropbox reply: move replies accept known variants and reject unknown tags'
     },
     true,
   );
-  assert.deepEqual(reply.entries[0], {value: {id: 'id:1', path: '/B.cho', rev: 'r'}});
-  assert.deepEqual(reply.entries[1], {value: {id: 'id:2', path: '/F', folder: true}});
-  assert.equal(reply.entries[2].collision, true);
-  assert.equal(reply.entries[2].failure.code, failureCodes.changed);
+  // The answer's content_hash shows that a moved file kept its content (#158); without one there is none.
+  assert.deepEqual(reply.entries[0], {value: {id: 'id:1', path: '/B.cho', rev: 'r', hash: 'h'}});
+  assert.deepEqual(reply.entries[1], {value: {id: 'id:3', path: '/C.cho', rev: 's'}});
+  assert.deepEqual(reply.entries[2], {value: {id: 'id:2', path: '/F', folder: true}});
+  assert.equal(reply.entries[3].collision, true);
+  assert.equal(reply.entries[3].failure.code, failureCodes.changed);
   // An unknown failure reason is still a failure for that entry.
-  assert.deepEqual(reply.entries[3], {failure: {code: failureCodes.request, stage: 'dropbox.move-batch', status: 200}});
+  assert.deepEqual(reply.entries[4], {failure: {code: failureCodes.request, stage: 'dropbox.move-batch', status: 200}});
 
   for (const value of [
     null,

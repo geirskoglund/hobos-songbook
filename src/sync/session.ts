@@ -60,8 +60,13 @@ export class SyncSession {
   indexFresh = false;
   /** Files read when they were found in this run, by file ID, so the plan reads each file once (#176). */
   found = new Map<string, FileValue>();
-  /** The rev Dropbox's own answer to a move gave each file this run, by file ID (#178). */
-  movedRevs = new Map<string, string>();
+  /**
+   * The rev and content_hash Dropbox's own answer to a move gave each file this run, by file ID (#178,
+   * #158).
+   */
+  moved = new Map<string, {rev: string; hash?: string}>();
+  /** The folders this run moved, where they lie now: the files in them have new revs no answer gave (#158). */
+  movedFolders: string[] = [];
   snapshot!: SyncSnapshot;
   state!: SyncState;
   generation = 0;
@@ -147,7 +152,8 @@ export class SyncSession {
     this.answering = new Set();
     this.indexFresh = false;
     this.found = new Map();
-    this.movedRevs = new Map();
+    this.moved = new Map();
+    this.movedFolders = [];
     this.interruption = undefined;
     this.snapshot = await storage.snapshot(accountId);
     this.state = this.snapshot.state;
@@ -179,7 +185,7 @@ export class SyncSession {
         if (entry.link && kind) {
           const link = {...entry.link, fileId: value.id, path: value.path},
             reservations = kind.reservations(state);
-          if (value.rev) this.movedRevs.set(value.id, value.rev);
+          if (value.rev) this.moved.set(value.id, {rev: value.rev, ...(value.hash ? {hash: value.hash} : {})});
           if (reservations[link.id]) reservations[link.id] = kind.plan.reserve(link);
           if (entry.publication) {
             (state.movedPublications ??= {})[kind.itemKey(link.id)] = link;
@@ -190,6 +196,7 @@ export class SyncSession {
             if (value.rev && known?.rev === entry.publication.rev) known.rev = value.rev;
           } else ((state[kind.movedField] ??= {}) as Record<string, FileLink>)[link.id] = link;
         }
+        if (entry.folder) this.movedFolders.push(value.path);
         if (entry.book) {
           const book = {...entry.book, folderId: value.id, path: value.path};
           state.folders[book.id] = book;

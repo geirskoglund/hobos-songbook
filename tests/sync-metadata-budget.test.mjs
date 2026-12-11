@@ -23,34 +23,30 @@ function library(n) {
   return f;
 }
 for (const n of [1, 100])
-  test(
-    `metadata budget: transferring ${n} files uses phase snapshots, not per-file metadata`,
-    {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-    async () => {
-      const f = library(n);
-      await run(f);
-      const before = f.data.state.manifest.songs,
-        start = f.calls.length;
-      f.change(d => {
-        for (const s of d.songs) s.songbookId = 'target';
-        d.songbooks = d.songbooks.filter(b => b.id !== 'standard');
-        d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
-      });
-      await run(f, false);
-      const calls = f.calls.slice(start);
-      assert.equal(calls.filter(c => c[0] === 'metadata').length, 0);
-      assert.ok(calls.filter(c => c[0] === 'changes').length <= 12);
-      assert.deepEqual(
-        calls.filter(c => c[0] === 'moveBatch').map(c => c[1]),
-        [n, 1],
-      );
-      for (const [id, link] of Object.entries(f.data.state.manifest.songs)) {
-        assert.equal(link.fileId, before[id].fileId);
-        assert.equal(link.songbookId, 'target');
-      }
-      assert.equal(f.data.state.pending, false);
-    },
-  );
+  test(`metadata budget: transferring ${n} files uses phase snapshots, not per-file metadata`, async () => {
+    const f = library(n);
+    await run(f);
+    const before = f.data.state.manifest.songs,
+      start = f.calls.length;
+    f.change(d => {
+      for (const s of d.songs) s.songbookId = 'target';
+      d.songbooks = d.songbooks.filter(b => b.id !== 'standard');
+      d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
+    });
+    await run(f, false);
+    const calls = f.calls.slice(start);
+    assert.equal(calls.filter(c => c[0] === 'metadata').length, 0);
+    assert.ok(calls.filter(c => c[0] === 'changes').length <= 12);
+    assert.deepEqual(
+      calls.filter(c => c[0] === 'moveBatch').map(c => c[1]),
+      [n, 1],
+    );
+    for (const [id, link] of Object.entries(f.data.state.manifest.songs)) {
+      assert.equal(link.fileId, before[id].fileId);
+      assert.equal(link.songbookId, 'target');
+    }
+    assert.equal(f.data.state.pending, false);
+  });
 test('metadata budget: 100 personal deletions use aggregate metadata and one batch', async () => {
   const f = library(100);
   await run(f);
@@ -103,51 +99,43 @@ test('completed archives can be renamed externally without being restored or del
   assert.equal(f.entries.has(book.archive.path.toLowerCase()), false);
   assert.equal(f.data.state.pending, false);
 });
-test(
-  'manual sync of changes confined to a completed archive only advances the metadata cursor',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const f = library(1);
-    await run(f);
-    f.change(d => {
-      d.songs[0].songbookId = 'target';
-      d.songbooks = d.songbooks.filter(b => b.id !== 'standard');
-      d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
-    });
-    await run(f);
-    const path = f.data.state.manifest.books.standard.archive.path;
-    await f.files.write(path + '/Originals/extra.txt', 'archived user file', null);
-    const start = f.calls.length;
-    await run(f);
-    assert.deepEqual(f.calls.slice(start), [['changes']]);
-    assert.equal(f.data.state.pending, false);
-    assert.ok(f.entries.has((path + '/Originals/extra.txt').toLowerCase()));
-  },
-);
-test(
-  'archive folder commit preserves unknown children arriving after its metadata preflight',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const f = library(1);
-    await run(f);
-    const move = f.files.moveBatch;
-    let late;
-    f.files.moveBatch = async entries => {
-      if (entries.some(e => e.archive))
-        late = await f.files.write('/Songbooks/Standard/Originals/late.txt', 'late content', null);
-      return move(entries);
-    };
-    f.change(d => {
-      d.songs[0].songbookId = 'target';
-      d.songbooks = d.songbooks.filter(b => b.id !== 'standard');
-      d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
-    });
-    await run(f, false);
-    const path = f.data.state.manifest.books.standard.archive.path;
-    assert.equal(f.entries.get((path + '/Originals/late.txt').toLowerCase()).id, late.id);
-    assert.equal(f.data.state.pending, false);
-  },
-);
+test('manual sync of changes confined to a completed archive only advances the metadata cursor', async () => {
+  const f = library(1);
+  await run(f);
+  f.change(d => {
+    d.songs[0].songbookId = 'target';
+    d.songbooks = d.songbooks.filter(b => b.id !== 'standard');
+    d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
+  });
+  await run(f);
+  const path = f.data.state.manifest.books.standard.archive.path;
+  await f.files.write(path + '/Originals/extra.txt', 'archived user file', null);
+  const start = f.calls.length;
+  await run(f);
+  assert.deepEqual(f.calls.slice(start), [['changes']]);
+  assert.equal(f.data.state.pending, false);
+  assert.ok(f.entries.has((path + '/Originals/extra.txt').toLowerCase()));
+});
+test('archive folder commit preserves unknown children arriving after its metadata preflight', async () => {
+  const f = library(1);
+  await run(f);
+  const move = f.files.moveBatch;
+  let late;
+  f.files.moveBatch = async entries => {
+    if (entries.some(e => e.archive))
+      late = await f.files.write('/Songbooks/Standard/Originals/late.txt', 'late content', null);
+    return move(entries);
+  };
+  f.change(d => {
+    d.songs[0].songbookId = 'target';
+    d.songbooks = d.songbooks.filter(b => b.id !== 'standard');
+    d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
+  });
+  await run(f, false);
+  const path = f.data.state.manifest.books.standard.archive.path;
+  assert.equal(f.entries.get((path + '/Originals/late.txt').toLowerCase()).id, late.id);
+  assert.equal(f.data.state.pending, false);
+});
 test('cursor reset does not reprocess a completed archive whose domain metadata is unchanged', async () => {
   const f = library(1);
   await run(f);

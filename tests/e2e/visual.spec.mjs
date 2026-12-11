@@ -150,8 +150,13 @@ for (const width of [320, 768, 1440]) {
       await shot(page, `setlister-kontekstmeny-publiser-${width}`);
       await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
       await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Shared/Fest.setlist'))).toBe(true);
-      await page.locator('#setlist-menu-fest').click();
-      await expect(page.getByRole('menuitem', {name: 'Avpubliser', exact: true})).toBeEnabled();
+      // The file is in Shared before the publication has finished, and an open menu keeps the state it
+      // was opened with: the menu is opened again until Avpubliser is there.
+      await expect(async () => {
+        if (await page.getByRole('menuitem').first().isVisible()) await page.keyboard.press('Escape');
+        await page.locator('#setlist-menu-fest').click();
+        await expect(page.getByRole('menuitem', {name: 'Avpubliser', exact: true})).toBeEnabled({timeout: 500});
+      }).toPass();
       await idle();
       await shot(page, `setlister-kontekstmeny-avpubliser-${width}`);
     });

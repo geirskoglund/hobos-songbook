@@ -90,6 +90,15 @@ export async function archiveBooks(
         held.every(({kind, links}) => links.every(link => post[kind.field].includes(link.id)))
       )
         continue;
+      // So does content waiting for a choice in the conflict dialog: the choice moves it.
+      if (
+        held.every(({kind, links}) =>
+          links.every(link => state.conflicts.some(conflict => kind.conflict(conflict) === link.id)),
+        )
+      ) {
+        waiting = true;
+        continue;
+      }
       // Only a manual Synkroniser fetches imports, and with them it moves their copies to the target (#108).
       // The files of an import that no longer exists follow the book as other files do (#183).
       const copy = (link: {fileId?: string; path: string}) =>

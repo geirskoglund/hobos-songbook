@@ -98,10 +98,7 @@ export interface PlanHooks {
   baseText(base: never, id: string): string | undefined;
   /** Det bare sanger har i Dropbox, er som grunnlaget sier. */
   settled?(s: SyncSession, link: FileLink, base: never): boolean;
-  /**
-   * Filtypen har et personlig lag (F1 c), og personfilen viser til filens rev. En flyttet fil beholder
-   * da rev-en fra før flyttingen (#158); uten personlig lag tar den rev-en Dropbox ga flyttingen (#178).
-   */
+  /** Filtypen har et personlig lag (F1 c), og personfilen viser til filens rev. */
   personal: boolean;
 }
 

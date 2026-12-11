@@ -67,6 +67,8 @@ export interface RemoteEntry {
   rev?: string;
   deleted?: boolean;
   size?: number;
+  /** Dropbox' content_hash, when the listing or the reply gave one. */
+  hash?: string;
 }
 export interface UploadIntent {
   key: string;
@@ -140,7 +142,7 @@ export interface MoveEntry {
   trash?: true;
 }
 export type MoveResult =
-  | {value: {id: string; path: string; rev?: string; folder?: boolean}}
+  | {value: {id: string; path: string; rev?: string; folder?: boolean; /** Dropbox' content_hash. */ hash?: string}}
   | {failure: FailureInfo; collision?: boolean; missing?: boolean; verifyEffect?: boolean};
 export type MoveReply = {entries: MoveResult[]} | {asyncJobId: string} | {inProgress: true} | {jobExpired: true};
 export interface DeleteEntry {
