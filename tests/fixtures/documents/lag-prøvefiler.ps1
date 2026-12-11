@@ -124,6 +124,30 @@ try {
   $doc.Hyperlinks.Add($link, 'https://example.com/', [Type]::Missing, [Type]::Missing, 'lenke') | Out-Null
   Save-Rtf $doc 'skjult-og-felt'
 
+  # Et avsnitt som er skjult i sin helhet, med avsnittstegnet, forsvinner uten å gi en tom linje.
+  $doc = $word.Documents.Add()
+  Write-Paragraphs $doc @('En', 'Skjult avsnitt', 'To')
+  $doc.Paragraphs.Item(2).Range.Font.Hidden = 1
+  Save-Rtf $doc 'skjult-avsnitt'
+
+  # Kontinuerlige seksjonsskift (wdSectionBreakContinuous = 3) i stedet for avsnittstegnet etter «Linje en» og «Høyre»;
+  # den midterste seksjonen har to spalter med spalteskift. Word legger inn tomme avsnitt etter skiftene; de fjernes.
+  $doc = $word.Documents.Add()
+  Write-Paragraphs $doc @('Linje en', 'Venstre', 'Høyre', 'Linje to')
+  foreach ($index in 3, 1) {
+    $mark = $doc.Paragraphs.Item($index).Range
+    $mark.MoveStart(1, $mark.Characters.Count - 1) | Out-Null
+    $mark.InsertBreak(3)
+  }
+  for ($index = $doc.Paragraphs.Count; $index -ge 1; $index--) {
+    if ($doc.Paragraphs.Item($index).Range.Text -eq "`r") { $doc.Paragraphs.Item($index).Range.Delete() | Out-Null }
+  }
+  $doc.Sections.Item(2).PageSetup.TextColumns.SetCount(2)
+  $start = $doc.Sections.Item(2).Range.Paragraphs.Item(2).Range
+  $start.Collapse(1)
+  $start.InsertBreak(8)
+  Save-Rtf $doc 'seksjonsskift'
+
   # Passordbeskyttet.
   $doc = $word.Documents.Add()
   Write-Paragraphs $doc @('Hemmelig')

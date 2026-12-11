@@ -171,3 +171,15 @@ test('#191 odt: deleted text kept in the tracked changes is left out, as LibreOf
     lines('{title: sporet}', 'Sangen', 'Ny linje som blir', '', 'Innsatt avsnitt'),
   );
 });
+
+test('#192 rtf: a section break ends the paragraph', () => {
+  // Word skriver avsnittet før et seksjonsskift med \sect i stedet for \par.
+  assert.equal(
+    song('seksjonsskift.rtf').original,
+    lines('{title: seksjonsskift}', 'Linje en', 'Venstre', 'Høyre', 'Linje to'),
+  );
+});
+
+test('#192 rtf: a paragraph that is hidden in full is left out without a blank line', () => {
+  assert.equal(song('skjult-avsnitt.rtf').original, lines('{title: skjult-avsnitt}', 'En', 'To'));
+});

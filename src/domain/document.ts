@@ -424,8 +424,17 @@ function rtfParagraphs(bytes: Uint8Array): Paragraph[] {
       state.style = 0;
       state.table = false;
     } else if (word === 'intbl') state.table = true;
-    else if (word === 'par' || word === 'nestcell') endParagraph();
-    else if (word === 'cell') {
+    // Et avsnitt som er skjult i sin helhet, med avsnittstegnet, forsvinner uten å gi en tom linje.
+    else if (word === 'par' || word === 'nestcell') {
+      flush();
+      if (state.hidden && !text) return;
+      endParagraph();
+    }
+    // Word avslutter avsnittet før et seksjonsskift med \sect i stedet for \par, men skriver også \par \sect.
+    else if (word === 'sect') {
+      flush();
+      if (text) endParagraph();
+    } else if (word === 'cell') {
       endParagraph();
       row.push(cell);
       cell = [];
