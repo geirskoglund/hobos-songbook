@@ -393,3 +393,36 @@ test('#192: RTF files are imported without network to .cho files, with no copy i
   );
   expect([...mock.entries.values()].filter(entry => /\/Originals\//i.test(entry.path_display ?? ''))).toEqual([]);
 });
+
+test.describe('#193 PDF', () => {
+  test.use({serviceWorkers: 'allow'});
+  test('PDF files are imported without network, and the PDF reader is fetched only when a PDF is imported', async ({
+    page,
+    context,
+  }) => {
+    await page.goto(url);
+    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+    expect((await page.locator('#song-file').getAttribute('accept')).split(',')).toContain('.pdf');
+    const pdfReader = () =>
+      page.evaluate(() =>
+        performance
+          .getEntriesByType('resource')
+          .map(entry => new URL(entry.name).pathname)
+          .filter(path => /\/assets\/pdf/.test(path)),
+      );
+    expect(await pdfReader()).toEqual([]);
+    await context.setOffline(true);
+    await beginImport(page);
+    // Prøvefilene er laget med Word; skannet.pdf har bare et bilde av tekst.
+    const fixture = name => `tests/fixtures/documents/${name}`;
+    await page.locator('#song-file').setInputFiles([fixture('en-spalte.pdf'), fixture('skannet.pdf')]);
+    const problem = box(page, 'Importer');
+    await expect(problem).toContainText('Innholdet i skannet.pdf kunne ikke leses');
+    await button(problem, 'Fortsett').click();
+    await expect.poll(async () => (await savedSongs(page)).map(song => song.title)).toEqual(['Nordlys']);
+    expect((await savedSongs(page))[0].original).toMatch(
+      /^\{title: Nordlys\}\nC {12}G {7}Am\nOver fjellet brenner lyset\n\n/,
+    );
+    expect((await pdfReader()).length).toBeGreaterThan(0);
+  });
+});
