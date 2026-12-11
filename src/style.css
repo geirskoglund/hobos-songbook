@@ -969,6 +969,9 @@ body:has(#update-notice:not([hidden])) {
 .tempo-control .numeric-value {
   grid-template-columns: 44px minmax(0, 1fr) 44px;
 }
+.tempo-control .numeric-value button {
+  text-align: center;
+}
 .tempo-control .numeric-value [role='spinbutton'],
 .tempo-tap {
   user-select: none;

@@ -229,7 +229,7 @@ test('#214: the tempo value sits inside the middle cell, centred between minus a
       const dialog = page.getByRole('dialog', {name: 'Tempo', exact: true}),
         value = dialog.getByRole('spinbutton', {name: 'Tempo', exact: true});
       await expect(value).toHaveText(shown);
-      const [less, more, cell, pad, lines] = await Promise.all([
+      const [less, more, cell, pad, lines, signs] = await Promise.all([
         dialog.getByRole('button', {name: 'Reduser tempo', exact: true}).boundingBox(),
         dialog.getByRole('button', {name: 'Øk tempo', exact: true}).boundingBox(),
         value.boundingBox(),
@@ -247,6 +247,22 @@ test('#214: the tempo value sits inside the middle cell, centred between minus a
             bottom: all.bottom,
           };
         }),
+        // The minus and plus signs themselves: a range around the text node in each button.
+        dialog.evaluate(node =>
+          ['Reduser tempo', 'Øk tempo'].map(label => {
+            const button = node.querySelector(`button[aria-label="${label}"]`),
+              range = document.createRange();
+            range.selectNodeContents(button);
+            const sign = range.getBoundingClientRect(),
+              box = button.getBoundingClientRect();
+            return {
+              left: sign.left,
+              right: sign.right,
+              centre: (sign.left + sign.right) / 2,
+              button: (box.left + box.right) / 2,
+            };
+          }),
+        ),
       ]);
       expect(lines.count).toBe(spacing > 10 ? 2 : 1);
       // The whole text lies inside the middle cell, which lies between the buttons.
@@ -258,6 +274,9 @@ test('#214: the tempo value sits inside the middle cell, centred between minus a
       expect(cell.x + cell.width).toBeLessThanOrEqual(more.x + 0.5);
       // Centred between minus and plus, across and in height.
       expect(Math.abs(lines.left - (less.x + less.width) - (more.x - lines.right))).toBeLessThan(1.5);
+      // The signs stand in the middle of their buttons, so the sign-to-text gaps are equal on both sides.
+      for (const sign of signs) expect(Math.abs(sign.centre - sign.button)).toBeLessThan(1);
+      expect(Math.abs(lines.left - signs[0].right - (signs[1].left - lines.right))).toBeLessThan(1.5);
       expect(Math.abs((lines.top + lines.bottom) / 2 - (less.y + less.height / 2))).toBeLessThan(1.5);
       expect(Math.abs(more.y + more.height / 2 - (less.y + less.height / 2))).toBeLessThan(0.5);
       // The row does not run into the tap pad.
