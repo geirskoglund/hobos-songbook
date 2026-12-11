@@ -1053,11 +1053,11 @@ test('#133: song rows show the same details as Sanger, and Fjern in Rediger remo
   for (const title of ['Ola', 'Hold On', 'Dust in the Corner']) await choices.filter({hasText: title}).click();
   await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
   await expect(dialog).toHaveCount(0);
-  // F08: title, then key, time and capo/grip; tuning only when it differs from standard.
+  // F08: title, then key, capo/grip, tuning only when it differs from standard, and time.
   const rows = page.locator('#setlist-items .list-row');
   await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Hold On', 'Dust in the Corner']);
   await expect(rows.nth(0).locator('.row-metadata span')).toHaveText(['G', '4/4']);
-  await expect(rows.nth(1).locator('.row-metadata span')).toHaveText(['Am', '4/4', 'Capo 2: Gm', 'Stemming: Drop D']);
+  await expect(rows.nth(1).locator('.row-metadata span')).toHaveText(['Am', 'Capo 2: Gm', 'Stemming: Drop D', '4/4']);
   await expect(rows.nth(2).locator('.row-metadata span')).toHaveText(['4/4']);
   // The same text as the rows in Sanger.
   expect(library.toSorted()).toEqual((await rows.locator('.row-text').allTextContents()).toSorted());

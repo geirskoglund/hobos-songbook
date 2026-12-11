@@ -96,7 +96,7 @@ test('v1 upgrades atomically, preserves every stored field and remains stable of
     songbooks: [{id: 'standard', name: 'Standard'}],
     setlists: [],
   });
-  await expect(page.locator('.row-metadata')).toHaveText('Am4/4Capo 3: F#mStemming: DADGAD');
+  await expect(page.locator('.row-metadata')).toHaveText('AmCapo 3: F#mStemming: DADGAD4/4');
   await chooseBook(page, 'Standard');
   await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
   await page.reload();
@@ -240,7 +240,7 @@ test('rows reflect autosaved personal metadata and undone values without changin
   await importAndOpenSong(page, 'meta.txt', '{t: Metadata}\n{key: Am}\nTekst');
   await setCapo(page, 3);
   await page.locator('#back').click();
-  await expect(page.locator('.row-metadata')).toHaveText('Am4/4Capo 3: F#m');
+  await expect(page.locator('.row-metadata')).toHaveText('AmCapo 3: F#m4/4');
   await page.locator('#song-list .row-choice').click();
   await setCapo(page, 7);
   await page.getByRole('button', {name: 'Angre', exact: true}).click();

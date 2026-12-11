@@ -28,6 +28,8 @@ export interface ParsedSong {
   title: string;
   key: string | null;
   time: string;
+  /** Slag per minutt fra første `{tempo}`, eller null uten gyldig tempo over 0. */
+  tempo: number | null;
   hasDynamics: boolean;
   blocks: Block[];
 }
@@ -53,13 +55,21 @@ export function parseLine(line: string): Segment[] {
   return result;
 }
 export function parseChordPro(original: string, fallbackTitle: string): ParsedSong {
-  const song: ParsedSong = {title: fallbackTitle, key: null, time: '4/4', hasDynamics: false, blocks: []};
+  const song: ParsedSong = {
+    title: fallbackTitle,
+    key: null,
+    time: '4/4',
+    tempo: null,
+    hasDynamics: false,
+    blocks: [],
+  };
   let chorus: Content[] | null = null,
     previous: Content[] | null = null,
     chorusLine = 0;
   let grid: GridBlock | null = null,
     previousGrid: GridOptions | undefined,
-    timeSeen = false;
+    timeSeen = false,
+    tempoSeen = false;
   const emit = (block: Content) => {
     if (chorus) chorus.push(block);
     else song.blocks.push(block);
@@ -114,6 +124,15 @@ export function parseChordPro(original: string, fallbackTitle: string): ParsedSo
             timeSeen = true;
           }
           break;
+        case 'tempo': {
+          // Bare første tagg teller, og 0 er ingen tempo. Gyldig første tagg vises ikke i sangteksten;
+          // ugyldige og senere tagger vises som før.
+          const read = !tempoSeen && /^\s*\d+\s*$/.test(value) && Number(value) <= 1200;
+          if (!tempoSeen) song.tempo = read && Number(value) > 0 ? Number(value) : null;
+          tempoSeen = true;
+          if (!read) emitInstruction({kind: 'unknown', text: line, sourceLine: index});
+          break;
+        }
         case 'comment':
         case 'c':
           emitInstruction({kind: 'comment', text: value, sourceLine: index});

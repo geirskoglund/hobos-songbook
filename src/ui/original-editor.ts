@@ -68,6 +68,7 @@ export function openRawEditor(
     '{title: }',
     '{key: }',
     '{time: }',
+    '{tempo: }',
     '{soc}',
     '{eoc}',
     '{chorus}',

@@ -159,3 +159,27 @@ test('time is derived from source, defaults to 4/4, and later changes remain at 
   assert.equal(free.time, 'Valsetakt');
   assert.equal(free.blocks[0].kind, 'line');
 });
+
+test('tempo is read from the first tempo tag: a whole number from 0 to 1200, where 0 is no tempo', () => {
+  const tempo = text => parseChordPro(text, 'T').tempo;
+  assert.equal(tempo('Tekst'), null);
+  assert.equal(tempo('{tempo: 120}'), 120);
+  assert.equal(tempo('{tempo:  96 }'), 96);
+  assert.equal(tempo('{tempo 72}'), 72);
+  assert.equal(tempo('{tempo: 1}'), 1);
+  assert.equal(tempo('{tempo: 1200}'), 1200);
+  assert.equal(tempo('{tempo: 0}'), null);
+  for (const invalid of ['1201', '5000', '120.5', '120,5', 'rask', '120 BPM', '-60', '', '1 20'])
+    assert.equal(tempo(`{tempo: ${invalid}}`), null, invalid);
+  assert.equal(tempo('{tempo: 90}\n{tempo: 140}'), 90);
+  assert.equal(tempo('{tempo: rask}\n{tempo: 140}'), null);
+  assert.equal(tempo('{tempo: 0}\n{tempo: 140}'), null);
+});
+
+test('a valid first tempo tag is not shown in the song text; other tempo tags are shown as before', () => {
+  const texts = original =>
+    parseChordPro(original, 'T').blocks.map(block => block.text ?? block.segments?.map(s => s.text).join(''));
+  assert.deepEqual(texts('{tempo: 120}\nOrd'), ['Ord']);
+  assert.deepEqual(texts('{tempo: rask}\nOrd'), ['{tempo: rask}', 'Ord']);
+  assert.deepEqual(texts('{tempo: 120}\nOrd\n{tempo: 140}'), ['Ord', '{tempo: 140}']);
+});

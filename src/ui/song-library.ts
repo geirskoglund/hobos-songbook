@@ -1,8 +1,7 @@
 import {byId} from './dom.ts';
 import {listReturn, type UpdateView} from './update-view.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
-import {parseChordPro} from '../domain/chordpro.ts';
-import {gripKey} from '../domain/personal.ts';
+import {songDetails} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Setlist} from '../domain/setlist.ts';
@@ -295,19 +294,4 @@ export function startSongLibrary(
       retry.hidden = true;
     },
   };
-}
-
-/**
- * Sangradens undertekst: faktisk toneart, takt, personlig capo med grepstoneart og alternativ
- * stemming. Capo 0 og standard stemming vises ikke.
- */
-function songDetails(song: Song, personal: Pick<SongPersonal, 'capo' | 'tuning'> | undefined) {
-  const parsed = parseChordPro(song.original, song.title);
-  const details = [...(parsed.key ? [parsed.key] : []), parsed.time];
-  if (personal?.capo) {
-    const key = gripKey(parsed.key, personal.capo);
-    details.push(`Capo ${personal.capo}${key ? `: ${key}` : ''}`);
-  }
-  if (personal?.tuning) details.push(`Stemming: ${personal.tuning}`);
-  return details;
 }
