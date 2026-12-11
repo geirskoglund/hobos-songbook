@@ -6,27 +6,22 @@ const lead = 10;
 /** Lydkilden: tiden den planlegger klikk etter, i millisekunder. */
 export interface ClickSound {
   now(): number;
-  /** Planlegger ett klikk ved tiden `at`. */
-  play(at: number): void;
+  /** Planlegger ett klikk ved tiden `at`; `ended` kalles når klikket er spilt ferdig. */
+  play(at: number, ended?: () => void): void;
   /** Klikk som ikke er spilt ennå, høres ikke. */
   silence(): void;
 }
 
 /**
  * Klikk i tempoet, som en enkel metronom. Alle klikk planlegges i lydkildens egen tid når avspillingen
- * starter, så avstanden mellom dem ikke avhenger av hva skjermen gjør. `changed` kalles når avspillingen
- * starter eller stopper.
+ * starter, så avstanden mellom dem ikke avhenger av hva skjermen gjør. Avspillingen er ferdig når siste
+ * klikk er spilt ferdig. `changed` kalles når avspillingen starter eller stopper.
  */
-export function createMetronome(options: {
-  sound: ClickSound;
-  later: (run: () => void, ms: number) => () => void;
-  changed: (playing: boolean) => void;
-}) {
+export function createMetronome(options: {sound: ClickSound; changed: (playing: boolean) => void}) {
   const {sound} = options;
-  let current: {owner: string; bpm: number; cancel: () => void} | undefined;
+  let current: {owner: string; bpm: number} | undefined;
   function stop() {
     if (!current) return;
-    current.cancel();
     current = undefined;
     sound.silence();
     options.changed(false);
@@ -38,14 +33,16 @@ export function createMetronome(options: {
       stop();
       const gap = 60000 / bpm,
         first = sound.now() + lead;
-      for (let i = 0; i < metronomeClicks; i++) sound.play(first + i * gap);
-      const cancel = options.later(
-        () => {
-          if (current?.cancel === cancel) stop();
-        },
-        lead + (metronomeClicks - 1) * gap + 1,
-      );
-      current = {owner, bpm, cancel};
+      const run = {owner, bpm};
+      // Siste klikk er spilt ferdig: ingenting gjenstår å stilne.
+      const ended = () => {
+        if (current !== run) return;
+        current = undefined;
+        options.changed(false);
+      };
+      for (let i = 0; i < metronomeClicks; i++)
+        sound.play(first + i * gap, i === metronomeClicks - 1 ? ended : undefined);
+      current = run;
       options.changed(true);
     },
     stop,

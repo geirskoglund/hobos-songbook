@@ -2,35 +2,59 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createMetronome, metronomeClicks} from '../src/domain/metronome.ts';
 
-/** Falsk klokke og falsk lydkilde: lydkildens tid er klokkens tid, og avspilte klikk huskes. */
-function fake() {
+/** Så lenge varer ett klikk i den falske lydkilden. */
+const clickLength = 30;
+
+/**
+ * Falsk klokke og falsk lydkilde. Lydkildens tid står stille de første `lag` ms, som når lyden kommer
+ * sent i gang. Et klikk er hørt når det er spilt ferdig; stilnes det mens det spilles, er det kuttet.
+ */
+function fake({lag = 0} = {}) {
   let now = 1000,
     next = 1;
   const timers = new Map(),
     clicks = [],
     changes = [];
-  let silenced = 0;
-  const sound = {
-    now: () => now,
-    play: at => clicks.push(at),
-    silence: () => {
-      silenced++;
-      // Klikk som ikke er spilt ennå, høres ikke.
-      for (let i = clicks.length - 1; i >= 0; i--) if (clicks[i] > now) clicks.splice(i, 1);
-    },
-  };
+  let silenced = 0,
+    cut = 0;
+  const audio = () => Math.max(1000, now - lag);
   const later = (run, ms) => {
     const id = next++;
     timers.set(id, {at: now + ms, run});
-    return () => timers.delete(id);
+    return id;
   };
-  const metronome = createMetronome({sound, later, changed: playing => changes.push(playing)});
+  const sound = {
+    now: audio,
+    play(at, ended) {
+      const click = {at, done: false};
+      click.timer = later(
+        () => {
+          click.done = true;
+          ended?.();
+          // Klikket er ferdig når lydens tid har nådd slutten av det.
+        },
+        at + clickLength + lag - now,
+      );
+      clicks.push(click);
+    },
+    silence: () => {
+      silenced++;
+      for (let i = clicks.length - 1; i >= 0; i--) {
+        const click = clicks[i];
+        if (click.done) continue;
+        timers.delete(click.timer);
+        if (click.at <= audio()) cut++;
+        clicks.splice(i, 1);
+      }
+    },
+  };
+  const metronome = createMetronome({sound, changed: playing => changes.push(playing)});
   return {
     metronome,
     clicks,
     changes,
     silenced: () => silenced,
-    now: () => now,
+    cut: () => cut,
     advance(ms) {
       const end = now + ms;
       for (;;) {
@@ -42,7 +66,7 @@ function fake() {
       }
       now = end;
     },
-    heard: () => clicks.filter(at => at <= now),
+    heard: () => clicks.filter(click => click.done).map(click => click.at),
   };
 }
 
@@ -54,7 +78,7 @@ test('play gives 16 equal clicks, the first within 50 ms', () => {
   t.advance(60000);
   assert.equal(metronomeClicks, 16);
   assert.equal(t.clicks.length, 16);
-  assert.ok(t.clicks[0] >= 1000 && t.clicks[0] - 1000 <= 50);
+  assert.ok(t.clicks[0].at >= 1000 && t.clicks[0].at - 1000 <= 50);
 });
 
 for (const bpm of [1, 40, 60, 97, 120, 180, 333, 1200])
@@ -64,10 +88,10 @@ for (const bpm of [1, 40, 60, 97, 120, 180, 333, 1200])
     t.advance(16 * 60000);
     assert.equal(t.clicks.length, 16);
     for (let i = 1; i < t.clicks.length; i++)
-      assert.ok(Math.abs(t.clicks[i] - t.clicks[i - 1] - 60000 / bpm) <= 5, `klikk ${i}`);
+      assert.ok(Math.abs(t.clicks[i].at - t.clicks[i - 1].at - 60000 / bpm) <= 5, `klikk ${i}`);
   });
 
-test('playback stops by itself after 16 clicks', () => {
+test('playback stops by itself after 16 clicks, when the last click has been played in full', () => {
   const t = fake();
   t.metronome.start('a', 120);
   t.advance(15 * 500);
@@ -76,9 +100,24 @@ test('playback stops by itself after 16 clicks', () => {
   assert.equal(t.metronome.playing(), false);
   assert.deepEqual(t.changes, [true, false]);
   assert.equal(t.heard().length, 16);
+  assert.equal(t.cut(), 0);
   t.advance(60000);
   assert.equal(t.clicks.length, 16);
   assert.equal(t.metronome.playing(), false);
+});
+
+test('when the sound starts late, all 16 clicks are still heard in full before play returns', () => {
+  const t = fake({lag: 400});
+  // Lyden kommer i gang 400 ms etter trykket.
+  t.metronome.start('a', 1200);
+  // Etter klokken på skjermen er siste klikk ferdig, men lyden er ikke kommet så langt.
+  t.advance(15 * 50 + 10 + clickLength);
+  assert.equal(t.metronome.playing(), true);
+  assert.equal(t.heard().length, 8);
+  t.advance(400);
+  assert.equal(t.metronome.playing(), false);
+  assert.equal(t.heard().length, 16);
+  assert.equal(t.cut(), 0);
 });
 
 test('stop ends at once; no more clicks are heard, and it does not start again', () => {

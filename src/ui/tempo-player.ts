@@ -30,12 +30,15 @@ function webAudioSound(): ClickSound {
   }
   return {
     now: () => ready().currentTime * 1000,
-    play(at) {
+    play(at, ended) {
       const audio = ready(),
         source = audio.createBufferSource();
       source.buffer = click!;
       source.connect(audio.destination);
-      source.onended = () => (sources = sources.filter(item => item !== source));
+      source.onended = () => {
+        sources = sources.filter(item => item !== source);
+        ended?.();
+      };
       source.start(at / 1000);
       sources.push(source);
     },
@@ -58,10 +61,6 @@ export function createTempoPlayer() {
   let button: HTMLButtonElement | undefined;
   const metronome = createMetronome({
     sound: webAudioSound(),
-    later: (run, ms) => {
-      const id = setTimeout(run, ms);
-      return () => clearTimeout(id);
-    },
     changed: () => reflect(),
   });
   function reflect() {
