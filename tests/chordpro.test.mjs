@@ -144,7 +144,7 @@ test('one chart prefers personal content, falls back to shared grids, and never 
 
 test('time is derived from source, defaults to 4/4, and later changes remain at their position', () => {
   assert.equal(parseChordPro('Tekst', 'T').time, '4/4');
-  const original = '\uFEFF{time: 3 / 4}\r\nVals\r\n{time: 6/8}\r\nVidere';
+  const original = '\uFEFF{t: Takt}\r\n{time: 3 / 4}\r\nVals\r\n{time: 6/8}\r\nVidere';
   const song = createSong('takt.cho', new TextEncoder().encode(original), 'standard'),
     parsed = parseChordPro(song.original, 'T');
   assert.equal(song.original, original);

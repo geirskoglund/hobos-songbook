@@ -28,6 +28,17 @@ test('names: imported source names and extensions are preserved without identity
   assert.ok(f.entries.has('/songbooks/standard/originals/original source.song.txt'));
   assert.equal([...f.entries.values()].filter(e => e.path.includes('/Originals/')).length, 1);
 });
+test('#190: the Originals copy is the unchanged file when the import added a title tag', async () => {
+  const f = fixture();
+  f.change(d => {
+    d.songs[0].origin.filename = 'Vise.txt';
+    d.songs[0].original = '{title: Vise}\nOrd';
+    d.songs[0].source = 'Ord';
+  });
+  await retry(f);
+  assert.equal(f.entries.get('/songbooks/standard/private/vise.cho').text, '{title: Vise}\nOrd');
+  assert.equal(f.entries.get('/songbooks/standard/originals/vise.txt').text, 'Ord');
+});
 test('names: app-created songs use their title including dots and get no Originals copy', async () => {
   const f = fixture();
   f.change(d => {
