@@ -101,12 +101,8 @@ function once(f, kind) {
   assert.equal(kind.item(f.data).songbookId, 'b');
   if (kind.field === 'songs') assert.ok(f.data.personal.some(item => item.songId === kind.id));
 }
-/**
- * Synchronisation is done within two Synkroniser after the situation (#171 2): a moved song waits for the
- * second one, as every song move does (#158).
- */
-async function done(device, cloud = device) {
-  const state = await sync(device, cloud);
+/** The Synkroniser after the situation finishes it (#171 2); a moved file is done in the same run (#158). */
+function done(state) {
   assert.equal(state.failure, undefined);
   assert.equal(state.pending, false);
 }
@@ -122,9 +118,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       move = interrupt(f, toB(kind));
     moveTo()(kind)(f);
     await assert.rejects(f.run(), /svaret uteble/);
-    const state = await sync(f);
-    assert.equal(state.failure, undefined);
-    await done(f);
+    done(await sync(f));
     assert.equal(move.sent.length, 2);
     once(f, kind);
   });
@@ -134,9 +128,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       move = interrupt(f, toB(kind), {moved: true});
     moveTo()(kind)(f);
     await assert.rejects(f.run(), /svaret uteble/);
-    const state = await sync(f);
-    assert.equal(state.failure, undefined);
-    await done(f);
+    done(await sync(f));
     assert.equal(move.sent.length, 1);
     once(f, kind);
   });
@@ -149,9 +141,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       await assert.rejects(f.run(), /svaret uteble/);
       assert.equal((await sync(f)).failure, undefined);
       if (when === 'after') await move.late();
-      const state = await sync(f);
-      assert.equal(state.failure, undefined);
-      await done(f);
+      done(await sync(f));
       once(f, kind);
     });
 
@@ -170,8 +160,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     await assert.rejects(sync(b, a), error => error.reason === 'remote');
     assert.equal((await sync(a)).failure, undefined);
     assert.equal(lock(a).owner, null);
-    assert.equal((await sync(b, a)).failure, undefined);
-    await done(b, a);
+    done(await sync(b, a));
     assert.equal(kind.item(b.data).songbookId, 'b');
     assert.equal(JSON.parse(a.entries.get('/.app/songs/one.json').text).data.capo, 7);
     once(a, kind);
@@ -203,9 +192,7 @@ for (const [name, kind] of Object.entries(kinds)) {
         },
       ],
     };
-    const state = await sync(f);
-    assert.equal(state.failure, undefined);
-    await done(f);
+    done(await sync(f));
     assert.equal(f.data.state.namespaceJob, undefined);
     assert.deepEqual(sent, []);
     assert.equal(filesOf(f, kind).length, 1);
@@ -222,9 +209,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     };
     f.files.checkMoveBatch = async () => ({jobExpired: true});
     moveTo()(kind)(f);
-    const state = await sync(f);
-    assert.equal(state.failure, undefined);
-    await done(f);
+    done(await sync(f));
     assert.equal(sent, 2);
     once(f, kind);
   });
@@ -252,9 +237,7 @@ for (const [name, kind] of Object.entries(kinds)) {
         edit(d);
       });
       await assert.rejects(f.run(), /svaret uteble/);
-      const state = await sync(f);
-      assert.equal(state.failure, undefined);
-      await done(f);
+      done(await sync(f));
       assert.equal(move.sent.length, 2);
       once(f, kind);
       if (change === 'deleted') assert.equal(library(f).books.a.archive?.done, true);
@@ -274,9 +257,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       d.journal.deletedBooks.a = {id: 'a', name: 'A', deleted: true};
     });
     await assert.rejects(sync(f), /svaret uteble/);
-    const state = await sync(f);
-    assert.equal(state.failure, undefined);
-    await done(f);
+    done(await sync(f));
     assert.equal(sent, 2);
     assert.equal(library(f).books.a.archive.done, true);
     assert.ok(f.entries.get(library(f).books.a.archive.path.toLowerCase())?.folder);
@@ -321,16 +302,14 @@ for (const [name, kind] of Object.entries(kinds)) {
 
   test(`#171 4: a deleted ${name} whose move to Deleted lost its answer and was not carried out is moved again at the next Synkroniser`, async () => {
     const {f, fileId, move} = await deletedOne();
-    assert.equal((await sync(f)).failure, undefined);
-    await done(f);
+    done(await sync(f));
     assert.equal(move.sent.length, 2);
     trashedOnce(f, kind, fileId);
   });
 
   test(`#171 5: a deleted ${name} whose move to Deleted lost its answer but was carried out is not moved again`, async () => {
     const {f, fileId, move} = await deletedOne({moved: true});
-    assert.equal((await sync(f)).failure, undefined);
-    await done(f);
+    done(await sync(f));
     assert.equal(move.sent.length, 1);
     trashedOnce(f, kind, fileId);
   });
@@ -340,7 +319,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       const {f, fileId, move} = await deletedOne({before: when === 'before'});
       assert.equal((await sync(f)).failure, undefined);
       if (when === 'after') await move.late();
-      await done(f);
+      done(await sync(f));
       trashedOnce(f, kind, fileId);
     });
 
@@ -359,8 +338,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     await assert.rejects(sync(b, a), error => error.reason === 'remote');
     assert.equal((await sync(a)).failure, undefined);
     assert.equal(lock(a).owner, null);
-    assert.equal((await sync(b, a)).failure, undefined);
-    await done(b, a);
+    done(await sync(b, a));
     assert.equal(kind.items(b.data).length, 0);
     assert.equal(library(a).books.c.name, 'C');
     trashedOnce(a, kind, fileId);
@@ -392,7 +370,7 @@ for (const [name, kind] of Object.entries(kinds)) {
         },
       ],
     };
-    await done(f);
+    done(await sync(f));
     assert.equal(f.data.state.namespaceJob, undefined);
     assert.deepEqual(sent, []);
     assert.equal(f.entries.get(file.path.toLowerCase())?.id, file.id);
@@ -449,16 +427,14 @@ for (const [label, name, step] of renames) {
 
   test(`#171 4: ${label} of a songbook folder that lost its answer and was not carried out is sent again at the next Synkroniser`, async () => {
     const {f, folder, move} = await interrupted();
-    assert.equal((await sync(f)).failure, undefined);
-    await done(f);
+    done(await sync(f));
     assert.equal(move.sent.length, 2);
     renamedOnce(f, folder, name);
   });
 
   test(`#171 5: ${label} of a songbook folder that lost its answer but was carried out is not sent again`, async () => {
     const {f, folder, move} = await interrupted({moved: true});
-    assert.equal((await sync(f)).failure, undefined);
-    await done(f);
+    done(await sync(f));
     assert.equal(move.sent.length, 1);
     renamedOnce(f, folder, name);
   });
@@ -468,7 +444,7 @@ for (const [label, name, step] of renames) {
       const {f, folder, move} = await interrupted({before: when === 'before'});
       assert.equal((await sync(f)).failure, undefined);
       if (when === 'after') await move.late();
-      await done(f);
+      done(await sync(f));
       renamedOnce(f, folder, name);
     });
 
@@ -486,8 +462,7 @@ for (const [label, name, step] of renames) {
     await assert.rejects(sync(b, a), error => error.reason === 'remote');
     assert.equal((await sync(a)).failure, undefined);
     assert.equal(lock(a).owner, null);
-    assert.equal((await sync(b, a)).failure, undefined);
-    await done(b, a);
+    done(await sync(b, a));
     assert.equal(b.data.songbooks.find(book => book.id === 'a').name, name);
     renamedOnce(a, folder, name);
   });
@@ -514,8 +489,7 @@ for (const [label, again] of [
     await assert.rejects(f.run(), /svaret uteble/);
     assert.equal(f.entries.get('/songbooks/a2')?.id, folder);
     rename(f, again);
-    assert.equal((await sync(f)).failure, undefined);
-    await done(f);
+    done(await sync(f));
     renamedOnce(f, folder, again);
   });
 
@@ -534,7 +508,7 @@ test('#171 8: the first step of a case-only rename that was never sent and is no
     attempt: 0,
     entries: [{key: 'book:a:case', from: 'id:bogus', fileId: 'id:bogus', to: '/Songbooks/.rename-a', folder: true}],
   };
-  await done(f);
+  done(await sync(f));
   assert.equal(f.data.state.namespaceJob, undefined);
   assert.deepEqual(sent, []);
   renamedOnce(f, folder, 'A');
@@ -565,7 +539,7 @@ test('#171 8: a songbook folder rename that was never sent and is not authorised
       },
     ],
   };
-  await done(f);
+  done(await sync(f));
   assert.equal(f.data.state.namespaceJob, undefined);
   assert.deepEqual(sent, []);
   assert.equal(f.entries.get('/songbooks/a')?.id, folder);

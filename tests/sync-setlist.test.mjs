@@ -1720,30 +1720,26 @@ function deleteBand(a, {stored = true} = {}) {
 }
 const archived = f => [...f.entries.values()].filter(entry => entry.path.startsWith('/Deleted/'));
 
-test(
-  '#148: a deleted songbook moves its setlist files to the target book before the folder is archived',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const {a} = await bandDevices();
-    deleteBand(a);
-    const state = await settle(a);
-    assert.deepEqual(
-      setlistFiles(a)
-        .map(entry => entry.path)
-        .sort(),
-      ['/Songbooks/Standard/Private/Annen.setlist', '/Songbooks/Standard/Private/Øving.setlist'],
-    );
-    assert.ok(archived(a).length);
-    assert.ok(!archived(a).some(entry => entry.path.endsWith('.setlist')));
-    assert.equal(records(state).sl.path, '/Songbooks/Standard/Private/Øving.setlist');
-    assert.equal(records(state).sl.base.songbookId, 'standard');
-    assert.equal(state.pending, false);
-    // Nothing left to upload.
-    a.calls.length = 0;
-    await settle(a, a, false);
-    assert.equal(a.calls.filter(([name]) => name === 'write').length, 0);
-  },
-);
+test('#148: a deleted songbook moves its setlist files to the target book before the folder is archived', async () => {
+  const {a} = await bandDevices();
+  deleteBand(a);
+  const state = await settle(a);
+  assert.deepEqual(
+    setlistFiles(a)
+      .map(entry => entry.path)
+      .sort(),
+    ['/Songbooks/Standard/Private/Annen.setlist', '/Songbooks/Standard/Private/Øving.setlist'],
+  );
+  assert.ok(archived(a).length);
+  assert.ok(!archived(a).some(entry => entry.path.endsWith('.setlist')));
+  assert.equal(records(state).sl.path, '/Songbooks/Standard/Private/Øving.setlist');
+  assert.equal(records(state).sl.base.songbookId, 'standard');
+  assert.equal(state.pending, false);
+  // Nothing left to upload.
+  a.calls.length = 0;
+  await settle(a, a, false);
+  assert.equal(a.calls.filter(([name]) => name === 'write').length, 0);
+});
 
 // A setlist B never uploaded in a songbook deleted elsewhere is #169 (situation 2).
 test('#148: a songbook deleted on another device takes the setlists along to its target book', async () => {
@@ -1868,13 +1864,12 @@ const named = (f, name) => setlistFiles(f).find(entry => entry.path.endsWith(`/$
 const setlistReads = (f, file) =>
   f.calls.filter(([name, path]) => name === 'read' && [file.id, file.path].includes(path)).length;
 /**
- * A has deleted Band, and the setlist files have moved to Standard. The song stays in Standard, so
- * no song moves (#158).
+ * A has deleted Band, and the setlist files and the song have moved to Standard in the same run (#158).
  */
 async function bandDeleted() {
-  const devices = await bandDevices({songInBand: false});
+  const devices = await bandDevices();
   deleteBand(devices.a);
-  await settle(devices.a);
+  assert.equal((await settle(devices.a)).pending, false);
   assert.deepEqual(
     setlistFiles(devices.a)
       .map(entry => entry.path)

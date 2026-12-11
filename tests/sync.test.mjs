@@ -184,8 +184,7 @@ test('#163: the book Deleted folder follows the book folder to the archive', asy
     d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
     d.songbooks = d.songbooks.filter(b => b.id !== 'standard');
   });
-  // Moving the song and archiving the folder take two runs (#158).
-  await f.run(true);
+  // Moving the song and archiving the folder finish in one run (#158).
   await f.run(true);
   assert.equal(f.data.state.pending, false);
   const manifest = JSON.parse((await f.files.read('/.app/library.json')).text);

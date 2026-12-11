@@ -45,42 +45,38 @@ function stale(snapshot) {
   return f;
 }
 
-test(
-  'archive: a whole historical folder moves once, preserving Originals and unknown remaining files',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const f = await setup(),
-      before = manifest(f),
-      original = f.entries.get('/songbooks/archive.a/originals/song.txt');
-    await f.files.folder('/Songbooks/Archive.A/Shared/Unknown');
-    const unknown = await f.files.write('/Songbooks/Archive.A/Shared/Unknown/source.bin', 'unknown bytes', null);
-    const start = f.calls.length;
-    remove(f);
-    await run(f);
-    const book = manifest(f).books.old;
-    assert.equal(book.deleted, true);
-    assert.equal(book.folderId, before.books.old.folderId);
-    assert.equal(book.path, '/Songbooks/Archive.A');
-    assert.match(book.archive.path, /^\/Deleted\/Archive\.A \d{4}-\d{2}-\d{2} \d{4}$/);
-    assert.equal(book.archive.done, true);
-    assert.equal(f.entries.has('/songbooks/archive.a'), false);
-    const archived = [...f.entries.values()].find(e => e.id === original.id),
-      other = [...f.entries.values()].find(e => e.id === unknown.id);
-    assert.equal(archived.path, book.archive.path + '/Originals/Song.txt');
-    assert.equal(archived.text, original.text);
-    assert.equal(other.path, book.archive.path + '/Shared/Unknown/source.bin');
-    assert.equal(other.text, 'unknown bytes');
-    assert.equal(manifest(f).songs.one.fileId, before.songs.one.fileId);
-    assert.equal(manifest(f).songs.one.songbookId, 'target');
-    assert.equal(f.data.personal[0].capo, 3);
-    assert.equal(f.data.state.pending, false);
-    assert.equal(f.calls.slice(start).filter(c => c[0] === 'metadata').length, 0);
-    assert.equal(
-      f.calls.slice(start).some(c => c[0] === 'deleteBatch'),
-      false,
-    );
-  },
-);
+test('archive: a whole historical folder moves once, preserving Originals and unknown remaining files', async () => {
+  const f = await setup(),
+    before = manifest(f),
+    original = f.entries.get('/songbooks/archive.a/originals/song.txt');
+  await f.files.folder('/Songbooks/Archive.A/Shared/Unknown');
+  const unknown = await f.files.write('/Songbooks/Archive.A/Shared/Unknown/source.bin', 'unknown bytes', null);
+  const start = f.calls.length;
+  remove(f);
+  await run(f);
+  const book = manifest(f).books.old;
+  assert.equal(book.deleted, true);
+  assert.equal(book.folderId, before.books.old.folderId);
+  assert.equal(book.path, '/Songbooks/Archive.A');
+  assert.match(book.archive.path, /^\/Deleted\/Archive\.A \d{4}-\d{2}-\d{2} \d{4}$/);
+  assert.equal(book.archive.done, true);
+  assert.equal(f.entries.has('/songbooks/archive.a'), false);
+  const archived = [...f.entries.values()].find(e => e.id === original.id),
+    other = [...f.entries.values()].find(e => e.id === unknown.id);
+  assert.equal(archived.path, book.archive.path + '/Originals/Song.txt');
+  assert.equal(archived.text, original.text);
+  assert.equal(other.path, book.archive.path + '/Shared/Unknown/source.bin');
+  assert.equal(other.text, 'unknown bytes');
+  assert.equal(manifest(f).songs.one.fileId, before.songs.one.fileId);
+  assert.equal(manifest(f).songs.one.songbookId, 'target');
+  assert.equal(f.data.personal[0].capo, 3);
+  assert.equal(f.data.state.pending, false);
+  assert.equal(f.calls.slice(start).filter(c => c[0] === 'metadata').length, 0);
+  assert.equal(
+    f.calls.slice(start).some(c => c[0] === 'deleteBatch'),
+    false,
+  );
+});
 // #173: an unpublished offline song in a book deleted without a target waits for the user's choice.
 test('multi-device: stale membership cannot delete a published moved song or newer personal data; unpublished offline songs wait', async () => {
   const a = await setup(),
@@ -140,26 +136,22 @@ test('archive: recreation uses a new identity; an inactive device sees the new b
   assert.equal(manifest(a).deletedSongs?.one, undefined);
   assert.equal(b.data.state.pending, false);
 });
-test(
-  'archive: delete, transfer and recreate the same name offline completes within one manual synchronization',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const f = await setup(),
-      old = manifest(f).books.old.folderId;
-    remove(f);
-    f.change(d => {
-      d.songbooks.push({id: 'replacement', name: 'Archive.A'});
-      d.songs.push({...song('two', 'replacement'), origin: {kind: 'local', filename: 'New.cho', importedAt: ''}});
-      d.personal.push({songId: 'two', version: 3, chorus: {}});
-    });
-    await run(f);
-    assert.equal(manifest(f).books.old.archive.done, true);
-    assert.notEqual(manifest(f).books.replacement.folderId, old);
-    assert.equal(manifest(f).songs.one.songbookId, 'target');
-    assert.equal(manifest(f).songs.two.songbookId, 'replacement');
-    assert.equal(f.data.state.pending, false);
-  },
-);
+test('archive: delete, transfer and recreate the same name offline completes within one manual synchronization', async () => {
+  const f = await setup(),
+    old = manifest(f).books.old.folderId;
+  remove(f);
+  f.change(d => {
+    d.songbooks.push({id: 'replacement', name: 'Archive.A'});
+    d.songs.push({...song('two', 'replacement'), origin: {kind: 'local', filename: 'New.cho', importedAt: ''}});
+    d.personal.push({songId: 'two', version: 3, chorus: {}});
+  });
+  await run(f);
+  assert.equal(manifest(f).books.old.archive.done, true);
+  assert.notEqual(manifest(f).books.replacement.folderId, old);
+  assert.equal(manifest(f).songs.one.songbookId, 'target');
+  assert.equal(manifest(f).songs.two.songbookId, 'replacement');
+  assert.equal(f.data.state.pending, false);
+});
 test('archive: a lost reply recovers the same target without a second ID move', async () => {
   const f = await setup(),
     move = f.files.moveBatch;
@@ -378,71 +370,59 @@ test('archive: an older complete index with unchanged historical leftovers still
   assert.equal(manifest(f).books.old.archive.done, true);
   assert.equal(f.entries.has('/songbooks/archive.a'), false);
 });
-test(
-  'offline dependency: a replacement book can receive songs from a second deleted book before its name is free',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const f = await setup();
-    remove(f);
-    f.change(d => {
-      d.songbooks = [{id: 'replacement', name: 'Archive.A'}];
-      d.songs[0].songbookId = 'replacement';
-      d.journal.deletedBooks.target = {id: 'target', name: 'Target', deleted: true};
-    });
-    await run(f);
-    assert.equal(f.data.state.pending, false);
-    assert.equal(manifest(f).songs.one.songbookId, 'replacement');
-    assert.equal(manifest(f).books.replacement.path, '/Songbooks/Archive.A');
-    assert.equal(manifest(f).books.old.archive.done, true);
-    assert.equal(manifest(f).books.target.archive.done, true);
-    assert.equal(f.data.personal[0].capo, 3);
-  },
-);
-test(
-  'offline dependency: an existing target may take the deleted source book name before network return',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const f = await setup();
-    remove(f);
-    f.change(d => (d.songbooks[0].name = 'Archive.A'));
-    await run(f);
-    assert.equal(f.data.state.pending, false);
-    assert.equal(manifest(f).songs.one.songbookId, 'target');
-    assert.equal(manifest(f).books.target.name, 'Archive.A');
-    assert.equal(manifest(f).books.target.path, '/Songbooks/Archive.A');
-    assert.equal(manifest(f).books.old.archive.done, true);
-  },
-);
-test(
-  'first-join recovery never binds a newly created replacement to the explicitly retired old identity',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const f = fixture();
-    f.change(d => {
-      d.songbooks = [
-        {id: 'old', name: 'Archive.A'},
-        {id: 'target', name: 'Target'},
-      ];
-      d.songs = [song('one', 'old')];
-      d.personal = [{songId: 'one', version: 3, chorus: {}, capo: 3}];
-    });
-    f.fail('/.app/library.json');
-    await assert.rejects(run(f));
-    assert.equal(f.data.state.joined, undefined);
-    remove(f);
-    f.change(d => {
-      d.songbooks.push({id: 'replacement', name: 'Archive.A'});
-      d.songs.push(song('two', 'replacement'));
-      d.personal.push({songId: 'two', version: 3, chorus: {}});
-    });
-    await run(f);
-    assert.equal(f.data.state.bindings?.books.replacement, undefined);
-    assert.equal(manifest(f).songs.one.songbookId, 'target');
-    assert.equal(manifest(f).songs.two.songbookId, 'replacement');
-    assert.notEqual(manifest(f).books.old.folderId, manifest(f).books.replacement.folderId);
-    assert.equal(f.data.state.pending, false);
-  },
-);
+test('offline dependency: a replacement book can receive songs from a second deleted book before its name is free', async () => {
+  const f = await setup();
+  remove(f);
+  f.change(d => {
+    d.songbooks = [{id: 'replacement', name: 'Archive.A'}];
+    d.songs[0].songbookId = 'replacement';
+    d.journal.deletedBooks.target = {id: 'target', name: 'Target', deleted: true};
+  });
+  await run(f);
+  assert.equal(f.data.state.pending, false);
+  assert.equal(manifest(f).songs.one.songbookId, 'replacement');
+  assert.equal(manifest(f).books.replacement.path, '/Songbooks/Archive.A');
+  assert.equal(manifest(f).books.old.archive.done, true);
+  assert.equal(manifest(f).books.target.archive.done, true);
+  assert.equal(f.data.personal[0].capo, 3);
+});
+test('offline dependency: an existing target may take the deleted source book name before network return', async () => {
+  const f = await setup();
+  remove(f);
+  f.change(d => (d.songbooks[0].name = 'Archive.A'));
+  await run(f);
+  assert.equal(f.data.state.pending, false);
+  assert.equal(manifest(f).songs.one.songbookId, 'target');
+  assert.equal(manifest(f).books.target.name, 'Archive.A');
+  assert.equal(manifest(f).books.target.path, '/Songbooks/Archive.A');
+  assert.equal(manifest(f).books.old.archive.done, true);
+});
+test('first-join recovery never binds a newly created replacement to the explicitly retired old identity', async () => {
+  const f = fixture();
+  f.change(d => {
+    d.songbooks = [
+      {id: 'old', name: 'Archive.A'},
+      {id: 'target', name: 'Target'},
+    ];
+    d.songs = [song('one', 'old')];
+    d.personal = [{songId: 'one', version: 3, chorus: {}, capo: 3}];
+  });
+  f.fail('/.app/library.json');
+  await assert.rejects(run(f));
+  assert.equal(f.data.state.joined, undefined);
+  remove(f);
+  f.change(d => {
+    d.songbooks.push({id: 'replacement', name: 'Archive.A'});
+    d.songs.push(song('two', 'replacement'));
+    d.personal.push({songId: 'two', version: 3, chorus: {}});
+  });
+  await run(f);
+  assert.equal(f.data.state.bindings?.books.replacement, undefined);
+  assert.equal(manifest(f).songs.one.songbookId, 'target');
+  assert.equal(manifest(f).songs.two.songbookId, 'replacement');
+  assert.notEqual(manifest(f).books.old.folderId, manifest(f).books.replacement.folderId);
+  assert.equal(f.data.state.pending, false);
+});
 test('temporary folder conflict cannot adopt or move a foreign folder as the replacement identity', async () => {
   const f = await setup(),
     create = f.files.createFoldersBatch;
@@ -470,35 +450,31 @@ test('temporary folder conflict cannot adopt or move a foreign folder as the rep
   assert.ok([...f.entries.values()].some(e => e.id === foreign.id && e.path === foreign.path));
   assert.ok(Object.values(manifest(f).songs).every(link => link.songbookId !== 'replacement'));
 });
-test(
-  'unknown temporary-folder creation retires its path before retrying; a foreign folder is never adopted',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const f = await setup(),
-      create = f.files.createFoldersBatch;
-    let foreign;
-    f.files.createFoldersBatch = async entries => {
-      const temporary = entries.find(e => e.temporary);
-      if (temporary && !foreign) {
-        foreign = await f.files.folder(temporary.path);
-        await f.files.folder(temporary.path + '/Private');
-        await f.files.write(temporary.path + '/Private/foreign.cho', '{t: Foreign content}', null);
-        throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.request'}, 'unknown create launch');
-      }
-      return create(entries);
-    };
-    remove(f);
-    f.change(d => d.songbooks.push({id: 'replacement', name: 'Archive.A'}));
-    await assert.rejects(run(f));
-    await run(f);
-    assert.equal(f.data.state.namespaceJob, undefined);
-    assert.ok([...f.entries.values()].some(e => e.id === foreign.id && e.path === foreign.path));
-    assert.notEqual(manifest(f).books.replacement.folderId, foreign.id);
-    assert.ok(Object.values(manifest(f).books).some(b => b.deleted && !b.folderId && b.path === foreign.path));
-    assert.ok(Object.values(manifest(f).songs).every(s => s.origin.filename !== 'foreign.cho'));
-    assert.equal(f.data.state.pending, false);
-  },
-);
+test('unknown temporary-folder creation retires its path before retrying; a foreign folder is never adopted', async () => {
+  const f = await setup(),
+    create = f.files.createFoldersBatch;
+  let foreign;
+  f.files.createFoldersBatch = async entries => {
+    const temporary = entries.find(e => e.temporary);
+    if (temporary && !foreign) {
+      foreign = await f.files.folder(temporary.path);
+      await f.files.folder(temporary.path + '/Private');
+      await f.files.write(temporary.path + '/Private/foreign.cho', '{t: Foreign content}', null);
+      throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.request'}, 'unknown create launch');
+    }
+    return create(entries);
+  };
+  remove(f);
+  f.change(d => d.songbooks.push({id: 'replacement', name: 'Archive.A'}));
+  await assert.rejects(run(f));
+  await run(f);
+  assert.equal(f.data.state.namespaceJob, undefined);
+  assert.ok([...f.entries.values()].some(e => e.id === foreign.id && e.path === foreign.path));
+  assert.notEqual(manifest(f).books.replacement.folderId, foreign.id);
+  assert.ok(Object.values(manifest(f).books).some(b => b.deleted && !b.folderId && b.path === foreign.path));
+  assert.ok(Object.values(manifest(f).songs).every(s => s.origin.filename !== 'foreign.cho'));
+  assert.equal(f.data.state.pending, false);
+});
 test('a temporary folder at the expected path is insufficient proof after a status error', async () => {
   const f = await setup(),
     create = f.files.createFoldersBatch;
@@ -631,43 +607,39 @@ test('archive timestamp and target survive a failed intent publication before an
   assert.equal(manifest(f).books.old.archive.path, first.path);
   assert.equal(manifest(f).books.old.archive.done, true);
 });
-test(
-  'a postponed content conflict cannot adopt the provisional folder name as the replacement name',
-  {todo: '#158: synken blir ikke ferdig i samme runde når sanger flyttes'},
-  async () => {
-    const f = await setup(),
-      link = manifest(f).songs.one,
-      current = f.entries.get(link.path.toLowerCase());
-    await f.files.write(current.path, '{t: Server edit}\nRemote words', current.rev);
-    f.change(d => (d.songs[0].original += '\nLocal words'));
-    remove(f);
-    f.change(d => {
-      d.songbooks.push({id: 'replacement', name: 'Archive.A'});
-      d.songs.push({...song('two', 'replacement'), origin: {kind: 'local', filename: 'New.cho', importedAt: ''}});
-      d.personal.push({songId: 'two', version: 3, chorus: {}});
-    });
-    await run(f);
-    assert.equal(f.data.state.conflicts.length, 1);
-    assert.equal(f.data.state.archivePending, true);
-    assert.equal(f.data.songbooks.find(b => b.id === 'replacement').name, 'Archive.A');
-    const conflict = structuredClone(f.data.state.conflicts[0]);
-    for (let i = 0; i < 5; i++)
-      try {
-        await f.run(true, {conflict, choice: 'dropbox'});
-        break;
-      } catch (e) {
-        if (!(e instanceof RetrySync) || i === 4) throw e;
-      }
-    assert.equal(f.data.state.pending, false);
-    assert.equal(f.data.state.conflicts.length, 0);
-    assert.equal(manifest(f).books.replacement.name, 'Archive.A');
-    assert.equal(manifest(f).books.replacement.path, '/Songbooks/Archive.A');
-    assert.equal(manifest(f).books.old.archive.done, true);
-    assert.equal(manifest(f).songs.one.songbookId, 'target');
-    assert.equal(manifest(f).songs.two.songbookId, 'replacement');
-    assert.equal(f.data.songbooks.find(b => b.id === 'replacement').name, 'Archive.A');
-  },
-);
+test('a postponed content conflict cannot adopt the provisional folder name as the replacement name', async () => {
+  const f = await setup(),
+    link = manifest(f).songs.one,
+    current = f.entries.get(link.path.toLowerCase());
+  await f.files.write(current.path, '{t: Server edit}\nRemote words', current.rev);
+  f.change(d => (d.songs[0].original += '\nLocal words'));
+  remove(f);
+  f.change(d => {
+    d.songbooks.push({id: 'replacement', name: 'Archive.A'});
+    d.songs.push({...song('two', 'replacement'), origin: {kind: 'local', filename: 'New.cho', importedAt: ''}});
+    d.personal.push({songId: 'two', version: 3, chorus: {}});
+  });
+  await run(f);
+  assert.equal(f.data.state.conflicts.length, 1);
+  assert.equal(f.data.state.archivePending, true);
+  assert.equal(f.data.songbooks.find(b => b.id === 'replacement').name, 'Archive.A');
+  const conflict = structuredClone(f.data.state.conflicts[0]);
+  for (let i = 0; i < 5; i++)
+    try {
+      await f.run(true, {conflict, choice: 'dropbox'});
+      break;
+    } catch (e) {
+      if (!(e instanceof RetrySync) || i === 4) throw e;
+    }
+  assert.equal(f.data.state.pending, false);
+  assert.equal(f.data.state.conflicts.length, 0);
+  assert.equal(manifest(f).books.replacement.name, 'Archive.A');
+  assert.equal(manifest(f).books.replacement.path, '/Songbooks/Archive.A');
+  assert.equal(manifest(f).books.old.archive.done, true);
+  assert.equal(manifest(f).songs.one.songbookId, 'target');
+  assert.equal(manifest(f).songs.two.songbookId, 'replacement');
+  assert.equal(f.data.songbooks.find(b => b.id === 'replacement').name, 'Archive.A');
+});
 
 // #168 9: setlistekoblinger regnes som sangkoblinger når bokmappen arkiveres.
 function archiveWorld(setlists, conflicts = []) {

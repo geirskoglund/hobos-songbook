@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {emptyJournal} from '../src/core/sync-model.ts';
 import {newSyncState} from '../src/sync/state.ts';
 import {syncEngine} from '../src/sync/engine.ts';
@@ -11,6 +12,18 @@ export const song = (id = 'one', book = 'standard', original = '{t: En sang}\n[C
   key: null,
   origin: {kind: 'local', filename: 'en.txt', importedAt: '2026-01-01'},
 });
+/** Dropbox' content_hash: SHA-256 of each 4 MiB block, then SHA-256 of the block hashes in order. */
+function dropboxHash(text) {
+  const bytes = Buffer.from(text, 'utf8'),
+    blocks = [];
+  for (let start = 0; start < bytes.length; start += 4 * 1024 * 1024)
+    blocks.push(
+      createHash('sha256')
+        .update(bytes.subarray(start, start + 4 * 1024 * 1024))
+        .digest(),
+    );
+  return createHash('sha256').update(Buffer.concat(blocks)).digest('hex');
+}
 export function fixture() {
   let generation = 0,
     rev = 0,
@@ -99,7 +112,12 @@ export function fixture() {
       const current = new Map(
           [...entries.values()].map(e => [
             e.path.toLowerCase(),
-            {id: e.id, path: e.path, folder: Boolean(e.folder), ...(!e.folder ? {rev: e.rev} : {})},
+            {
+              id: e.id,
+              path: e.path,
+              folder: Boolean(e.folder),
+              ...(!e.folder ? {rev: e.rev, hash: dropboxHash(e.text)} : {}),
+            },
           ]),
         ),
         previous = cursors.get(cursor),
@@ -115,7 +133,7 @@ export function fixture() {
     async read(path) {
       calls.push(['read', path]);
       const item = find(path);
-      return item && !item.folder ? structuredClone(item) : null;
+      return item && !item.folder ? {...structuredClone(item), hash: dropboxHash(item.text)} : null;
     },
     async write(path, text, expected) {
       calls.push(['write', path]);
@@ -129,7 +147,7 @@ export function fixture() {
         failed = true;
         throw Error('lost response');
       }
-      return structuredClone(value);
+      return {...structuredClone(value), hash: dropboxHash(text)};
     },
     async beginUpload(text) {
       const id = 'fixture-session-' + ++sessionSequence;
@@ -163,9 +181,15 @@ export function fixture() {
           continue;
         }
         try {
-          const moved = await files.move(entry.from, to);
-          // A batch move answers with the full metadata, rev included.
-          results.push({value: structuredClone(find(moved.path))});
+          const moved = find((await files.move(entry.from, to)).path);
+          // A batch move answers with the full metadata, rev and content_hash included.
+          results.push({
+            value: {
+              id: moved.id,
+              path: moved.path,
+              ...(moved.folder ? {folder: true} : {rev: moved.rev, hash: dropboxHash(moved.text)}),
+            },
+          });
         } catch (error) {
           if (error.message === '409')
             results.push({failure: {code: 'SYNC-006', stage: 'dropbox.move-batch'}, collision: true});
