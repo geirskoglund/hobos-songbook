@@ -26,18 +26,9 @@ export const failureCodes = {
   bookName: 'SYNC-024',
 } as const;
 export type FailureCode = (typeof failureCodes)[keyof typeof failureCodes];
+/** #160: help text only where it tells the user something concrete to do; see REQUIREMENTS (synkfeil). */
 export const userActions = {
-  'mutation-state': 'Synkmetadata er uventet. Behold lokale data og kopier feilloggen for feilsøking.',
-  'check-move': 'Flyttingen kunne ikke bekreftes. Kontroller flyttingen i Dropbox og trykk Synkroniser.',
-  'check-folders': 'Mappeopprettelsen kunne ikke bekreftes. Kontroller mappene i Dropbox og trykk Synkroniser.',
-  reconnect: 'Koble til Dropbox på nytt.',
-  'retry-login': 'Start tilkoblingen på nytt med Koble til Dropbox.',
-  'open-app': 'Åpne appen fra den faste appadressen og prøv igjen.',
-  'book-names': 'Gi sangbøkene ulike navn og trykk Synkroniser.',
-  'remote-book-names': 'Gi sangbokmappene i Dropbox gyldige og ulike navn og trykk Synkroniser.',
   'free-space': 'Frigjør plass på enheten og prøv igjen.',
-  'folder-layout':
-    'Kontroller mappene i Dropbox. En fil står på en nødvendig mappeplassering; flytt filen eller endre filnavnet og prøv igjen.',
   'close-tabs': 'Lukk andre faner med appen og prøv igjen.',
   'update-browser': 'Åpne appen i en oppdatert nettleser og prøv igjen.',
 } as const;
@@ -51,6 +42,8 @@ export interface FailureInfo extends RateInfo {
   stage: string;
   status?: number;
   action?: keyof typeof userActions;
+  /** Internal follow-up, never shown as text under Synkroniser: lost access or an unconfirmed move. */
+  signal?: 'reconnect' | 'check-move';
 }
 export class SyncFailure extends Error {
   readonly info: FailureInfo;

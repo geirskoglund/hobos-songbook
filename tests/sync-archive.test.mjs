@@ -339,7 +339,7 @@ test('archive: moving its parent during an accepted job cannot adopt a replaceme
   };
   remove(f);
   await assert.rejects(run(f));
-  await assert.rejects(run(f), e => e.info?.action === 'check-folders');
+  await assert.rejects(run(f), e => e.info?.code === failureCodes.bookChanges && e.info.stage === 'sync.namespace');
   assert.equal(launches, 1);
   assert.equal(f.entries.has('/deleted'), false);
   assert.equal(manifest(f).books.old.archive.done, undefined);
@@ -496,8 +496,14 @@ test('a temporary folder at the expected path is insufficient proof after a stat
   };
   remove(f);
   f.change(d => d.songbooks.push({id: 'replacement', name: 'Archive.A'}));
-  await assert.rejects(run(f), error => error.info?.action === 'check-folders');
-  await assert.rejects(run(f), error => error.info?.action === 'check-folders');
+  await assert.rejects(
+    run(f),
+    error => error.info?.code === failureCodes.changed && error.info.stage === 'sync.namespace' && !error.info.signal,
+  );
+  await assert.rejects(
+    run(f),
+    error => error.info?.code === failureCodes.changed && error.info.stage === 'sync.namespace' && !error.info.signal,
+  );
   assert.equal(launches, 1);
   assert.equal(f.data.state.namespaceJob.jobId, 'pending-temporary');
   assert.ok(JSON.parse(f.entries.get('/.app/mutation.json').text).owner);

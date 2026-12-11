@@ -55,7 +55,7 @@ export async function archiveBooks(
     const parent = hooks.find(anchored.parentId);
     if (!parent?.folder || pathKey(parent.path) !== pathKey(deletedFolder))
       throw new SyncFailure(
-        {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-folders'},
+        {code: failureCodes.bookChanges, stage: 'sync.namespace'},
         'Arkivroten er erstattet eller flyttet.',
       );
   }
@@ -71,10 +71,7 @@ export async function archiveBooks(
     if (!actual) continue;
     if (!book.archive && !isBookPath(actual.path)) continue;
     if (!actual.folder)
-      throw new SyncFailure(
-        {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-folders'},
-        'Arkivkilden er ikke en mappe.',
-      );
+      throw new SyncFailure({code: failureCodes.bookChanges, stage: 'sync.namespace'}, 'Arkivkilden er ikke en mappe.');
     // Links of every file kind hold the folder (#168): their files follow them to the target book first.
     const holds = (link: {songbookId: string; fileId?: string; path: string}) =>
       link.songbookId === book.id ||
@@ -120,7 +117,7 @@ export async function archiveBooks(
       const saved = state.archiveIntents?.[book.id];
       if (saved && saved.folderId !== book.folderId)
         throw new SyncFailure(
-          {code: failureCodes.manifest, stage: 'sync.namespace', action: 'mutation-state'},
+          {code: failureCodes.manifest, stage: 'sync.namespace'},
           'Arkivintensjonen tilhører en annen mappe.',
         );
       if (saved) {
@@ -136,7 +133,7 @@ export async function archiveBooks(
     const intent = book.archive;
     if (intent.parentId !== root.id)
       throw new SyncFailure(
-        {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-folders'},
+        {code: failureCodes.bookChanges, stage: 'sync.namespace'},
         'Arkivroten er erstattet eller flyttet.',
       );
     if (pathKey(actual.path) === pathKey(intent.path)) {
@@ -146,7 +143,7 @@ export async function archiveBooks(
     }
     if (!isBookPath(actual.path))
       throw new SyncFailure(
-        {code: failureCodes.bookChanges, stage: 'sync.namespace', action: 'check-move'},
+        {code: failureCodes.bookChanges, stage: 'sync.namespace', signal: 'check-move'},
         'Arkivflyttingen er fortsatt uavklart.',
       );
     let target = intent.path,

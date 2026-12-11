@@ -139,7 +139,7 @@ export function dropboxAdapter(
             : 'other';
   function loseAccess(stage: string, status: number): never {
     const failure = new SyncFailure(
-      {code: failureCodes.authentication, stage, status, action: 'reconnect'},
+      {code: failureCodes.authentication, stage, status, signal: 'reconnect'},
       'Dropbox avviste den lagrede tilgangen.',
     );
     localStorage.removeItem(authKey);
@@ -284,14 +284,14 @@ export function dropboxAdapter(
       value = JSON.parse(raw);
     } catch (cause) {
       throw new SyncFailure(
-        {code: failureCodes.credentials, stage: 'dropbox.oauth', action: 'reconnect'},
+        {code: failureCodes.credentials, stage: 'dropbox.oauth', signal: 'reconnect'},
         'Ugyldig lagret tilkobling.',
         cause,
       );
     }
     if (value?.version !== 1 || !value.accountId || !value.refreshToken)
       throw new SyncFailure(
-        {code: failureCodes.credentials, stage: 'dropbox.oauth', action: 'reconnect'},
+        {code: failureCodes.credentials, stage: 'dropbox.oauth', signal: 'reconnect'},
         'Ugyldig lagret tilkobling.',
       );
     return value;
@@ -359,7 +359,7 @@ export function dropboxAdapter(
   async function connect(bookId?: string) {
     if (location.origin + location.pathname !== config.redirect)
       throw new SyncFailure(
-        {code: failureCodes.configuration, stage: 'dropbox.oauth', action: 'open-app'},
+        {code: failureCodes.configuration, stage: 'dropbox.oauth'},
         'Dropbox-tilkobling må startes fra den faste appadressen.',
       );
     const pending: Pending = {state: random(), verifier: random(), redirect: config.redirect, created: Date.now()};
@@ -418,7 +418,7 @@ export function dropboxAdapter(
       pending.created > Date.now()
     )
       throw new SyncFailure(
-        {code: failureCodes.oauthReturn, stage: 'dropbox.oauth', action: 'retry-login'},
+        {code: failureCodes.oauthReturn, stage: 'dropbox.oauth'},
         'Dropbox-returen er ugyldig eller utløpt.',
       );
     const sharing = pending.sharing;
@@ -581,14 +581,9 @@ export function dropboxAdapter(
         const pollError = reason ?? summary.split('/')[0];
         if (pollError === 'invalid_async_job_id') throw new DropboxError(409, pollError, statusStage);
         if (pollError === 'internal_error') {
-          const action =
-            statusStage === 'dropbox.move-batch'
-              ? 'check-move'
-              : statusStage === 'dropbox.folders-batch'
-                ? 'check-folders'
-                : undefined;
+          const signal = statusStage === 'dropbox.move-batch' ? 'check-move' : undefined;
           throw new BatchStatusUnconfirmed(
-            {code: failureCodes.changed, stage: statusStage, status: 409, action},
+            {code: failureCodes.changed, stage: statusStage, status: 409, signal},
             'Dropbox kunne ikke bekrefte statusen for batchen.',
           );
         }
@@ -1341,7 +1336,7 @@ export function dropboxAdapter(
       }
       if (current.kind !== 'folder')
         throw new SyncFailure(
-          {code: failureCodes.folderOccupied, stage: 'dropbox.ensure-folder', action: 'folder-layout'},
+          {code: failureCodes.folderOccupied, stage: 'dropbox.ensure-folder'},
           'Dropbox-stien er opptatt av en fil.',
         );
       if (typeof current.id !== 'string' || !current.id || typeof current.path !== 'string')

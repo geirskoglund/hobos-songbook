@@ -259,7 +259,7 @@ export class SyncSession {
         known = remote.books[marker.id];
       if (known && !same(known, marker))
         throw new SyncFailure(
-          {code: failureCodes.manifest, stage: 'sync.namespace', action: 'mutation-state'},
+          {code: failureCodes.manifest, stage: 'sync.namespace'},
           'Reservasjonen av den midlertidige stien er endret.',
         );
       remote.books[marker.id] = marker;

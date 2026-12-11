@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {dropboxAdapter, DropboxError, dropboxConfig} from '../src/adapters/dropbox.ts';
-import {DeferredSync, SyncFailure, failureCodes, failureText} from '../src/core/failure.ts';
+import {DeferredSync, SyncFailure, failureCodes, failureText, userActions} from '../src/core/failure.ts';
 import {syncDiagnostics} from '../src/sync/diagnostics.ts';
 import {environment} from '../src/environment.ts';
 const env = environment('test', 'a'.repeat(40), '38');
@@ -106,7 +106,7 @@ test('a genuine file collision and malformed creation response remain real failu
     );
     await assert.rejects(
       occupied.files.folder('/Songbooks'),
-      e => e.info.code === failureCodes.folderOccupied && e.info.action === 'folder-layout',
+      e => e.info.code === failureCodes.folderOccupied && !e.info.action,
     );
     const malformed = dropboxAdapter(env, async url =>
       url.endsWith('/get_metadata')
@@ -356,10 +356,35 @@ test('reports remain associated with their own incident and are never uploaded t
     const state = JSON.parse(localStorage.getItem(`${env.namespace}:sync-diagnostics-v1`));
     assert.deepEqual(state.pending, [b.id]);
   }));
-test('known user guidance survives local persistence without storing arbitrary message text', () =>
+test('#160: sync failures have help text only for the three approved concrete instructions', () => {
+  assert.deepEqual(userActions, {
+    'free-space': 'Frigjør plass på enheten og prøv igjen.',
+    'close-tabs': 'Lukk andre faner med appen og prøv igjen.',
+    'update-browser': 'Åpne appen i en oppdatert nettleser og prøv igjen.',
+  });
+  assert.equal(
+    failureText({code: failureCodes.storage, stage: 'app.storage', action: 'free-space'}),
+    'Synkronisering feilet (Feilkode SYNC-017). Frigjør plass på enheten og prøv igjen.',
+  );
+  assert.equal(
+    failureText({code: failureCodes.storage, stage: 'app.storage', action: 'close-tabs'}),
+    'Synkronisering feilet (Feilkode SYNC-017). Lukk andre faner med appen og prøv igjen.',
+  );
+  assert.equal(
+    failureText({code: failureCodes.browser, stage: 'app.capability', action: 'update-browser'}),
+    'Synkronisering feilet (Feilkode SYNC-018). Åpne appen i en oppdatert nettleser og prøv igjen.',
+  );
+});
+test('approved user guidance survives local persistence; retired guidance and message text do not', () =>
   browser(async () => {
     const d = syncDiagnostics(env);
-    d.record(
+    const first = d.record(
+      new SyncFailure({code: failureCodes.storage, stage: 'app.storage', action: 'free-space'}, 'PRIVATE_API_DETAILS'),
+      'sync.run',
+      false,
+      [],
+    ).entry;
+    const retired = d.record(
       new SyncFailure(
         {code: failureCodes.authentication, stage: 'dropbox.request', status: 401, action: 'reconnect'},
         'PRIVATE_API_DETAILS',
@@ -367,7 +392,7 @@ test('known user guidance survives local persistence without storing arbitrary m
       'sync.run',
       true,
       [],
-    );
+    ).entry;
     const callback = d.record(
       new DropboxError(401, 'PRIVATE_API_DETAILS', 'dropbox.account'),
       'dropbox.oauth',
@@ -380,7 +405,14 @@ test('known user guidance survives local persistence without storing arbitrary m
     await new Promise(setImmediate);
     const restored = syncDiagnostics(env),
       entry = restored.active();
-    assert.equal(failureText(entry.failure), 'Synkronisering feilet (Feilkode SYNC-004). Koble til Dropbox på nytt.');
+    assert.equal(failureText(restored.entry(retired.id).failure), 'Synkronisering feilet (Feilkode SYNC-004)');
+    // An entry saved by an older build keeps its internal follow-up, but no longer as a help text.
+    assert.equal(restored.entry(retired.id).failure.signal, 'reconnect');
+    assert.equal(restored.entry(retired.id).failure.action, undefined);
+    assert.equal(
+      failureText(restored.entry(first.id).failure),
+      'Synkronisering feilet (Feilkode SYNC-017). Frigjør plass på enheten og prøv igjen.',
+    );
     assert.ok(!restored.text(entry).includes('PRIVATE_API_DETAILS'));
     assert.equal(failureText(restored.entry(callback.id).failure), 'Synkronisering feilet (Feilkode SYNC-004)');
   }));

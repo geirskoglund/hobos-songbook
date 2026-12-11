@@ -1811,9 +1811,6 @@ main > section {
   justify-content: center;
   gap: 16px;
 }
-.sync-connect .hint:empty {
-  display: none;
-}
 #sync {
   padding-bottom: var(--safe-bottom);
 }

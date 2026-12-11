@@ -82,6 +82,7 @@ export interface SyncLog {
     stage: string;
     status?: number;
     action?: FailureInfo['action'];
+    signal?: FailureInfo['signal'];
     type: string;
     causeType?: string;
     stack: {line: number; column: number}[];
@@ -307,6 +308,11 @@ function environmentInfo(): EnvironmentInfo {
     });
   return safeEnvironment(info);
 }
+/** Builds before #160 stored these internal follow-ups as help texts; read them as signals. */
+function signalOf(failure: {action?: string; signal?: string}): Pick<FailureInfo, 'signal'> {
+  const signal = failure.signal ?? failure.action;
+  return signal === 'reconnect' || signal === 'check-move' ? {signal} : {};
+}
 function safeLog(value: SyncLog): SyncLog {
   const status = value.failure.status;
   return {
@@ -326,6 +332,7 @@ function safeLog(value: SyncLog): SyncLog {
       ...(value.failure.action && Object.hasOwn(userActions, value.failure.action)
         ? {action: value.failure.action}
         : {}),
+      ...signalOf(value.failure),
       type: errorTypes.has(value.failure.type) ? value.failure.type : 'Error',
       ...(value.failure.causeType && errorTypes.has(value.failure.causeType)
         ? {causeType: value.failure.causeType}
@@ -461,6 +468,7 @@ export function syncDiagnostics(env: AppEnvironment, notify: () => void = () => 
           stage: info.stage,
           status: info.status,
           action: info.action,
+          signal: info.signal,
           ...safeRate(info, rateStatus(info)),
           type: error instanceof Error ? error.name : 'Error',
           causeType: error instanceof Error && error.cause instanceof Error ? error.cause.name : undefined,

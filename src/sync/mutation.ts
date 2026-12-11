@@ -157,7 +157,7 @@ export function mutationFence(
     const lock = current ? parse(current.text) : null;
     if ((state.mutationFileId && !current) || (current && state.mutationFileId && current.id !== state.mutationFileId))
       throw new SyncFailure(
-        {code: failureCodes.manifest, stage: 'sync.namespace', action: 'mutation-state'},
+        {code: failureCodes.manifest, stage: 'sync.namespace'},
         'Kjent mutasjonsvern er erstattet eller fjernet.',
       );
     // The lock was held here and has another owner now, or none: another device took it over.

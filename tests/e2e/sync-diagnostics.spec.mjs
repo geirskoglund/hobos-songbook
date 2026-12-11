@@ -167,8 +167,10 @@ test('failed clipboard access preserves the log and does not add status text', a
   await expect(page.locator('#sync-status textarea')).toHaveCount(0);
   await expect(page.locator('dialog[open]')).toHaveCount(0);
 });
-test('an authentication failure remains locally copyable after Dropbox access is removed', async ({page, context}) => {
-  await stubClipboard(page);
+test('#160: an authentication failure is logged locally after Dropbox access is removed, with nothing shown under Koble til Dropbox', async ({
+  page,
+  context,
+}) => {
   const mock = await dropboxMock(context);
   await page.goto(url);
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
@@ -176,19 +178,17 @@ test('an authentication failure remains locally copyable after Dropbox access is
   mock.fault('/list_folder/continue', 401);
   await page.locator('#dropbox-sync').click();
   await expect(page.locator('#dropbox-connect')).toBeVisible();
-  await expect(page.locator('.sync-connect [role=status]')).toContainText('Feilkode SYNC-004');
-  await expect(page.locator('.sync-connect [role=status]')).toContainText('Koble til Dropbox på nytt.');
+  await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toHaveCount(0);
+  const log = await page.evaluate(() => JSON.parse(localStorage.getItem('hobos-songbook-test:sync-diagnostics-v1')));
+  expect(log.entries.find(entry => entry.id === log.active).failure.code).toBe('SYNC-004');
   for (const width of [320, 768, 1440]) {
     await page.setViewportSize({width, height: 800});
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     await expect(page.locator('.topbar')).toBeInViewport();
-    await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({path: `work/sync-diagnostics/auth-error-${width}.png`});
   }
-  await page.getByRole('button', {name: 'Kopier feillogg', exact: true}).click();
-  const text = await copiedText(page);
-  expect(JSON.parse(text.split('\n\n')[1]).failure.code).toBe('SYNC-004');
   expect(mock.find('/.app/sync-errors.json')).toBeUndefined();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
 });
@@ -236,8 +236,8 @@ test('disconnecting during a retry cannot resurrect its earlier failure or leave
     release();
   }
   await expect(page.locator('#dropbox-connect')).toBeVisible();
-  await expect(page.locator('.sync-connect [role=status]')).toBeHidden();
-  await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toBeHidden();
+  await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
+  await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toHaveCount(0);
   const button = await page.locator('#dropbox-connect').boundingBox(),
     container = await page.locator('.sync-connect').boundingBox();
   expect(Math.abs(button.y + button.height / 2 - container.y - container.height / 2)).toBeLessThan(2);
@@ -264,7 +264,7 @@ test('an ordinary Dropbox folder rename waits for manual sync without generating
   expect(JSON.parse(mock.find('/.app/library.json').text).books.standard.name).toBe('Nytt navn');
   expect(mock.find('/.app/sync-errors.json')).toBeUndefined();
 });
-test('a real folder collision gives concrete user guidance and unconfirmed revocation shows no message', async ({
+test('#160: a real folder collision shows only the coded failure, and unconfirmed revocation shows no message', async ({
   page,
   context,
 }) => {
@@ -276,8 +276,7 @@ test('a real folder collision gives concrete user guidance and unconfirmed revoc
   mock.entries.delete('/.app/songs');
   mock.put('/.app/songs', 'PRIVATE_FILE_CONTENT');
   await page.locator('#dropbox-sync').click();
-  await expect(page.locator('#sync-status')).toContainText('Feilkode SYNC-010');
-  await expect(page.locator('#sync-status')).toContainText('flytt filen eller endre filnavnet');
+  await expect(page.locator('#sync-status')).toHaveText('Synkronisering feilet (Feilkode SYNC-010)');
   expect(mock.find('/.app/songs').text).toBe('PRIVATE_FILE_CONTENT');
   await page.setViewportSize({width: 320, height: 800});
   await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toBeInViewport();
@@ -290,7 +289,7 @@ test('a real folder collision gives concrete user guidance and unconfirmed revoc
     .getByRole('button', {name: 'Koble fra', exact: true})
     .click();
   await expect(page.locator('#dropbox-connect')).toBeVisible();
-  await expect(page.locator('.sync-connect [role=status]')).toHaveText('');
+  await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
 });
 
 for (const lostAfterRevoke of [false, true])
@@ -314,7 +313,7 @@ for (const lostAfterRevoke of [false, true])
       .getByRole('button', {name: 'Koble fra', exact: true})
       .click();
     await expect(page.locator('#dropbox-connect')).toBeVisible();
-    await expect(page.locator('.sync-connect [role=status]')).toHaveText('');
+    await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('hobos-songbook-test:dropbox-auth-v1'))).toBeNull();
     expect(revoked).toBe(lostAfterRevoke);
     // The mock's normal connection bootstrap must not reconnect this restart.
@@ -322,7 +321,7 @@ for (const lostAfterRevoke of [false, true])
     await page.reload();
     await syncPage(page);
     await expect(page.locator('#dropbox-connect')).toBeVisible();
-    await expect(page.locator('.sync-connect [role=status]')).toHaveText('');
+    await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
   });
 
 test('disconnect renews an expired access token before revoking it', async ({page, context}) => {
@@ -353,7 +352,7 @@ test('disconnect renews an expired access token before revoking it', async ({pag
   await expect(page.locator('#dropbox-connect')).toBeVisible();
   await expect.poll(() => bearers).toEqual(['Bearer fixture-access']);
   expect(mock.calls.slice(start).map(c => c.endpoint)).toEqual(['/oauth2/token']);
-  await expect(page.locator('.sync-connect [role=status]')).toHaveText('');
+  await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
 });
 test('#106: disabled controls show the normal arrow, also where the control otherwise shows a hand', async ({
   page,

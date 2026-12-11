@@ -310,7 +310,7 @@ test('AK37-01: single-use callback, exact environment, granted scopes, refresh, 
     assert.equal(adapter.account().id, 'dbid:one');
     await assert.rejects(
       adapter.files.read('/.app/library.json'),
-      error => error.info?.code === 'SYNC-004' && error.info.action === 'reconnect',
+      error => error.info?.code === 'SYNC-004' && error.info.signal === 'reconnect',
     );
     assert.equal(adapter.account(), null);
     assert.ok(

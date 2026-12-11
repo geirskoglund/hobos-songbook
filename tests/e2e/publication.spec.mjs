@@ -559,15 +559,14 @@ for (const operation of ['share link', 'publish'])
       await action(page, 'Utfør').click();
     }
     await expect(action(page, 'Koble til Dropbox')).toBeVisible();
-    await expect(page.locator('#sync .sync-connect [role=status]')).toHaveText(
-      'Synkronisering feilet (Feilkode SYNC-004). Koble til Dropbox på nytt.',
-    );
-    await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toBeVisible();
+    // #160: nothing is shown under Koble til Dropbox; the failure is still logged locally.
+    await expect(page.locator('#sync .sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
     const report = await page.evaluate(() => {
       const log = JSON.parse(localStorage.getItem('hobos-songbook-test:sync-diagnostics-v1'));
       return log.entries.find(entry => entry.id === log.active);
     });
-    expect(report.failure).toMatchObject({code: 'SYNC-004', status: 400, action: 'reconnect'});
+    expect(report.failure).toMatchObject({code: 'SYNC-004', status: 400, signal: 'reconnect'});
+    expect(report.failure.action).toBeUndefined();
     expect(report.operations.map(call => call.status)).toEqual(expect.arrayContaining([401, 400]));
     await expect(page.locator('#songbooks-status')).toHaveText('');
     expect([rejected, refreshes]).toEqual([1, 1]);

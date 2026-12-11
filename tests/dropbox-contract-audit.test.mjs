@@ -224,7 +224,7 @@ for (const tokenError of ['invalid_grant', 'invalid_client'])
           error =>
             error.info.code === 'SYNC-004' &&
             error.info.status === (lost ? 400 : 401) &&
-            error.info.action === (lost ? 'reconnect' : undefined),
+            error.info.signal === (lost ? 'reconnect' : undefined),
         );
         assert.equal(a.account()?.id, lost ? undefined : 'fixture');
         assert.deepEqual(
@@ -246,7 +246,7 @@ test('AK37-01: an expired response after renewal completes the request without a
       return Response.json({error_summary: 'expired_access_token/'}, {status: 401});
     },
     async (a, events) => {
-      await assert.rejects(a.files.metadata('/fixture'), error => error.info.code === 'SYNC-004' && !error.info.action);
+      await assert.rejects(a.files.metadata('/fixture'), error => error.info.code === 'SYNC-004' && !error.info.signal);
       assert.equal(refreshes, 1);
       assert.equal(a.account().id, 'fixture');
       assert.deepEqual(
