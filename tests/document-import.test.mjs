@@ -235,7 +235,7 @@ test('#193 pdf: two columns give the title over both first, then the whole left 
   assert.deepEqual(rest, ['Venstre to', '', 'Venstre tre', 'Høyre en', 'Høyre to', 'Høyre tre', '']);
 });
 
-test('#193 pdf: page numbers alone at the top or bottom are left out, and page breaks give no blank lines', async () => {
+test('#193 pdf: page numbers alone at the top or bottom are left out, and a page break gives one blank line', async () => {
   assert.equal(
     (await pdf('flere-sider.pdf')).original,
     lines(
@@ -244,8 +244,30 @@ test('#193 pdf: page numbers alone at the top or bottom are left out, and page b
       'Vers en linje to',
       '',
       'Vers to linje en',
+      '',
       'Vers to linje to',
+      '',
       'Vers to linje tre',
+    ),
+  );
+});
+
+test('#193 pdf: one column whose last lines have chords far to the right is not read as two columns', async () => {
+  // Skrevet i Courier New med mellomrom; G-ene i siste vers står til høyre for alle ordene under dem.
+  assert.equal(
+    (await pdf('en-spalte-mono.pdf')).original,
+    lines(
+      '{title: en-spalte-mono}',
+      'Nordlys',
+      'C         G',
+      'Over fjellet brenner lyset',
+      'Am        F',
+      'Og natta synger stille',
+      '',
+      'C             G',
+      'Ja, ja',
+      'C             G',
+      'Nei, nei',
     ),
   );
 });

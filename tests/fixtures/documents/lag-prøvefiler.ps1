@@ -211,6 +211,12 @@ try {
   $start.InsertBreak(8)
   Save-Pdf $doc 'to-spalter'
 
+  # Én spalte i Courier New med mellomrom, der akkordene i siste vers står til høyre for alle ordene under dem.
+  $doc = $word.Documents.Add()
+  Write-Paragraphs $doc @('Nordlys', 'C         G', 'Over fjellet brenner lyset', 'Am        F', 'Og natta synger stille', '', 'C             G', 'Ja, ja', 'C             G', 'Nei, nei')
+  $doc.Content.Font.Name = 'Courier New'
+  Save-Pdf $doc 'en-spalte-mono'
+
   # Tre sider med sidetall øverst og nederst, og sideskift (wdPageBreak = 7) midt i et vers.
   $doc = $word.Documents.Add()
   Write-Paragraphs $doc @('Vers en linje en', 'Vers en linje to', '', 'Vers to linje en', 'Vers to linje to', 'Vers to linje tre')

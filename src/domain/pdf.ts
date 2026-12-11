@@ -119,12 +119,19 @@ function columnBoundary(lines: Line[], gutter: number): number | undefined {
   }
   return undefined;
 }
-/** Linjene i leserekkefølge: tekst over begge spaltene først, så hele venstre spalte og så høyre. */
+const crosses = (line: Line, boundary: number) =>
+  line.pieces[0].x < boundary && Math.max(...line.pieces.map(piece => piece.x + piece.width)) > boundary;
+/**
+ * Linjene i leserekkefølge: tekst over begge spaltene først, så hele venstre spalte og så høyre. Teksten over
+ * spaltene må gå over grensen og være kortere enn spaltene; ellers er det de siste linjene i én spalte, for
+ * eksempel akkorder langt til høyre.
+ */
 function columns(lines: Line[], gutter: number): Line[][] {
   for (let start = 0; start < lines.length - 1; start++) {
     const below = lines.slice(start),
       boundary = columnBoundary(below, gutter);
     if (boundary === undefined) continue;
+    if (start > below.length || lines.slice(0, start).some(line => !crosses(line, boundary))) continue;
     return [
       ...(start ? [lines.slice(0, start)] : []),
       ...columns(side(below, boundary, false), gutter),
@@ -180,9 +187,9 @@ const ruler = (below: Built | undefined, left: number, charWidth: number) => (x:
 
 /**
  * Teksten i en PDF som ChordPro (#193). Tekstbitene på samme høyde blir én linje, side for side og spalte for
- * spalte. Et tydelig sprang mellom linjene blir én tom linje; side- og spalteskift gir ingen. Et sidetall alene
- * øverst eller nederst på siden tas ikke med. Er den første teksten på første side minst 1,3 ganger så stor som
- * teksten ellers, blir den `{title: …}`. Kaster når PDF-en ikke kan leses eller ikke har tekst.
+ * spalte. Et tydelig sprang mellom linjene og et sideskift blir én tom linje; et spalteskift gir ingen. Et sidetall
+ * alene øverst eller nederst på siden tas ikke med. Er den første teksten på første side minst 1,3 ganger så stor
+ * som teksten ellers, blir den `{title: …}`. Kaster når PDF-en ikke kan leses eller ikke har tekst.
  */
 export async function readPdf(bytes: Uint8Array): Promise<string> {
   const pages = await readPages(bytes);
@@ -211,6 +218,8 @@ export async function readPdf(bytes: Uint8Array): Promise<string> {
   const gapBefore = (group: Line[], index: number) => index > 0 && group[index - 1].y - group[index].y > 1.7 * step;
   const paragraphs: Paragraph[] = [];
   for (const [number, {page, lines: group}] of groups.entries()) {
+    // Et sideskift gir én tom linje; documentText slår sammen flere tomme linjer på rad til én.
+    if (number && page !== groups[number - 1].page) paragraphs.push({text: '', title: false});
     const left = Math.min(...group.map(line => line.pieces[0].x));
     const built: Built[] = [];
     for (let index = group.length - 1; index >= 0; index--) {
