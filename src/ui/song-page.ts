@@ -104,7 +104,7 @@ export function startSongPage(
     sessionEdited = true;
     if (active) saver.edited();
     const state = session!.personal,
-      key = JSON.stringify([state.capo, state.chordGrid]);
+      key = JSON.stringify([state.capo, state.chordGrid, state.tempo]);
     const tuning = reader.querySelector('.song-tuning');
     if (tuning) tuning.textContent = state.tuning || 'Standard stemming';
     if (source || visualPersonal !== key) {
@@ -223,7 +223,7 @@ export function startSongPage(
     const shown = session.song;
     personal = session.personal;
     active = shown;
-    visualPersonal = JSON.stringify([personal.capo, personal.chordGrid]);
+    visualPersonal = JSON.stringify([personal.capo, personal.chordGrid, personal.tempo]);
     editMenu.hidden = false;
     editMenu.replaceChildren(icon(editing ? 'visning' : 'rediger'), element('span', editing ? 'Visning' : 'Rediger'));
     editMenu.setAttribute('aria-label', editing ? 'Visning' : 'Rediger');

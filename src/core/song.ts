@@ -44,6 +44,8 @@ export interface SongPersonal {
   capo?: number | null;
   chordView?: 'sounding' | 'grips';
   tuning?: string;
+  /** Personlig tempo i slag per minutt; vises i stedet for sangens. 0 eller manglende betyr ingen. */
+  tempo?: number;
   notes?: Record<string, PersonalNote>;
   annotations?: Record<string, Annotation>;
 }

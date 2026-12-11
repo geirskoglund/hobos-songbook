@@ -5,7 +5,7 @@ import {renderContent, type DynamicsContext} from './song-content.ts';
 import type {parseChordPro} from '../domain/chordpro.ts';
 import {gripKey, transposeChord, transposeGrid} from '../domain/personal.ts';
 import {selectSongGrid} from '../domain/song-grid.ts';
-import {tempoText} from '../domain/song-details.ts';
+import {shownTempo, tempoText} from '../domain/song-details.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 
 export interface SongViewOptions {
@@ -52,8 +52,9 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
   const time = element('span', parsed.time, 'song-key');
   time.setAttribute('aria-label', `Takt: ${parsed.time}`);
   metadata.append(time);
-  if (parsed.tempo || editing)
-    metadata.append(element('span', parsed.tempo ? tempoText(parsed.tempo) : 'Uten tempo', 'song-key'));
+  // Personlig tempo vises i stedet for sangens, uten egen merking.
+  const tempo = shownTempo(parsed.tempo, current());
+  if (tempo || editing) metadata.append(element('span', tempo ? tempoText(tempo) : 'Uten tempo', 'song-key'));
   showChart();
   function showMetadata() {
     const state = current();

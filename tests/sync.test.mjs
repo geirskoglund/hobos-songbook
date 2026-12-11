@@ -609,3 +609,62 @@ test('AK37-08/09: a physically new folder at a deleted book name gets a new iden
   assert.notEqual(newBook.id, 'standard');
   assert.equal(f.data.state.manifest.books.standard.deleted, true);
 });
+test('#215: a personal tempo is stored in the personal layer and synced to another device; «Uten tempo» syncs too', async () => {
+  const f = fixture();
+  f.change(d => (d.personal[0].tempo = 96));
+  await f.run();
+  const person = parsePersonal((await f.files.read('/.app/songs/one.json')).text, 'one');
+  assert.equal(person.data.tempo, 96);
+  assert.equal(person.data.capo, 2);
+  const first = f.data;
+  // Another device joins and gets the tempo with the other personal adaptations.
+  f.data = {
+    songs: [],
+    songbooks: [{id: 'standard', name: 'Standard'}],
+    personal: [],
+    setlists: [],
+    journal: emptyJournal(),
+    state: newSyncState('account'),
+  };
+  await f.run();
+  assert.equal(f.data.personal[0].tempo, 96);
+  assert.equal(f.data.personal[0].capo, 2);
+  assert.equal(f.data.songs[0].original, first.songs[0].original);
+  // The second device removes it; the first device gets «Uten tempo» after Synkroniser.
+  f.change(d => (d.personal[0].tempo = 0));
+  await f.run();
+  f.data = first;
+  await f.run();
+  assert.equal(f.data.personal[0].tempo ?? 0, 0);
+  assert.equal(f.data.personal[0].capo, 2);
+});
+test('#215: an older personal layer without tempo is read without errors and without losing other data', () => {
+  const data = {
+    songId: 'one',
+    version: 3,
+    chorus: {'line:2': true},
+    capo: 3,
+    tuning: 'DADGAD',
+    chordGrid: '| C |',
+    notes: {n: {line: 1, text: 'Notat'}},
+  };
+  const text = JSON.stringify({version: 1, songId: 'one', original: {rev: 'r1', hash: 'a'.repeat(64)}, data});
+  const person = parsePersonal(text, 'one');
+  assert.deepEqual(person.data, data);
+  assert.equal(person.data.tempo, undefined);
+});
+test('#215: personal tempo changed on both devices is a personal conflict, chosen like capo', async () => {
+  const f = fixture();
+  await f.run();
+  const person = await f.files.read('/.app/songs/one.json');
+  const p = JSON.parse(person.text);
+  p.data.tempo = 90;
+  await f.files.write(person.path, JSON.stringify(p), person.rev);
+  f.change(d => (d.personal[0].tempo = 140));
+  await f.run();
+  assert.equal(f.data.state.conflicts.length, 1);
+  assert.equal(f.data.state.conflicts[0].kind, 'personal');
+  await f.run(true, {conflict: f.data.state.conflicts[0], choice: 'dropbox'});
+  assert.equal(f.data.state.conflicts.length, 0);
+  assert.equal(f.data.personal[0].tempo, 90);
+});

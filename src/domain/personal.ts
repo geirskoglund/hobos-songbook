@@ -11,6 +11,7 @@ export function personalChanges(
   const fields: Partial<SongPersonal> = {};
   if ((before.capo ?? 0) !== (after.capo ?? 0)) fields.capo = after.capo ?? 0;
   if ((before.tuning ?? '') !== (after.tuning ?? '')) fields.tuning = after.tuning ?? '';
+  if ((before.tempo ?? 0) !== (after.tempo ?? 0)) fields.tempo = after.tempo ?? 0;
   if ((before.chordGrid ?? '') !== (after.chordGrid ?? '')) fields.chordGrid = after.chordGrid;
   const annotations: {anchor: LineAnchor; patch: Pick<Annotation, 'highlights'>}[] = [];
   for (const key of new Set([...Object.keys(before.annotations ?? {}), ...Object.keys(after.annotations ?? {})])) {

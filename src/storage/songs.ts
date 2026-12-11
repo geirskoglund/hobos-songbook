@@ -23,7 +23,7 @@ export interface LibraryFiles {
 }
 export interface LibrarySnapshot extends LibraryFiles {
   songbooks: Songbook[];
-  personal: Pick<SongPersonal, 'songId' | 'capo' | 'tuning'>[];
+  personal: Pick<SongPersonal, 'songId' | 'capo' | 'tuning' | 'tempo'>[];
 }
 /** Det sanglageret leser fra synktilstanden i lageret `sync`: filnavnet hver fil har i Dropbox. */
 interface SyncedFileNames {
@@ -671,8 +671,8 @@ export function songStorage(namespace: string) {
           cursor.onsuccess = () => {
             const entry = cursor.result;
             if (!entry) return;
-            const {songId, capo, tuning} = entry.value as SongPersonal;
-            metadata.push({songId, capo, tuning});
+            const {songId, capo, tuning, tempo} = entry.value as SongPersonal;
+            metadata.push({songId, capo, tuning, tempo});
             entry.continue();
           };
           tx.oncomplete = () => {
