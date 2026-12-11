@@ -355,3 +355,41 @@ test('#191: Word and LibreOffice files are imported without network to .cho file
   );
   expect([...mock.entries.values()].filter(entry => /\/Originals\//i.test(entry.path_display ?? ''))).toEqual([]);
 });
+
+test('#192: RTF files are imported without network to .cho files, with no copy in Originals', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  expect((await page.locator('#song-file').getAttribute('accept')).split(',')).toContain('.rtf');
+  await context.setOffline(true);
+  await beginImport(page);
+  // tittel.rtf og skadet.rtf er laget med Word; textedit-etterligning.rtf er håndlaget etter TextEdits RTF.
+  const fixture = name => `tests/fixtures/documents/${name}`;
+  await page
+    .locator('#song-file')
+    .setInputFiles([fixture('tittel.rtf'), fixture('textedit-etterligning.rtf'), fixture('skadet.rtf')]);
+  const problem = box(page, 'Importer');
+  await expect(problem).toContainText('Innholdet i skadet.rtf kunne ikke leses');
+  await button(problem, 'Fortsett').click();
+  await expect
+    .poll(async () => (await savedSongs(page)).map(song => song.title).sort())
+    .toEqual(['Nordlys', 'textedit-etterligning']);
+  const songs = await savedSongs(page);
+  expect(songs.find(song => song.title === 'textedit-etterligning').original).toMatch(
+    /^\{title: textedit-etterligning\}\nBlåbærsyltetøy\n\nG {7}D {7}Em\nOver fjellet\nbrenner lyset\n/,
+  );
+  await context.setOffline(false);
+  await openMenu(page);
+  await button(page, 'Synkronisering').click();
+  await page.locator('#dropbox-sync').click();
+  await expect.poll(() => Object.keys(manifest(mock).songs).length).toBe(2);
+  expect(mock.find('/Songbooks/Standard/Private/tittel.cho').text).toMatch(/^\{title: Nordlys\}\nC {7}G\/B {5}Am\n/);
+  expect(mock.find('/Songbooks/Standard/Private/textedit-etterligning.cho').text).toBe(
+    songs.find(song => song.title === 'textedit-etterligning').original,
+  );
+  expect([...mock.entries.values()].filter(entry => /\/Originals\//i.test(entry.path_display ?? ''))).toEqual([]);
+});
