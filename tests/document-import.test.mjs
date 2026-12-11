@@ -252,6 +252,21 @@ test('#193 pdf: page numbers alone at the top or bottom are left out, and a page
   );
 });
 
+test('#193 pdf: two columns of short lines under a short centred title are read left before right', async () => {
+  assert.equal(
+    (await pdf('to-spalter-kort-tittel.pdf')).original,
+    lines(
+      '{title: Nordlys}',
+      'Over fjellet',
+      'brenner lyset',
+      'i natt',
+      'Og natta synger',
+      'stille over vidda',
+      'i det blå',
+    ),
+  );
+});
+
 test('#193 pdf: one column whose last lines have chords far to the right is not read as two columns', async () => {
   // Skrevet i Courier New med mellomrom; G-ene i siste vers står til høyre for alle ordene under dem.
   assert.equal(

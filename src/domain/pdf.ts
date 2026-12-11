@@ -1,3 +1,4 @@
+import {isChord} from './chordpro.ts';
 import {documentText, type Paragraph} from './document.ts';
 
 /** PDF-filene importen gjør om til ChordPro (#193). */
@@ -101,7 +102,8 @@ const side = (lines: Line[], boundary: number, right: boolean) =>
   });
 /**
  * Grensen mellom to spalter: et loddrett mellomrom på minst `gutter` som ingen tekstbit krysser, med tekst på minst
- * to linjer på hver side og en høyre spalte der minst halvparten av linjene starter langs samme kant.
+ * to linjer på hver side og en høyre spalte med vanlige ord, ikke bare akkorder, der minst halvparten av linjene
+ * starter langs samme kant.
  */
 function columnBoundary(lines: Line[], gutter: number): number | undefined {
   const pieces = lines.flatMap(line => line.pieces).sort((a, b) => a.x - b.x);
@@ -113,25 +115,22 @@ function columnBoundary(lines: Line[], gutter: number): number | undefined {
         right = side(lines, boundary, true);
       const edge = Math.min(...right.map(line => line.pieces[0].x));
       const aligned = right.filter(line => line.pieces[0].x - edge <= line.size).length;
-      if (left.length >= 2 && right.length >= 2 && aligned * 2 >= right.length) return boundary;
+      // Bare akkorder til høyre er akkorder langt ut i én spalte, ikke en egen spalte.
+      const words = right.some(line =>
+        line.pieces.some(piece => piece.text.split(/\s+/).some(word => word && !isChord(word))),
+      );
+      if (left.length >= 2 && right.length >= 2 && aligned * 2 >= right.length && words) return boundary;
     }
     reach = Math.max(reach, piece.x + piece.width);
   }
   return undefined;
 }
-const crosses = (line: Line, boundary: number) =>
-  line.pieces[0].x < boundary && Math.max(...line.pieces.map(piece => piece.x + piece.width)) > boundary;
-/**
- * Linjene i leserekkefølge: tekst over begge spaltene først, så hele venstre spalte og så høyre. Teksten over
- * spaltene må gå over grensen og være kortere enn spaltene; ellers er det de siste linjene i én spalte, for
- * eksempel akkorder langt til høyre.
- */
+/** Linjene i leserekkefølge: tekst over begge spaltene først, så hele venstre spalte og så høyre. */
 function columns(lines: Line[], gutter: number): Line[][] {
   for (let start = 0; start < lines.length - 1; start++) {
     const below = lines.slice(start),
       boundary = columnBoundary(below, gutter);
     if (boundary === undefined) continue;
-    if (start > below.length || lines.slice(0, start).some(line => !crosses(line, boundary))) continue;
     return [
       ...(start ? [lines.slice(0, start)] : []),
       ...columns(side(below, boundary, false), gutter),

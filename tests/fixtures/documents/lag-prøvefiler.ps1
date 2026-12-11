@@ -211,6 +211,20 @@ try {
   $start.InsertBreak(8)
   Save-Pdf $doc 'to-spalter'
 
+  # To spalter med korte linjer under en kort, sentrert tittel.
+  $doc = $word.Documents.Add()
+  Write-Paragraphs $doc @('Nordlys', 'Over fjellet', 'brenner lyset', 'i natt', 'Og natta synger', 'stille over vidda', 'i det blå')
+  Set-Style $doc 1 -63
+  $doc.Paragraphs.Item(1).Alignment = 1
+  $mark = $doc.Paragraphs.Item(1).Range
+  $mark.MoveStart(1, $mark.Characters.Count - 1) | Out-Null
+  $mark.InsertBreak(3)
+  $doc.Sections.Item(2).PageSetup.TextColumns.SetCount(2)
+  $start = ($doc.Paragraphs | Where-Object { $_.Range.Text -eq "Og natta synger`r" }).Range
+  $start.Collapse(1)
+  $start.InsertBreak(8)
+  Save-Pdf $doc 'to-spalter-kort-tittel'
+
   # Én spalte i Courier New med mellomrom, der akkordene i siste vers står til høyre for alle ordene under dem.
   $doc = $word.Documents.Add()
   Write-Paragraphs $doc @('Nordlys', 'C         G', 'Over fjellet brenner lyset', 'Am        F', 'Og natta synger stille', '', 'C             G', 'Ja, ja', 'C             G', 'Nei, nei')
