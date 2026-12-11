@@ -340,15 +340,25 @@ export function syncController(
       if (wasManual) requestedManual = true;
       else if (state.conflicts.length) immediate = true;
     }
-    if (changedDuringRun && !paused && !hooks.busy()) {
+    const rerun = changedDuringRun && !paused && !hooks.busy(),
+      // An interrupted automatic run leaves the conflict dialog to the new run that takes up the change,
+      // also when it carried a choice from the dialog (#198).
+      handedOn = rerun && !completed && !wasManual;
+    if (rerun) {
       changedDuringRun = false;
+      if (handedOn && resolution) immediate = true;
       queueMicrotask(() => {
         void execute();
       });
     }
     // «Ta over» runs Synkroniser again, which asks the postponed questions; «Avbryt» goes on to them here.
     if (abandoned && !paused && !hooks.busy() && (await takeoverQuestion(abandoned))) return;
-    if ((wasManual || immediate || resolution) && (!recoveryRequired || wasManual) && !paused && !hooks.busy()) {
+    if (
+      (wasManual || (!handedOn && (immediate || resolution))) &&
+      (!recoveryRequired || wasManual) &&
+      !paused &&
+      !hooks.busy()
+    ) {
       immediate = false;
       await conflicts(wasManual);
     }
