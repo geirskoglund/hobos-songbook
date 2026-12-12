@@ -65,7 +65,10 @@ test('mobile, tablet and desktop show real environment, local resources and sepa
       await page.goto(`${base}${channel}/`);
       await ready(page);
       await expect(page.getByRole('heading', {level: 1})).toHaveText('Sanger');
-      await expect(page.locator('.environment')).toHaveText(channel === 'test' ? 'Testversjon' : 'Produksjon');
+      // #253: bare testappen har miljømerke; plassen der synkikonet vises, holdes fast i begge.
+      if (channel === 'test') await expect(page.locator('.environment')).toHaveText('Testversjon');
+      else await expect(page.locator('.environment-status')).toHaveText('');
+      expect((await page.locator('.environment-status').boundingBox()).width).toBeGreaterThanOrEqual(18);
       await expect(page.locator('.build')).toContainText(channel === 'test' ? 'PR #7' : 'master');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const manifest = await (await request.get(`${base}${channel}/manifest.webmanifest`)).json();

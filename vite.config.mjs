@@ -24,12 +24,15 @@ export default defineConfig({
         });
       },
       transformIndexHtml(html) {
-        return html
-          .replaceAll('__APP_NAMESPACE__', env.namespace)
-          .replaceAll('__APP_NAME__', env.name)
-          .replaceAll('__APP_LABEL__', env.channel === 'test' ? 'Testversjon' : 'Produksjon')
-          .replaceAll('__APP_SOURCE__', env.pr ? `PR #${env.pr}` : 'master')
-          .replaceAll('__APP_SHA__', env.sha.slice(0, 7));
+        return (
+          html
+            .replaceAll('__APP_NAMESPACE__', env.namespace)
+            .replaceAll('__APP_NAME__', env.name)
+            // #253: bare testappen har miljømerke.
+            .replaceAll('__APP_LABEL__', env.channel === 'test' ? '<span class="environment">Testversjon</span>' : '')
+            .replaceAll('__APP_SOURCE__', env.pr ? `PR #${env.pr}` : 'master')
+            .replaceAll('__APP_SHA__', env.sha.slice(0, 7))
+        );
       },
     },
     VitePWA({
