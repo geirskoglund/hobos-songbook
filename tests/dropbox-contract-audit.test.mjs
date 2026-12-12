@@ -488,17 +488,27 @@ test('F58/F60: a reset cursor lists the whole account again, and a failed later 
     },
   );
   calls.length = 0;
+  let healthy = false;
   await adapterTest(
     async url => {
       const path = new URL(url).pathname;
       calls.push(path);
       if (path === '/2/files/list_folder') return Response.json({entries: [file], has_more: true, cursor: 'page2'});
+      if (healthy) return Response.json({entries: [], has_more: false, cursor: 'done'});
       return new Response('Server error', {status: 500});
     },
     async a => {
       await assert.rejects(a.files.changes(undefined), e => e.info?.code === 'SYNC-003');
       assert.equal(calls[0], '/2/files/list_folder');
       assert.ok(calls.slice(1).every(path => path === '/2/files/list_folder/continue'));
+      // A new listing after the failure gets the whole account.
+      healthy = true;
+      const again = await a.files.changes(undefined);
+      assert.equal(again.cursor, 'done');
+      assert.deepEqual(
+        again.entries.map(e => e.id),
+        ['id:song'],
+      );
     },
   );
 });

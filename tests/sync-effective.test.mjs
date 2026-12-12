@@ -123,6 +123,11 @@ test('F58: missing manifest or failed metadata enumeration does not erase local 
   await assert.rejects(f.run());
   assert.deepEqual({songs: f.data.songs, personal: f.data.personal, books: f.data.songbooks}, before);
   f.files.changes = changes;
+  // The next sync after the failed listing succeeds and keeps the same content.
+  const recovered = await f.run();
+  assert.equal(recovered.failure, undefined);
+  assert.equal(f.data.state.pending, false);
+  assert.deepEqual({songs: f.data.songs, personal: f.data.personal, books: f.data.songbooks}, before);
   f.entries.delete('/.app/library.json');
   await assert.rejects(f.run(), /bibliotekmetadata/);
   assert.deepEqual({songs: f.data.songs, personal: f.data.personal, books: f.data.songbooks}, before);

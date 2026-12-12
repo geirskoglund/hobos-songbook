@@ -223,6 +223,40 @@ test('bulk: lost commit response plus a newer local generation resumes exact rec
     );
 });
 
+test('bulk: an entry Dropbox commits only on a second attempt gets its own result, and its sidecar points to that revision', async () => {
+  const f = bulkFixture();
+  await f.run();
+  f.change(d => {
+    for (const s of d.songs) s.original += '\nLocal edit';
+  });
+  const path = JSON.parse(f.entries.get('/.app/library.json').text).songs['bulk-0'].path,
+    commit = f.files.commitBatch;
+  let retried = false;
+  // As the adapter after HTTP 200 with write contention for one entry: the others are committed first,
+  // the failed entry is sent again on its own, and the results come back in the order of the request.
+  f.files.commitBatch = async jobs => {
+    const at = jobs.findIndex(j => j.path === path);
+    if (retried || at < 0) return commit(jobs);
+    retried = true;
+    const others = await commit(jobs.filter((_, i) => i !== at)),
+      [again] = await commit([jobs[at]]);
+    return [...others.slice(0, at), again, ...others.slice(at)];
+  };
+  await f.run();
+  assert.equal(retried, true);
+  assert.deepEqual(
+    f.batches.slice(-3).map(b => b.length),
+    [19, 1, 20],
+  );
+  assert.equal(f.data.state.conflicts.length, 0);
+  assert.equal(f.data.state.pending, false);
+  const manifest = JSON.parse(f.entries.get('/.app/library.json').text);
+  for (const link of Object.values(manifest.songs)) {
+    const content = f.entries.get(link.path.toLowerCase());
+    assert.ok(content.text.endsWith('Local edit'));
+    assert.equal(JSON.parse(f.entries.get('/.app/songs/' + link.id + '.json').text).original.rev, content.rev);
+  }
+});
 test('bulk: partial revision failure retains successes, rechecks the conflict and finishes independent songs', async () => {
   const f = bulkFixture();
   await f.run();
