@@ -95,8 +95,11 @@ export function openDialog(box: HTMLDialogElement, options: DialogOptions = {}) 
   return {close, cancel};
 }
 
-/** Et spørsmål under importen, med svaret fra footeren. Escape og trykk utenfor gir `cancel`. */
-function importQuestion<T>(
+/**
+ * Et spørsmål under importen eller Flytt til sangbok (#201), med svaret fra footeren. Escape og trykk
+ * utenfor gir `cancel`.
+ */
+function askQuestion<T>(
   name: string,
   question: string,
   actions: {id: string; label: string; value: T; icon?: string; primary?: boolean}[],
@@ -123,7 +126,7 @@ function importQuestion<T>(
 }
 const copyQuestion = (filename: string) => `Fil ${filename} er allerede importert. Vil du importere en kopi?`;
 export function confirmImportCopy(filename: string, opener: HTMLElement): Promise<boolean> {
-  return importQuestion(
+  return askQuestion(
     'Importer kopi',
     copyQuestion(filename),
     [
@@ -136,7 +139,7 @@ export function confirmImportCopy(filename: string, opener: HTMLElement): Promis
 }
 /** Kopispørsmålet når brukeren har valgt flere filer (#190). */
 export function askImportCopy(filename: string, opener: HTMLElement) {
-  return importQuestion<'stop' | 'skip' | 'import'>(
+  return askQuestion<'stop' | 'skip' | 'import'>(
     'Importer kopi',
     copyQuestion(filename),
     [
@@ -150,7 +153,7 @@ export function askImportCopy(filename: string, opener: HTMLElement) {
 }
 /** En fil som ikke blir sang når brukeren har valgt flere filer (#190). */
 export function askImportProblem(problem: string, opener: HTMLElement) {
-  return importQuestion<'stop' | 'continue'>(
+  return askQuestion<'stop' | 'continue'>(
     'Importer',
     problem,
     [
@@ -161,6 +164,25 @@ export function askImportProblem(problem: string, opener: HTMLElement) {
     opener,
   );
 }
+/**
+ * #201: spørsmålene i Flytt til sangbok, med Avbryt først: om avpublisering før sangbokvalget, og om en
+ * sang med samme tittel i den nye sangboken. Svarer om flyttingen skal fortsette.
+ */
+export const confirmMove = (question: 'unpublish' | 'same-title', opener: HTMLElement) =>
+  askQuestion(
+    'Flytt til sangbok',
+    question === 'unpublish'
+      ? 'Dette medfører at sangen avpubliseres.'
+      : 'En sang med samme navn ligger allerede i den nye sangboken.',
+    [
+      {id: 'cancel', label: 'Avbryt', value: false, icon: 'avbryt'},
+      question === 'unpublish'
+        ? {id: 'ok', label: 'OK', value: true, primary: true, icon: 'ok'}
+        : {id: 'add', label: 'Legg til', value: true, primary: true, icon: 'legg-til'},
+    ],
+    false,
+    opener,
+  );
 /** Filtypen i spørsmålet om en mulig kopi når en sangbok slettes, som ord i teksten. */
 const transferNouns = {songs: ['Sangen', 'sangen'], setlists: ['Setlisten', 'setlisten']} as const;
 export function confirmTransferCopy(
