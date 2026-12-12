@@ -108,8 +108,8 @@ test('#202 1–4, 6, 9: without Dropbox an own song is copied to another songboo
 
   // 1: Kopier til sangbok with dupliser.svg, between Flytt til sangbok and Slett.
   await row(page, song.id).locator('.row-menu').click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
-  await expect(page.getByRole('menuitem').nth(1).locator('.icon path').first()).toHaveAttribute(
+  await expect(page.getByRole('menuitem')).toHaveText(['Last ned', 'Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
+  await expect(page.getByRole('menuitem').nth(2).locator('.icon path').first()).toHaveAttribute(
     'd',
     await iconPath('dupliser'),
   );
@@ -210,7 +210,7 @@ test('#202 1–4, 6, 9: without Dropbox an own song is copied to another songboo
   expect((await savedPersonal(page)).find(item => item.songId === third.id)?.capo).toBe(4);
 });
 
-test('#202 1, 5, 7: an imported song has a row menu with only Kopier til sangbok; the copy is an own song that can be edited and published, and is uploaded to Private in the target songbook with its own personal layer', async ({
+test('#202 1, 5, 7: an imported song has a row menu with Last ned and Kopier til sangbok; the copy is an own song that can be edited and published, and is uploaded to Private in the target songbook with its own personal layer', async ({
   page,
   context,
 }) => {
@@ -236,9 +236,9 @@ test('#202 1, 5, 7: an imported song has a row menu with only Kopier til sangbok
   await capo(page, alfa.id, 3);
   await goSongs(page);
 
-  // 1: the imported song has a row menu with only Kopier til sangbok.
+  // 1: the imported song has a row menu with Last ned and Kopier til sangbok.
   await row(page, alfa.id).locator('.row-menu').click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Kopier til sangbok']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Last ned', 'Kopier til sangbok']);
   await page.keyboard.press('Escape');
 
   await openCopy(page, alfa.id);
@@ -261,7 +261,7 @@ test('#202 1, 5, 7: an imported song has a row menu with only Kopier til sangbok
   await expect(row(page, alfa.id).locator('.row-statuses .icon')).toHaveCount(1);
   await expect(row(page, copy.id).locator('.row-statuses')).toHaveCount(0);
   await row(page, copy.id).locator('.row-menu').click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Last ned', 'Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
   await page.keyboard.press('Escape');
   // 5: the copy can be edited in Filinnhold.
   await row(page, copy.id).locator('.row-choice').click();
