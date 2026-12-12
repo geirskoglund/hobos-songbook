@@ -1,0 +1,183 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createMetronome, metronomeClicks} from '../src/domain/metronome.ts';
+
+/** Så lenge varer ett klikk i den falske lydkilden. */
+const clickLength = 30;
+
+/**
+ * Falsk klokke og falsk lydkilde. Lydkildens tid står stille de første `lag` ms, som når lyden kommer
+ * sent i gang. Et klikk er hørt når det er spilt ferdig; stilnes det mens det spilles, er det kuttet.
+ */
+function fake({lag = 0} = {}) {
+  let now = 1000,
+    next = 1;
+  const timers = new Map(),
+    clicks = [],
+    changes = [];
+  let silenced = 0,
+    cut = 0;
+  const audio = () => Math.max(1000, now - lag);
+  const later = (run, ms) => {
+    const id = next++;
+    timers.set(id, {at: now + ms, run});
+    return id;
+  };
+  const sound = {
+    now: audio,
+    play(at, ended) {
+      const click = {at, done: false};
+      click.timer = later(
+        () => {
+          click.done = true;
+          ended?.();
+          // Klikket er ferdig når lydens tid har nådd slutten av det.
+        },
+        at + clickLength + lag - now,
+      );
+      clicks.push(click);
+    },
+    silence: () => {
+      silenced++;
+      for (let i = clicks.length - 1; i >= 0; i--) {
+        const click = clicks[i];
+        if (click.done) continue;
+        timers.delete(click.timer);
+        if (click.at <= audio()) cut++;
+        clicks.splice(i, 1);
+      }
+    },
+  };
+  const metronome = createMetronome({sound, changed: playing => changes.push(playing)});
+  return {
+    metronome,
+    clicks,
+    changes,
+    silenced: () => silenced,
+    cut: () => cut,
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].run();
+      }
+      now = end;
+    },
+    heard: () => clicks.filter(click => click.done).map(click => click.at),
+  };
+}
+
+test('play gives 16 equal clicks, the first within 50 ms', () => {
+  const t = fake();
+  t.metronome.start('a', 120);
+  assert.equal(t.metronome.playing(), true);
+  assert.deepEqual(t.changes, [true]);
+  t.advance(60000);
+  assert.equal(metronomeClicks, 16);
+  assert.equal(t.clicks.length, 16);
+  assert.ok(t.clicks[0].at >= 1000 && t.clicks[0].at - 1000 <= 50);
+});
+
+for (const bpm of [1, 40, 60, 97, 120, 180, 333, 1200])
+  test(`the clicks are 60000 / ${bpm} ms apart`, () => {
+    const t = fake();
+    t.metronome.start('a', bpm);
+    t.advance(16 * 60000);
+    assert.equal(t.clicks.length, 16);
+    for (let i = 1; i < t.clicks.length; i++)
+      assert.ok(Math.abs(t.clicks[i].at - t.clicks[i - 1].at - 60000 / bpm) <= 5, `klikk ${i}`);
+  });
+
+test('playback stops by itself after 16 clicks, when the last click has been played in full', () => {
+  const t = fake();
+  t.metronome.start('a', 120);
+  t.advance(15 * 500);
+  assert.equal(t.metronome.playing(), true);
+  t.advance(1000);
+  assert.equal(t.metronome.playing(), false);
+  assert.deepEqual(t.changes, [true, false]);
+  assert.equal(t.heard().length, 16);
+  assert.equal(t.cut(), 0);
+  t.advance(60000);
+  assert.equal(t.clicks.length, 16);
+  assert.equal(t.metronome.playing(), false);
+});
+
+test('when the sound starts late, all 16 clicks are still heard in full before play returns', () => {
+  const t = fake({lag: 400});
+  // Lyden kommer i gang 400 ms etter trykket.
+  t.metronome.start('a', 1200);
+  // Etter klokken på skjermen er siste klikk ferdig, men lyden er ikke kommet så langt.
+  t.advance(15 * 50 + 10 + clickLength);
+  assert.equal(t.metronome.playing(), true);
+  assert.equal(t.heard().length, 8);
+  t.advance(400);
+  assert.equal(t.metronome.playing(), false);
+  assert.equal(t.heard().length, 16);
+  assert.equal(t.cut(), 0);
+});
+
+test('stop ends at once; no more clicks are heard, and it does not start again', () => {
+  const t = fake();
+  t.metronome.start('a', 60);
+  t.advance(2500);
+  t.metronome.stop();
+  assert.equal(t.metronome.playing(), false);
+  assert.deepEqual(t.changes, [true, false]);
+  assert.ok(t.silenced() >= 1);
+  t.advance(60000);
+  assert.equal(t.heard().length, 3);
+  assert.equal(t.metronome.playing(), false);
+  assert.deepEqual(t.changes, [true, false]);
+});
+
+test('stop when nothing plays changes nothing', () => {
+  const t = fake();
+  t.metronome.stop();
+  assert.deepEqual(t.changes, []);
+});
+
+test('playback stops when another song is shown, but not when the same song is drawn again', () => {
+  const t = fake();
+  t.metronome.start('a', 120);
+  t.metronome.shown('a', 120);
+  assert.equal(t.metronome.playing(), true);
+  t.advance(1000);
+  t.metronome.shown('b', 120);
+  assert.equal(t.metronome.playing(), false);
+  t.advance(60000);
+  assert.equal(t.heard().length, 2);
+});
+
+test('playback stops when the tempo changes, also to no tempo', () => {
+  for (const next of [121, 0]) {
+    const t = fake();
+    t.metronome.start('a', 120);
+    t.metronome.shown('a', next);
+    assert.equal(t.metronome.playing(), false);
+  }
+});
+
+test('playback stops when the app is hidden or the song is left', () => {
+  const t = fake();
+  t.metronome.start('a', 120);
+  t.metronome.stop();
+  assert.equal(t.metronome.playing(), false);
+  t.metronome.start('a', 120);
+  t.metronome.shown(null, 0);
+  assert.equal(t.metronome.playing(), false);
+});
+
+test('play again starts a new run of 16 clicks', () => {
+  const t = fake();
+  t.metronome.start('a', 120);
+  t.advance(1000);
+  t.metronome.stop();
+  t.metronome.start('a', 120);
+  t.advance(60000);
+  assert.equal(t.clicks.length, 2 + 16);
+  assert.equal(t.metronome.playing(), false);
+});

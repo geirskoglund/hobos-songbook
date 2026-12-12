@@ -39,9 +39,13 @@ export interface ToolbarState {
 
 /**
  * Redigeringsverktøylinjen med fanene Filinnhold og Egentilpasning. Fanevalget eies her.
- * Uten `file` (importert sang) vises bare Egentilpasning.
+ * Uten `file` (importert sang) vises bare Egentilpasning. Uten `personalTempo` er Tempo under
+ * Egentilpasning deaktivert (#223).
  */
-export function createEditorToolbar(run: (name: string, button: HTMLElement) => void, {file = true} = {}) {
+export function createEditorToolbar(
+  run: (name: string, button: HTMLElement) => void,
+  {file = true, personalTempo = true} = {},
+) {
   let tab = file ? 'file' : 'personal';
   const toolbar = document.createElement('div');
   toolbar.className = 'edit-toolbar';
@@ -88,6 +92,7 @@ export function createEditorToolbar(run: (name: string, button: HTMLElement) => 
       const b = actionButton(label, () => run(name, b), iconName);
       b.dataset.editorTool = name;
       b.setAttribute('aria-label', label);
+      if (name === 'personal-tempo') b.disabled = !personalTempo;
       panel.append(b);
       buttons.set(name, [...(buttons.get(name) ?? []), b]);
     }

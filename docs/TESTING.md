@@ -38,10 +38,12 @@ To valideringer kjører samtidig på hver PR og hver push til `master`:
 
 ### Referansebilder
 
-Skjermbildetestene (`tests/e2e/visual.spec.mjs`) sammenligner med referansebilder i `tests/e2e/visual.spec.mjs-snapshots/`. Bildene lages og sammenlignes bare på Linux, som i CI. Feiler E2E, laster jobben opp artefakten `referansebilder` med nye bilder for endrede og manglende skjermbilder. Er endringen tilsiktet, legges bildene inn i PR-en:
+Skjermbildetestene (`tests/e2e/visual.spec.mjs`) sammenligner med referansebilder i `tests/e2e/visual.spec.mjs-snapshots/`. Bildene lages og sammenlignes bare på Linux, som i CI. Feiler E2E, laster jobben opp artefakten `referansebilder` med nye bilder for alle endrede og manglende skjermbilder.
+
+Endrer en oppgave noe som synes på skjermen, oppdateres referansebildene i samme runde. En skjermbildetest stopper ved første avvik, så artefakten kan inneholde endrede bilder som ikke er meldt som feil. Last ned artefakten til en tom mappe utenfor repoet, finn alle bilder som skiller seg fra dem i repoet, se gjennom hvert av dem og kopier inn de tilsiktede endringene:
 
 ```sh
-gh run download <run-id> -n referansebilder -D tests/e2e/visual.spec.mjs-snapshots
+gh run download <run-id> -n referansebilder -D <tom-mappe>
 ```
 
 Endrede referansebilder vises i PR-diffen.
