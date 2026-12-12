@@ -564,7 +564,6 @@ test('namespace batch: new books, a transfer of 100 songs and the archive of the
   const before = manifest(f),
     personal = structuredClone(f.data.personal);
   await f.files.write('/Songbooks/Standard/Originals/unknown.pdf', 'preserved source', null);
-  const start = f.calls.length;
   moves.length = 0;
   requests.length = 0;
   f.change(d => {
@@ -573,16 +572,17 @@ test('namespace batch: new books, a transfer of 100 songs and the archive of the
     d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
   });
   await run(f);
-  const after = manifest(f),
-    calls = f.calls.slice(start);
+  const after = manifest(f);
   assert.deepEqual(
     moves.map(group => group.length),
     [100, 1],
   );
   assert.deepEqual(singles(), []);
   assert.ok(requests.length < 30, `${requests.length} Dropbox requests for the transfer`);
-  assert.equal(calls.filter(c => c[0] === 'metadata').length, 0);
-  assert.equal(calls.filter(c => c[0] === 'deleteBatch' || c[0] === 'deleteFile').length, 0);
+  assert.deepEqual(
+    requests.filter(name => ['metadata', 'deleteBatch', 'deleteFile'].includes(name)),
+    [],
+  );
   assert.equal(after.books.standard.archive.done, true);
   assert.equal(
     [...f.entries.values()].find(e => e.text === 'preserved source').path,

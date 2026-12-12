@@ -214,6 +214,13 @@ test('bulk: lost commit response plus a newer local generation resumes exact rec
   assert.equal(f.entries.get(link.path.toLowerCase()).text, '{t: Newer}\nNew local words');
   assert.equal(JSON.parse(f.entries.get('/.app/songs/bulk-0.json').text).data.capo, 8);
   assert.equal([...f.entries.values()].filter(e => e.path.endsWith('.cho')).length, 20);
+  assert.equal(Object.keys(manifest.songs).length, 20);
+  for (const song of Object.values(manifest.songs))
+    assert.equal(
+      JSON.parse(f.entries.get('/.app/songs/' + song.id + '.json').text).original.rev,
+      f.entries.get(song.path.toLowerCase()).rev,
+      'the sidecar points to the content revision after the resume',
+    );
 });
 
 test('bulk: partial revision failure retains successes, rechecks the conflict and finishes independent songs', async () => {

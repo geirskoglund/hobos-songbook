@@ -468,6 +468,36 @@ test('AK37-08: manual sync follows a folder rename with the same book and folder
   );
   await f.run();
   assert.equal(f.data.songbooks.length, 1);
+  assert.deepEqual(
+    f.data.songs.map(s => [s.id, s.songbookId]),
+    [['one', 'standard']],
+  );
+});
+test('AK37-08: one manual sync adopts a book rename and a new empty book, and the song keeps its ID and book', async () => {
+  const f = fixture();
+  await f.run();
+  const book = f.data.state.manifest.books.standard;
+  await f.files.move(book.folderId, '/Songbooks/Nytt navn');
+  await f.files.folder('/Songbooks/Tom bok fra Dropbox');
+  await f.run();
+  assert.equal(f.data.songbooks.find(b => b.id === 'standard').name, 'Nytt navn');
+  assert.equal(f.data.songbooks.filter(b => b.name === 'Tom bok fra Dropbox').length, 1);
+  assert.deepEqual(
+    f.data.songs.map(s => [s.id, s.songbookId]),
+    [['one', 'standard']],
+  );
+  assert.equal(f.data.state.manifest.songs.one.songbookId, 'standard');
+  assert.equal(f.data.state.pending, false);
+  assert.equal(
+    [...f.entries.values()].some(e => e.path.startsWith('/Songbooks/Standard')),
+    false,
+  );
+  await f.run();
+  assert.equal(f.data.songbooks.length, 2);
+  assert.deepEqual(
+    f.data.songs.map(s => [s.id, s.songbookId]),
+    [['one', 'standard']],
+  );
 });
 test('AK37-01/05/07: adapter awaits the account/session guard again after acquiring a token', async () => {
   const {dropboxAdapter} = await import('../src/adapters/dropbox.ts');
