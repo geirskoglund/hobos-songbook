@@ -4,6 +4,8 @@ import {contextMenu, floatingAction, listRow, songbookFilter} from './list-contr
 import {rowStatuses, songDetails} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import {importedSong} from '../domain/song.ts';
+import {songDownload} from '../domain/download.ts';
+import {downloadFile} from './download.ts';
 import {deleteDialog} from './delete-dialog.ts';
 import {confirmCopy, confirmMove} from './dialog.ts';
 import type {OpenFiles} from './open-files.ts';
@@ -134,8 +136,8 @@ export function startSongLibrary(
         details: songDetails(song, listPersonal.get(song.id)),
         choose: () => options.open(song, listReturn(main.id)),
         statuses: rowStatuses(song, options.published(song.id)),
-        // #200–#202: en egen sang har radmeny med Flytt til sangbok, Kopier til sangbok og Slett; en
-        // importert har bare Kopier til sangbok.
+        // #200–#202, #206: en egen sang har radmeny med Last ned, Flytt til sangbok, Kopier til sangbok og
+        // Slett; en importert har Last ned og Kopier til sangbok.
         menu: (opener: HTMLButtonElement) => openMenu(opener, song),
       });
       main.id = `song-row-${song.id}`;
@@ -151,18 +153,25 @@ export function startSongLibrary(
     status.classList.toggle('empty-library', !visible.length);
   }
   function openMenu(opener: HTMLButtonElement, song: Song) {
+    const downloadItem = {name: 'Last ned', icon: 'eksporter', run: () => download(song)};
     const copyItem = {name: 'Kopier til sangbok', icon: 'dupliser', run: () => void copy(opener, song)};
     contextMenu(
       opener,
       importedSong(song)
-        ? [copyItem]
+        ? [downloadItem, copyItem]
         : [
+            downloadItem,
             {name: 'Flytt til sangbok', icon: 'flytt', run: () => void move(opener, song)},
             copyItem,
             {name: 'Slett', icon: 'slett', run: () => remove(opener, song)},
           ],
       'below',
     );
+  }
+  /** #206: Last ned gir sangfilens gjeldende innhold som én `.cho`-fil, uten det personlige laget. */
+  function download(song: Song) {
+    const file = songDownload(song);
+    downloadFile(file.filename, file.text);
   }
   /**
    * #201: Flytt til sangbok. En publisert sang med Dropbox tilkoblet spør først om avpublisering; så velges

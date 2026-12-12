@@ -73,7 +73,7 @@ test('#200 1–3, 5, 8: without Dropbox an own song has a row menu with Slett, t
   await expect(page.locator('#song-title')).toBeVisible();
   await goSongs(page);
   await menu.click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Last ned', 'Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
   await expect(page.getByRole('menuitem').last().locator('.icon path')).toHaveAttribute('d', await iconPath('slett'));
   await expect(page.locator('#library')).toBeVisible();
   await page.keyboard.press('Escape');

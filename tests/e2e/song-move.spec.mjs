@@ -72,10 +72,11 @@ test('#201 1, 3–5, 9: without Dropbox an own song moves to another songbook fr
   await goSongs(page);
   await setlistWith(page, 'Øving', 'Egen');
 
-  // 1: Flytt til sangbok with flytt.svg, first in the menu (#202: Kopier til sangbok stands between it and Slett).
+  // 1: Flytt til sangbok with flytt.svg, first of the song's own actions (#202: Kopier til sangbok stands
+  // between it and Slett; #206: Last ned stands above them).
   await row(page, song.id).locator('.row-menu').click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
-  await expect(page.getByRole('menuitem').first().locator('.icon path')).toHaveAttribute('d', await iconPath('flytt'));
+  await expect(page.getByRole('menuitem')).toHaveText(['Last ned', 'Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
+  await expect(page.getByRole('menuitem').nth(1).locator('.icon path')).toHaveAttribute('d', await iconPath('flytt'));
   await page.keyboard.press('Escape');
 
   // 3: no unpublishing question without Dropbox; the book choice is D10 with the songbook icon and the
