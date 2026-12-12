@@ -85,7 +85,7 @@ async function keyboardFocus(page, node) {
 
 async function shot(page, name) {
   await page.evaluate(() => document.fonts.ready);
-  await expect(page).toHaveScreenshot(`${name}.png`, {animations: 'disabled', caret: 'hide'});
+  await expect.soft(page).toHaveScreenshot(`${name}.png`, {animations: 'disabled', caret: 'hide'});
 }
 
 test.beforeEach(async ({request}) => {
