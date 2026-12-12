@@ -2197,6 +2197,35 @@ test('#180 2/8: an app update waits while a change to the open setlist is saved;
   await expect.poll(items).toBe(1);
 });
 
+// #180 2: the song page opens the song again in its own way after an app update (src/ui/song-page.ts).
+test('#180 2: after an app update the edited song is open again, and its change is uploaded when the user leaves it', async ({
+  page,
+  context,
+  request,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const song = await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
+  const file = () => {
+    const path = JSON.parse(mock.find('/.app/library.json')?.text ?? '{}').songs?.[song.id]?.path;
+    return path && mock.find(path)?.text;
+  };
+  const changed = () => file().includes('{t: Lokal}') || file().includes('{title: Lokal}');
+  await expect.poll(() => Boolean(file())).toBe(true);
+  await tool(page, 'Tittel');
+  await fillValue(page, 'Tittel', 'Lokal');
+  await expect.poll(async () => (await savedSongs(page)).find(known => known.id === song.id)?.title).toBe('Lokal');
+  await updateApp(page, request);
+  await expect(page.locator('#edit-song')).toHaveAttribute('aria-label', 'Visning');
+  await otherChange(page);
+  await page.waitForTimeout(500);
+  expect(changed()).toBe(false);
+  await page.locator('#back').click();
+  await expect.poll(changed).toBe(true);
+});
+
 // #180 4: the storage tells the sync about a saved change, for songs and setlists alike. A change made
 // while Synkroniser is under way is taken up by the run that follows.
 test('#180 4: a setlist changed while Synkroniser is under way is uploaded by the run that follows', async ({
