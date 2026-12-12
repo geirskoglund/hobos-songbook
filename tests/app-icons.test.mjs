@@ -92,3 +92,43 @@ for (const channel of ['production', 'test'])
       for (let x = 0; x < 512; x++) if (outside(x, y) && !near(image.at(x, y), yellow, 6)) stray++;
     assert.equal(stray, 0);
   });
+
+// Bredden på den mørke skriften, fra venstre til høyre bokstavkant.
+const inkWidth = image => {
+  let left = image.width,
+    right = -1;
+  for (let y = 0; y < image.height; y++)
+    for (let x = 0; x < image.width; x++)
+      if (near(image.at(x, y), ink)) {
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+      }
+  return right - left + 1;
+};
+
+for (const channel of ['production', 'test'])
+  for (const [file, size] of [files[0], files[2]])
+    test(`${channel}/${file}: ordene fyller nesten hele bredden`, async () => {
+      assert.ok(inkWidth(await decode(`${channel}/${file}`)) >= size * 0.7);
+    });
+
+for (const channel of ['production', 'test'])
+  test(`${channel}/apple-touch-icon.png: ingenting kuttes av de avrundede hjørnene på iPhone`, async () => {
+    const image = await decode(`${channel}/apple-touch-icon.png`);
+    const radius = 0.25 * 180,
+      clipped = (x, y) => {
+        const dx = Math.max(radius - (x + 0.5), x + 0.5 - (180 - radius), 0),
+          dy = Math.max(radius - (y + 0.5), y + 0.5 - (180 - radius), 0);
+        return Math.hypot(dx, dy) > radius;
+      };
+    let stray = 0;
+    for (let y = 0; y < 180; y++)
+      for (let x = 0; x < 180; x++) if (clipped(x, y) && !near(image.at(x, y), yellow, 6)) stray++;
+    assert.equal(stray, 0);
+  });
+
+test('icon-512.png: skriften i det runde testikonet er nesten like stor som i produksjonen', async () => {
+  const production = inkWidth(await decode('production/icon-512.png')),
+    preview = inkWidth(await decode('test/icon-512.png'));
+  assert.ok(preview >= production * 0.9, `${preview} mot ${production}`);
+});

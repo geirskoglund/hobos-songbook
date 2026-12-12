@@ -30,6 +30,8 @@ try {
           );
           if (![...document.fonts].every(face => face.status === 'loaded')) throw new Error('Skriften lastet ikke.');
           if (!safe) return;
+          // Måles med den runde plasseringen, før skaleringen er satt.
+          root.dataset.safe = '';
           let reach = 0;
           for (const element of document.querySelectorAll('.hobos span, .songbook, .sticker')) {
             if (getComputedStyle(element).display === 'none') continue;
@@ -37,8 +39,7 @@ try {
             for (const x of [box.left, box.right])
               for (const y of [box.top, box.bottom]) reach = Math.max(reach, Math.hypot(x - side / 2, y - side / 2));
           }
-          root.dataset.safe = '';
-          root.style.setProperty('--safe-scale', String(Math.min(1, safeRadius / reach)));
+          root.style.setProperty('--safe-scale', String(safeRadius / reach));
         },
         {channel, safe, safeRadius, side},
       );

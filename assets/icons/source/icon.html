@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- Den felles kilden for app-ikonene. scripts/generate-icons.mjs tegner PNG-filene herfra.
-     data-channel velger utgave; testutgaven får TEST-klistremerket. data-safe krymper innholdet
-     så det tåler at Android klipper ikonet til en sirkel (maskable). -->
+     data-channel velger utgave; testutgaven får TEST-klistremerket. data-safe gir det runde
+     ikonet (maskable): klistremerket står over ordene, og generatoren skalerer innholdet så det
+     fyller sirkelen Android kan klippe ikonet til. -->
 <html lang="nb" data-channel="production">
   <head>
     <meta charset="utf-8" />
@@ -55,9 +56,10 @@
         display: flex;
         flex-direction: column;
         align-items: center;
+        transform: scale(1.3);
       }
       [data-channel='test'] .wordmark {
-        transform: translateY(5px) scale(0.92);
+        transform: translateY(8.6px) scale(1.196);
       }
       .hobos {
         font-weight: 700;
@@ -95,8 +97,20 @@
         border-radius: 5px;
         box-shadow: 1px 2px 3px rgba(0, 0, 0, 0.35);
       }
+      [data-channel='test'] .sticker {
+        transform: translate(12px, -4.5px) rotate(20deg);
+      }
       [data-channel='production'] .sticker {
         display: none;
+      }
+      [data-safe] .wordmark {
+        transform: none;
+      }
+      [data-safe][data-channel='test'] .wordmark {
+        transform: translateY(6px);
+      }
+      [data-safe][data-channel='test'] .sticker {
+        transform: translate(-38px, -18px) rotate(10deg);
       }
     </style>
   </head>
