@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {fixture, song} from './sync-fixture.mjs';
 import {RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
+import {syncEngine} from '../src/sync/engine.ts';
 async function run(f) {
   for (let n = 0; n < 5; n++)
     try {
@@ -670,4 +671,65 @@ test('namespace recovery: an async folder batch is checked without a new launch,
   await run(f);
   assert.equal(manifest(f).books.lost.folderId, id);
   assert.equal(f.data.state.pending, false);
+});
+
+test('namespace fence: a second device that chose the same target sends no move while the first move is unknown, and finishes after it', async () => {
+  const a = fixture(),
+    b = fixture();
+  a.change(d => {
+    d.songbooks = [
+      {id: 'a', name: 'A'},
+      {id: 'b', name: 'B'},
+    ];
+    d.songs = [{...song('one', 'a'), origin: {kind: 'local', filename: 'Song.cho', importedAt: ''}}];
+  });
+  await run(a);
+  b.data = structuredClone(a.data);
+  delete b.data.state.mutationOwner;
+  delete b.data.state.mutationPending;
+  const move = a.files.moveBatch;
+  let delayed,
+    fromB = 0,
+    runningB = false;
+  a.files.moveBatch = async entries => {
+    if (runningB) fromB++;
+    if (!delayed && entries.some(e => e.to === '/Songbooks/B/Private/Song.cho')) {
+      delayed = structuredClone(entries);
+      throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.request'}, 'unknown launch');
+    }
+    return move(entries);
+  };
+  a.change(d => (d.songs[0].songbookId = 'b'));
+  await assert.rejects(a.run());
+  assert.equal(a.data.state.namespaceJob.submitted, true);
+  b.change(d => (d.songs[0].songbookId = 'b'));
+  const runB = async () => {
+    runningB = true;
+    try {
+      return await syncEngine(b.storage, a.files, 'account', {valid: () => true, changed() {}}).run(true);
+    } finally {
+      runningB = false;
+    }
+  };
+  await assert.rejects(runB(), error => error.reason === 'remote');
+  assert.equal(fromB, 0, 'B sends no move while the move from A is unknown');
+  assert.equal(b.data.state.pending, true);
+  await move(delayed);
+  await run(a);
+  assert.equal(a.data.state.pending, false);
+  for (let i = 0; i < 5; i++)
+    try {
+      await runB();
+      break;
+    } catch (error) {
+      if (!(error instanceof RetrySync) || i === 4) throw error;
+    }
+  assert.equal(fromB, 0);
+  assert.equal(b.data.state.pending, false);
+  assert.deepEqual(
+    b.data.songs.map(s => [s.id, s.songbookId]),
+    [['one', 'b']],
+  );
+  for (const link of Object.values(manifest(a).songs))
+    assert.equal([...a.entries.values()].find(e => e.id === link.fileId).path, link.path);
 });

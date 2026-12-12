@@ -580,6 +580,21 @@ test('AK37-08: a new empty Dropbox folder becomes exactly one book only on manua
   assert.equal(f.data.songbooks.filter(b => b.name === book.name).length, 1);
   assert.equal((await f.files.list('/Songbooks/Tom fra Dropbox')).length, 5);
 });
+test('the first connection makes the book folder Standard with Private, Shared, Import and Originals as folders', async () => {
+  const f = fixture();
+  const state = await f.run(true);
+  assert.equal(state.failure, undefined);
+  for (const path of [
+    '/Songbooks',
+    '/Songbooks/Standard',
+    '/Songbooks/Standard/Private',
+    '/Songbooks/Standard/Shared',
+    '/Songbooks/Standard/Import',
+    '/Songbooks/Standard/Originals',
+  ])
+    assert.equal(f.entries.get(path.toLowerCase())?.folder, true, path);
+  assert.equal(f.data.state.pending, false);
+});
 test('#163: a new songbook gets the Deleted folder beside the other areas', async () => {
   const f = fixture();
   await f.run(true);

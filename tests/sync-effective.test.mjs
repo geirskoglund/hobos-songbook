@@ -105,9 +105,11 @@ for (const mode of ['deleted', 'outside'])
     assert.ok(f.data.state.manifest.deletedSongs.one);
     assert.equal(f.data.state.bases.one, undefined);
     if (mode === 'outside') assert.ok(f.entries.has('/moved outside'));
+    assert.equal(f.entries.has('/songbooks/standard'), false, 'the deleted book folder is not made again');
     const count = f.entries.size;
     await f.run();
     assert.equal(f.entries.size, count);
+    assert.equal(f.entries.has('/songbooks/standard'), false);
     assert.equal(f.data.state.conflicts.length, 0);
   });
 test('F58: missing manifest or failed metadata enumeration does not erase local data', async () => {

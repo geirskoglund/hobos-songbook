@@ -520,7 +520,6 @@ test('first explicit OAuth coordination counts as a successful manual synchroniz
   expect(page.url()).not.toContain('code=');
 });
 
-// #173 8 (PS-9): a song never uploaded waits for the user's choice with its book.
 test('bulk: opening a song during commit pauses receipts and dependent uploads until real exit', async ({
   page,
   context,

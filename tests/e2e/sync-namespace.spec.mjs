@@ -55,10 +55,6 @@ async function mutate(page, mode, count = 12) {
           q.onsuccess = () => {
             const j = q.result ?? {id: 'private-local-v1', version: 1, generation: 0, deletedBooks: {}, sessions: {}};
             j.generation++;
-            if (mode === 'transfer') {
-              j.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
-              tx.objectStore('songbooks').delete('standard');
-            }
             store.put(j);
           };
           if (mode === 'seed') {
@@ -75,12 +71,6 @@ async function mutate(page, mode, count = 12) {
               });
               tx.objectStore('personal').put({songId: id, version: 3, chorus: {}, ...(i % 2 ? {capo: 3} : {})});
             }
-          }
-          if (mode === 'transfer') {
-            const songs = tx.objectStore('songs').getAll();
-            songs.onsuccess = () => {
-              for (const song of songs.result) tx.objectStore('songs').put({...song, songbookId: 'book-0'});
-            };
           }
           tx.oncomplete = () => {
             db.close();
