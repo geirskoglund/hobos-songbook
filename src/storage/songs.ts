@@ -541,8 +541,16 @@ export function songStorage(namespace: string) {
     }
     return names;
   }
-  /** Kontrollen før overføringen når en sangbok slettes: mulige duplikater i målboken, for alle filtypene. */
-  async function prepareTransfer(sourceId: string, targetId: string | null, accountId?: string): Promise<TransferPlan> {
+  /**
+   * Kontrollen før overføringen når en sangbok slettes: mulige duplikater i målboken, for alle filtypene.
+   * Med `song` gjelder den bare den ene sangen i Flytt til sangbok, sammenlignet på tittel (#201).
+   */
+  async function prepareTransfer(
+    sourceId: string,
+    targetId: string | null,
+    accountId?: string,
+    song?: {songId: string},
+  ): Promise<TransferPlan> {
     const db = await open();
     return new Promise((resolve, reject) => {
       const tx = db.transaction([...fileFields, 'sync']),
@@ -551,7 +559,7 @@ export function songStorage(namespace: string) {
       tx.oncomplete = () => {
         db.close();
         const files = byField(field => reads[field].result) as TransferFiles;
-        resolve(transferPlan(files, sourceId, targetId, transferNames(files, state?.result)));
+        resolve(transferPlan(files, sourceId, targetId, transferNames(files, state?.result), song));
       };
       tx.onabort = tx.onerror = () => {
         db.close();
@@ -738,6 +746,27 @@ export function songStorage(namespace: string) {
         songbookId: song.songbookId,
         next: (current, {refuse}) => (current ? refuse(problem) : song),
       });
+    },
+    /**
+     * #201: Flytt til sangbok. Sangen bytter sangbok i den felles lagringen, som når en sangbok slettes, og
+     * beholder ID, innhold og personlig lag; synken flytter filen til Private i den nye sangboken.
+     * Kontrollen av sanger med samme tittel (`plan`) gjøres på nytt i transaksjonen.
+     */
+    async moveSong(id: string, targetId: string, plan: TransferPlan): Promise<Song> {
+      const [saved] = await writeFile<Song>('songs', id, {
+        problem: 'Kunne ikke flytte sangen. Prøv igjen; sangen er beholdt.',
+        songbookId: targetId,
+        all: true,
+        next(current, {refuse, all}) {
+          if (!current) refuse('Sangen finnes ikke lenger. Åpne sanglisten på nytt.');
+          if (importedSong(current!) || current!.songbookId === targetId || current!.songbookId !== plan.sourceId)
+            refuse('Sangen kan ikke flyttes til denne sangboken.');
+          if (transferPlan({songs: all}, plan.sourceId, targetId, {}, {songId: id}).signature !== plan.signature)
+            refuse('Sanglisten er endret. Kontroller flyttingen og prøv igjen.');
+          return {...current!, songbookId: targetId};
+        },
+      });
+      return saved!;
     },
     /**
      * Sletter en sang med det personlige laget gjennom den felles lagringen, og fører den i

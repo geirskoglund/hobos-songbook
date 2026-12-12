@@ -206,18 +206,26 @@ export function startSongbooks(
     };
     return {...control, update, valid, selected: () => (valid() ? selected : null)};
   }
-  /** Continue runs directly in the click handler, preserving Safari file-picker activation. */
+  /**
+   * Continue runs directly in the click handler, preserving Safari file-picker activation. `exclude` is a
+   * songbook that cannot be chosen (#201: the song's own).
+   */
   function chooseTarget(
     title: string,
     opener: HTMLElement,
     initial: string | null,
     accepted: (id: string) => void,
     cancelled?: () => void,
+    exclude?: string,
   ) {
     const box = dialogFrame(title, 'choice-picker');
-    const target = targetControl(initial, () => {
-      proceed.disabled = !target.valid();
-    });
+    const target = targetControl(
+      initial,
+      () => {
+        proceed.disabled = !target.valid();
+      },
+      exclude,
+    );
     const cancel = () => {
       lifecycle.close();
       cancelled?.();

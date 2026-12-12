@@ -5,6 +5,7 @@ import {rowStatuses, songDetails} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import {importedSong} from '../domain/song.ts';
 import {deleteDialog} from './delete-dialog.ts';
+import {confirmMove} from './dialog.ts';
 import type {OpenFiles} from './open-files.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Setlist} from '../domain/setlist.ts';
@@ -38,15 +39,16 @@ export function startSongLibrary(
     reload: () => void;
     /** #196: den egne sangen ligger i Shared og Dropbox er tilkoblet. */
     published: (id: string) => boolean;
-    /** Bokvalget D10 med forslaget som startverdi. */
+    /** Bokvalget D10 med forslaget som startverdi; `exclude` kan ikke velges. */
     chooseTarget: (
       title: string,
       opener: HTMLElement,
       initial: string | null,
       accepted: (id: string) => void,
       cancelled?: () => void,
+      exclude?: string,
     ) => void;
-    /** Den felles økten; Slett sletter sangen i den, som en setliste (#200). */
+    /** Den felles økten; Slett og Flytt til sangbok endrer sangen i den, som en setliste (#200, #201). */
     files: () => OpenFiles;
   },
 ) {
@@ -129,7 +131,7 @@ export function startSongLibrary(
         details: songDetails(song, listPersonal.get(song.id)),
         choose: () => options.open(song, listReturn(main.id)),
         statuses: rowStatuses(song, options.published(song.id)),
-        // #200: en egen sang har radmeny med Slett; en importert har ingen.
+        // #200, #201: en egen sang har radmeny med Flytt til sangbok og Slett; en importert har ingen.
         ...(importedSong(song) ? {} : {menu: (opener: HTMLButtonElement) => openMenu(opener, song)}),
       });
       main.id = `song-row-${song.id}`;
@@ -145,7 +147,44 @@ export function startSongLibrary(
     status.classList.toggle('empty-library', !visible.length);
   }
   function openMenu(opener: HTMLButtonElement, song: Song) {
-    contextMenu(opener, [{name: 'Slett', icon: 'slett', run: () => remove(opener, song)}], 'below');
+    contextMenu(
+      opener,
+      [
+        {name: 'Flytt til sangbok', icon: 'flytt', run: () => void move(opener, song)},
+        {name: 'Slett', icon: 'slett', run: () => remove(opener, song)},
+      ],
+      'below',
+    );
+  }
+  /**
+   * #201: Flytt til sangbok. En publisert sang med Dropbox tilkoblet spør først om avpublisering; så velges
+   * en annen sangbok i D10, og ligger det en sang med samme tittel der, spør appen før sangen flyttes.
+   * Sangen bytter sangbok i den felles økten, som ved sletting av sangbok, og synken flytter filen.
+   */
+  async function move(opener: HTMLElement, song: Song) {
+    if (options.published(song.id) && !(await confirmMove('unpublish', opener))) return;
+    const target = await new Promise<string | null>(resolve =>
+      options.chooseTarget('Flytt til sangbok', opener, null, resolve, () => resolve(null), song.songbookId),
+    );
+    if (!target) return;
+    try {
+      const plan = await storage.prepareTransfer(song.songbookId, target, undefined, {songId: song.id});
+      if (plan.matches.length && !(await confirmMove('same-title', opener))) return;
+      const moved = await options.files().edit(song.id, () => storage.moveSong(song.id, target, plan));
+      const known = files.songs;
+      files = {...files, songs: [...known.filter(item => item.id !== song.id), moved]};
+      options.changed({songs: [moved]});
+      draw();
+      const menu = document
+        .getElementById(`song-row-${song.id}`)
+        ?.closest('.list-row')
+        ?.querySelector<HTMLElement>('.row-menu');
+      (menu ?? list.querySelector<HTMLElement>('.row-choice') ?? add).focus({preventScroll: true});
+    } catch (cause) {
+      status.classList.remove('empty-library');
+      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke flytte sangen. Prøv igjen.';
+      status.dataset.error = 'true';
+    }
   }
   /**
    * #200: Slett bekreftes som Slett setliste, og sangen slettes med det personlige laget gjennom det

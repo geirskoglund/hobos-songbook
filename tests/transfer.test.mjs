@@ -78,3 +78,46 @@ test('#180 9: setlist changes invalidate approval without treating an unrelated 
     plan.signature,
   );
 });
+// #201: Flytt til sangbok bruker den samme kontrollen for én sang, og sammenligner tittel, ikke filnavn.
+test('#201 4: a song moved to another songbook matches own and imported songs there with the same title', () => {
+  const imported = {...song('c', 'target', 'annet.cho', 'Kveld'), origin: {kind: 'import', filename: 'annet.cho'}};
+  const rows = [
+    song('a', 'source', 'kveld.cho', 'Kveld'),
+    song('b', 'target', 'helt-annet.cho', 'Kveld'),
+    imported,
+    song('d', 'target', 'kveld.cho', 'Natt'),
+    song('e', 'other', 'kveld.cho', 'Kveld'),
+    song('f', 'source', 'f.cho', 'Kveld'),
+  ];
+  const plan = transferPlan({songs: rows}, 'source', 'target', {}, {songId: 'a'});
+  assert.deepEqual(
+    plan.matches.map(m => [m.field, m.songId, m.title, m.matches]),
+    [['songs', 'a', 'Kveld', ['b', 'c']]],
+  );
+  assert.deepEqual(transferPlan({songs: rows}, 'source', 'other', {}, {songId: 'f'}).matches[0].matches, ['e']);
+  assert.equal(transferPlan({songs: rows}, 'source', 'empty', {}, {songId: 'a'}).matches.length, 0);
+});
+test('#201 4: the same title ignores case and surrounding spaces, and a file name alone is no match', () => {
+  const rows = [
+    song('a', 'source', 'x.cho', 'Kveld i Bergen'),
+    song('b', 'target', 'y.cho', '  kveld i bergen '),
+    song('c', 'target', 'x.cho', 'Annen'),
+  ];
+  assert.deepEqual(transferPlan({songs: rows}, 'source', 'target', {}, {songId: 'a'}).matches[0].matches, ['b']);
+});
+test('#201 4: setlists are not part of the check for one song, and a change in the target book changes the signature', () => {
+  const rows = [song('a', 'source', 'a.cho', 'Kveld')],
+    setlists = [setlist('s', 'source', 'Kveld'), setlist('t', 'target', 'Kveld')];
+  const plan = transferPlan({songs: rows, setlists}, 'source', 'target', {}, {songId: 'a'});
+  assert.deepEqual(plan.matches, []);
+  assert.notEqual(
+    transferPlan(
+      {songs: [...rows, song('b', 'target', 'b.cho', 'Ny')], setlists},
+      'source',
+      'target',
+      {},
+      {songId: 'a'},
+    ).signature,
+    plan.signature,
+  );
+});
