@@ -50,7 +50,7 @@ Godkjent designgrunnlag, komponentkart med 32 enkeltkomponenter og ikonregister 
 
 Gjeldende avklaringer: kontroller får ingen gule/gylne aktiv-, fokus- eller hoverrammer; felles, dempet tastaturmarkering og stille fokusretur følger [DESIGN](#fokus-og-tilstand-på-kontroller). F06s kryss er historisk referanse; sangredigeringen bruker long press/outline og Fjern på ett valgt element. F05 følger notatet under flytting. Små verdikontroller er alltid énlinjet. Feilmeldinger i dialoger, som feltfeil og mislykket tilkoblingstest, bruker feilfargen `--error`; dialogrammen selv får aldri fokusramme. Øvrige avklaringer: bare mørkt tema i v1; hovedmenyen bruker hamburger; Råtekst har Avbryt/Lagre; dialogfootere med 1/2/3 handlinger gjenbrukes, og sangens små verdiredigerere bruker D07/D08 uten OK/Avbryt. Innstillinger vedlikeholdes i appen.
 
-De fem godkjente statusikonene fra #37 er bevart uendret i ikonbiblioteket, inkludert status-slettet v18; de vises ikke på sangradene i denne leveransen. Dropbox-glyphen er levert/godkjent av produktansvarlig, har transparent bakgrunn og beholder sin blåfarge. Synkronisering komponerer eksisterende paneler og E03/E04.
+De fem godkjente statusikonene fra #37 er bevart uendret i ikonbiblioteket, inkludert status-slettet v18. Dropbox-glyphen er levert/godkjent av produktansvarlig, har transparent bakgrunn og beholder sin blåfarge. Synkronisering komponerer eksisterende paneler og E03/E04.
 
 Runtimeikonene i `assets/ui-icons/` følger de bevarte referanseformene og brukes gjennom appens felles ikonregister. Fontfiler og lisenser ligger i `assets/fonts/` (Fontsource Inter, Gentium Book Plus og Cousine, latin med norske tegn). Referansearkene er ikke runtime-ressurser.
 
