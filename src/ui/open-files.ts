@@ -107,6 +107,26 @@ export function openFiles(cloud: Pick<ReturnType<typeof syncController>, 'begin'
       await cloud.end(wasEdited);
     },
     /**
+     * Endrer en fil fra oversikten, som Endre info og Slett: filen er åpen for redigering mens den
+     * lagres, i samme økt som en åpen fil, for sanger og setlister likt (#180, #200). Synken venter fra
+     * nå; lagringen venter ikke på at pausen er skrevet.
+     */
+    async edit<T>(id: string, work: () => Promise<T>): Promise<T> {
+      const opened = this.open('overview', id);
+      let changed = false;
+      try {
+        const result = await work();
+        changed = true;
+        return result;
+      } finally {
+        // Økten avsluttes når lagringen har svart; en feil i synkpausen hindrer ikke lagringen.
+        void opened
+          .then(() => (changed ? this.changed('overview') : undefined))
+          .finally(() => this.close('overview'))
+          .catch(() => {});
+      }
+    },
+    /**
      * Går ut av filene, sang eller setliste, gjennom den samme veien: sidene til `holders` (`all`:
      * alle sidene) avklarer ulagrede endringer, øverst først, og lukker filene; så viser `work` neste
      * side. `cleared` kjøres straks brukeren har godtatt å gå ut. Fra første linje venter synken, og

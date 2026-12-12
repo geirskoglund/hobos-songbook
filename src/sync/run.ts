@@ -187,6 +187,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     if (manual) await finishRemovals(s);
     acknowledgeLibrary(s, merged, local);
     if (manual) await applyLibrary(s, merged, local);
+    await removePersonalFiles(s, merged);
     const trashed = await trashFiles(s, merged);
     complete = (await settleNamespace(s, merged, trashed, manual)) && complete;
     await clearReceipts(s, merged);
@@ -1047,9 +1048,30 @@ async function applyLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
   const deleted = s.snapshot.songbooks
     .filter(b => merged.books[b.id]?.deleted || (!local.books[b.id] && !merged.books[b.id]))
     .map(b => b.id);
-  // The personal file of a deleted item goes: only songs have a personal layer (F1 c).
-  const personal = fileKinds.filter(kind => kind.plan.personal);
-  const cleanup = personal
+  s.state.manifest = structuredClone(merged);
+  keepAgreedNames(s);
+  const removed = removeDeleted(s, merged),
+    retired = Object.values(merged.books)
+      .filter(b => b.deleted)
+      .map(b => b.id);
+  // A songbook with content waiting for the user's choice stays on the device (#173).
+  const waiting = new Set(
+    s.state.conflicts.flatMap(conflict => (conflict.kind === 'deleted-book' ? [conflict.songbookId] : [])),
+  );
+  await s.save({
+    books,
+    deleteBooks: [...new Set([...deleted, ...retired])].filter(id => !waiting.has(id)),
+    ...removed,
+  });
+}
+
+/**
+ * Sletter den personlige filen til en slettet fil i hver kjøring, også den automatiske opplastingen av en
+ * sletting gjort her: bare sanger har et personlig lag (F1 c), og det arkiveres ikke (D25, #200 6).
+ */
+async function removePersonalFiles(s: SyncSession, merged: Manifest) {
+  const cleanup = fileKinds
+    .filter(kind => kind.plan.personal)
     .flatMap(kind => Object.keys(merged[kind.deletedField] ?? {}))
     .flatMap(id => {
       const sourcePath = personalPath(id),
@@ -1067,21 +1089,6 @@ async function applyLibrary(s: SyncSession, merged: Manifest, local: Manifest) {
           ]
         : [];
     });
-  s.state.manifest = structuredClone(merged);
-  keepAgreedNames(s);
-  const removed = removeDeleted(s, merged),
-    retired = Object.values(merged.books)
-      .filter(b => b.deleted)
-      .map(b => b.id);
-  // A songbook with content waiting for the user's choice stays on the device (#173).
-  const waiting = new Set(
-    s.state.conflicts.flatMap(conflict => (conflict.kind === 'deleted-book' ? [conflict.songbookId] : [])),
-  );
-  await s.save({
-    books,
-    deleteBooks: [...new Set([...deleted, ...retired])].filter(id => !waiting.has(id)),
-    ...removed,
-  });
   await s.namespace.remove(cleanup);
 }
 

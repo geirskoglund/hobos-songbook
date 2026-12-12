@@ -120,7 +120,7 @@ test('font files are precached and load after a new offline page', async ({page,
   expect(names.some(n => n.endsWith('.woff2'))).toBe(true);
   await context.setOffline(true);
   await page.reload();
-  await page.getByRole('button', {name: /Norske tegn/}).click();
+  await page.getByRole('button', {name: /^Norske tegn/}).click();
   expect(
     await page.evaluate(async () => {
       await document.fonts.load('22px "Gentium Book Plus"');

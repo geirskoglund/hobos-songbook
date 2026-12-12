@@ -3,6 +3,9 @@ import {listReturn, type UpdateView} from './update-view.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
 import {rowStatuses, songDetails} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
+import {importedSong} from '../domain/song.ts';
+import {deleteDialog} from './delete-dialog.ts';
+import type {OpenFiles} from './open-files.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Setlist} from '../domain/setlist.ts';
 import {readSongbookFilter, saveSongbookFilter} from '../storage/songbook-filter.ts';
@@ -43,6 +46,8 @@ export function startSongLibrary(
       accepted: (id: string) => void,
       cancelled?: () => void,
     ) => void;
+    /** Den felles økten; Slett sletter sangen i den, som en setliste (#200). */
+    files: () => OpenFiles;
   },
 ) {
   const list = byId('song-list'),
@@ -124,6 +129,8 @@ export function startSongLibrary(
         details: songDetails(song, listPersonal.get(song.id)),
         choose: () => options.open(song, listReturn(main.id)),
         statuses: rowStatuses(song, options.published(song.id)),
+        // #200: en egen sang har radmeny med Slett; en importert har ingen.
+        ...(importedSong(song) ? {} : {menu: (opener: HTMLButtonElement) => openMenu(opener, song)}),
       });
       main.id = `song-row-${song.id}`;
       main.dataset.songId = song.id;
@@ -136,6 +143,43 @@ export function startSongLibrary(
         ? `Ingen sanger i ${bookName}. Velg en annen sangbok, eller bruk Legg til sang for å opprette eller importere en sang.`
         : 'Ingen sanger ennå. Bruk Legg til sang for å opprette eller importere din første sang.';
     status.classList.toggle('empty-library', !visible.length);
+  }
+  function openMenu(opener: HTMLButtonElement, song: Song) {
+    contextMenu(opener, [{name: 'Slett', icon: 'slett', run: () => remove(opener, song)}], 'below');
+  }
+  /**
+   * #200: Slett bekreftes som Slett setliste, og sangen slettes med det personlige laget gjennom det
+   * felles sletteløpet. Er sangen publisert med Dropbox tilkoblet, sier bekreftelsen at den avpubliseres.
+   */
+  function remove(opener: HTMLElement, song: Song) {
+    // The index counts the visible rows, which the book filter may limit.
+    let index = -1;
+    deleteDialog({
+      title: 'Slett sang',
+      text: [
+        `Vil du slette «${song.title}»?`,
+        ...(options.published(song.id) ? ['Dette medfører at sangen avpubliseres.'] : []),
+      ],
+      opener,
+      failure: 'Kunne ikke slette sangen. Prøv igjen.',
+      remove: async () => {
+        await options.files().edit(song.id, () => storage.deleteSong(song.id));
+        const rows = [...list.querySelectorAll<HTMLButtonElement>('.row-choice')];
+        index = rows.findIndex(row => row.dataset.songId === song.id);
+        deleted('songs', song.id);
+      },
+      removed: () => {
+        const remaining = list.querySelectorAll<HTMLButtonElement>('.row-choice');
+        (remaining[Math.min(index, remaining.length - 1)] ?? add).focus({preventScroll: true});
+      },
+    });
+  }
+  /** En fil er slettet. */
+  function deleted(field: FileField, id: string) {
+    const known = files[field] as {id: string}[];
+    files = {...files, [field]: known.filter(item => item.id !== id)};
+    options.changed({});
+    draw();
   }
   /**
    * Leser biblioteket på nytt, sanger og setlister sammen i én lesing (#180 8). Et eldre svar som kommer
@@ -262,13 +306,7 @@ export function startSongLibrary(
       options.changed({[field]: [file]});
       draw();
     },
-    /** En fil er slettet. */
-    deleted(field: FileField, id: string) {
-      const known = files[field] as {id: string}[];
-      files = {...files, [field]: known.filter(item => item.id !== id)};
-      options.changed({});
-      draw();
-    },
+    deleted,
     /** Publiseringssiden har lest sangbøkene på nytt. */
     publicationRefreshed(books: Songbook[]) {
       if (!remoteFilterBook) return;

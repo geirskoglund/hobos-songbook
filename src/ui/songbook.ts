@@ -56,6 +56,7 @@ export function startSongbook() {
     reload: () => void load(),
     chooseTarget: (...choice) => bookManager.chooseTarget(...choice),
     published: id => published.has(id),
+    files: () => files,
   });
   const bookManager = startSongbooks(storage, {
     changed: library.accept,

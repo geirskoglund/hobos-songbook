@@ -1491,6 +1491,8 @@ test('#179 1: a song deleted through the storage is moved to Deleted by an autom
   assert.equal(value.deletedSongs?.one?.fileId, file.id);
   assert.equal(value.deletedSongs.one.trashed, true);
   assert.equal(f.entries.get(`/songbooks/standard/deleted/${file.path.split('/').at(-1)}`.toLowerCase())?.id, file.id);
+  // #200 6: the personal file goes on the same run, with no other device.
+  assert.equal(await f.files.read('/.app/songs/one.json'), null);
   assert.equal(state.reservations.one, undefined);
   assert.equal(state.bases.one, undefined);
   assert.equal(state.pending, false);
@@ -1498,6 +1500,33 @@ test('#179 1: a song deleted through the storage is moved to Deleted by an autom
   f.calls.length = 0;
   await f.run(false);
   assert.equal(f.calls.length, 0);
+});
+
+test('#200 6: a published song deleted in the app moves from Shared to Deleted in its songbook on the next upload, and its personal layer is not archived', async () => {
+  const f = await connected();
+  const file = await f.files.read(f.data.state.reservations.one.fileId);
+  await f.files.move(file.id, '/Songbooks/Standard/Shared/en.cho');
+  await f.run(true);
+  assert.equal((await library(f)).songs.one.path, '/Songbooks/Standard/Shared/en.cho');
+  deleteSong(f, 'one');
+  const state = await retried(() => f.run(false));
+  assert.equal(f.entries.get('/songbooks/standard/deleted/en.cho')?.id, file.id);
+  assert.ok(!songFiles(f).some(entry => entry.path.includes('/Shared/')));
+  assert.equal(await f.files.read('/.app/songs/one.json'), null);
+  assert.ok(![...f.entries.values()].some(entry => entry.path.includes('/Deleted/') && entry.path.endsWith('.json')));
+  assert.equal(state.pending, false);
+});
+
+test('#200 8: a song deleted on the device before Dropbox is connected is never uploaded', async () => {
+  const f = fixture();
+  deleteSong(f, 'one');
+  const state = await retried(() => f.run(true));
+  assert.deepEqual(songFiles(f), []);
+  const value = await library(f);
+  assert.equal(value.songs.one, undefined);
+  assert.equal(value.deletedSongs?.one, undefined);
+  assert.equal(await f.files.read('/.app/songs/one.json'), null);
+  assert.equal(state.pending, false);
 });
 
 /**

@@ -741,8 +741,8 @@ export function songStorage(namespace: string) {
     },
     /**
      * Sletter en sang med det personlige laget gjennom den felles lagringen, og fører den i
-     * slettejournalen, så synken gir den slettemerke som en setliste (#179). Ingen grensesnitt bruker
-     * den ennå.
+     * slettejournalen, så synken gir den slettemerke som en setliste (#179). Slett i sanglisten bruker
+     * den (#200).
      */
     async deleteSong(id: string): Promise<void> {
       await writeFile<Song>('songs', id, {

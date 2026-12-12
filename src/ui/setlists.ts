@@ -6,8 +6,7 @@ import {receivedSetlist, setlistName, setlistSongCount, type Setlist, type Setli
 import type {Songbook} from '../domain/songbook.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
 import {nameDialog} from './name-dialog.ts';
-import {dialogFooter, dialogFrame} from './controls.ts';
-import {openDialog} from './dialog.ts';
+import {deleteDialog} from './delete-dialog.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter, songCount} from './list-controls.ts';
 import {setSetlistPlay, showPage} from './layout.ts';
 import {setlistPage} from './setlist-page.ts';
@@ -101,27 +100,8 @@ export function startSetlists(
     open: item => void play(item),
     files: options.files,
   });
-  /**
-   * Endre info og Slett endrer setlisten fra oversikten. Setlisten er åpen for redigering mens den
-   * lagres, i samme redigeringsøkt som en åpen sang (#180).
-   */
-  async function editing<T>(id: string, work: () => Promise<T>): Promise<T> {
-    // Synken venter fra nå; lagringen venter ikke på at pausen er skrevet.
-    const files = options.files(),
-      opened = files.open('overview', id);
-    let changed = false;
-    try {
-      const result = await work();
-      changed = true;
-      return result;
-    } finally {
-      // Økten avsluttes når lagringen har svart; en feil i synkpausen hindrer ikke lagringen.
-      void opened
-        .then(() => (changed ? files.changed('overview') : undefined))
-        .finally(() => files.close('overview'))
-        .catch(() => {});
-    }
-  }
+  /** Endre info og Slett endrer setlisten fra oversikten, i den felles økten (#180). */
+  const editing = <T>(id: string, work: () => Promise<T>) => options.files().edit(id, work);
   async function play(item: SetlistItem) {
     playing = item.id;
     setSetlistPlay(true);
@@ -374,58 +354,27 @@ export function startSetlists(
     }
   }
   function remove(opener: HTMLElement, item: Setlist) {
-    const box = dialogFrame('Slett setliste', 'name-dialog');
-    const heading = document.createElement('h2');
-    heading.textContent = 'Slett setliste';
-    const text = document.createElement('p');
-    text.textContent = `Vil du slette «${item.name}»? Sangene beholdes.`;
-    const error = document.createElement('p');
-    error.setAttribute('role', 'alert');
-    const cancel = () => {
-      if (!writing) lifecycle.close();
-    };
-    const actions = dialogFooter([
-      {id: 'cancel', label: 'Avbryt', icon: 'avbryt', run: cancel},
-      {
-        id: 'delete',
-        label: 'Slett',
-        icon: 'slett',
-        primary: true,
-        run: () => {
-          void confirm();
-        },
+    // The index counts the visible rows, which the book filter may limit.
+    let index = -1;
+    deleteDialog({
+      title: 'Slett setliste',
+      text: [`Vil du slette «${item.name}»? Sangene beholdes.`],
+      opener,
+      failure: 'Kunne ikke slette setlisten. Prøv igjen.',
+      remove: async () => {
+        await editing(item.id, () => storage.deleteSetlist(item.id));
+        const rows = [...list.querySelectorAll<HTMLButtonElement>('.row-choice')];
+        index = rows.findIndex(row => row.dataset.setlistId === item.id);
+        options.deleted(item.id);
       },
-    ]);
-    box.append(heading, text, error, actions);
-    const lifecycle = openDialog(box, {opener, focus: actions.querySelector('button')!, cancel});
-    async function confirm() {
-      if (writing) return;
-      actions.querySelectorAll('button').forEach(button => {
-        button.disabled = true;
-      });
-      writing = (async () => {
-        try {
-          await editing(item.id, () => storage.deleteSetlist(item.id));
-          // The index counts the visible rows, which the book filter may limit.
-          const rows = [...list.querySelectorAll<HTMLButtonElement>('.row-choice')],
-            index = rows.findIndex(row => row.dataset.setlistId === item.id);
-          options.deleted(item.id);
-          lifecycle.close();
-          const remaining = list.querySelectorAll<HTMLButtonElement>('.row-choice');
-          (remaining[Math.min(index, remaining.length - 1)] ?? add).focus({preventScroll: true});
-        } catch (cause) {
-          error.textContent = cause instanceof Error ? cause.message : 'Kunne ikke slette setlisten. Prøv igjen.';
-          actions.querySelectorAll('button').forEach(button => {
-            button.disabled = false;
-          });
-        }
-      })();
-      try {
-        await writing;
-      } finally {
-        writing = undefined;
-      }
-    }
+      removed: () => {
+        const remaining = list.querySelectorAll<HTMLButtonElement>('.row-choice');
+        (remaining[Math.min(index, remaining.length - 1)] ?? add).focus({preventScroll: true});
+      },
+      writing: work => {
+        writing = work;
+      },
+    });
   }
   return {
     filterButton: filter.button,
