@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {personalTempoAllowed, shownTempo, songDetails, tempoText} from '../src/domain/song-details.ts';
+import {personalTempoAllowed, rowStatuses, shownTempo, songDetails, tempoText} from '../src/domain/song-details.ts';
 
 const own = {kind: 'local', filename: 't.cho', importedAt: '2026-01-01'},
   external = {kind: 'external'};
@@ -57,4 +57,19 @@ test('#223: a personal tempo can only be set in an imported song without tempo',
   assert.equal(personalTempoAllowed(120, true), false);
   assert.equal(personalTempoAllowed(null, false), false);
   assert.equal(personalTempoAllowed(120, false), false);
+});
+
+test('#196: an imported song or setlist is marked imported, also when connected', () => {
+  assert.deepEqual(rowStatuses({origin: external}, false), ['status-importert']);
+  assert.deepEqual(rowStatuses({origin: external}, true), ['status-importert']);
+});
+
+test('#196: a published own song or setlist is marked published', () => {
+  assert.deepEqual(rowStatuses({origin: own}, true), ['status-delt']);
+  assert.deepEqual(rowStatuses({}, true), ['status-delt']);
+});
+
+test('#196: a private own song or setlist, also one read from a file, has no mark', () => {
+  assert.deepEqual(rowStatuses({origin: own}, false), []);
+  assert.deepEqual(rowStatuses({}, false), []);
 });

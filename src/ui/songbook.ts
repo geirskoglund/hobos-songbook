@@ -36,6 +36,7 @@ export function startSongbook() {
     cachedPublication: () => cloud.cachedPublication(),
     accepted: snapshot => {
       bookManager.accept(snapshot);
+      void readPublished();
       // Import rows show their songbook's current name.
       cloudPage.drawImports();
     },
@@ -54,6 +55,7 @@ export function startSongbook() {
     add: action => void importer.choose(action),
     reload: () => void load(),
     chooseTarget: (...choice) => bookManager.chooseTarget(...choice),
+    published: id => published.has(id),
   });
   const bookManager = startSongbooks(storage, {
     changed: library.accept,
@@ -86,6 +88,7 @@ export function startSongbook() {
     account: () => cloud.account()?.id,
     publication: () => cloud.cachedPublication(),
     publish: choices => cloud.publish(choices),
+    published: id => published.has(id),
   });
   const entryPage = setlistEntryPage();
   /**
@@ -178,17 +181,39 @@ export function startSongbook() {
   headerSync.append(icon('synkroniser'));
   const environment = headerSync.parentElement!.querySelector('.environment')!;
   let filterAccount = cloud.account()?.id;
+  /**
+   * #196: egne sanger og setlister i Shared, slik enheten har publiseringen lagret. Uten
+   * Dropbox-tilkobling er ingen publisert. Leses når biblioteket er lest, når kontoen endres og når en
+   * synkronisering eller publisering er ferdig.
+   */
+  let published = new Set<string>(),
+    publishedRead = 0,
+    wasSyncing = false;
+  async function readPublished() {
+    const generation = ++publishedRead;
+    const view = cloud.account() ? await cloud.cachedPublication().catch(() => undefined) : undefined;
+    if (generation !== publishedRead) return;
+    const next = new Set(
+      [...(view?.songs ?? []), ...(view?.setlists ?? [])].filter(item => item.published).map(item => item.id),
+    );
+    if (next.size === published.size && [...next].every(id => published.has(id))) return;
+    published = next;
+    library.statusesChanged();
+    setlists.draw();
+  }
   function updateDropbox() {
     const id = cloud.account()?.id;
+    const syncing = cloud.syncing();
     if (id !== filterAccount) {
       filterAccount = id;
       library.forgetRemoteFilter();
       void cloudPage.refreshImports();
-    }
+      void readPublished();
+    } else if (wasSyncing && !syncing) void readPublished();
+    wasSyncing = syncing;
     nav.publicationAvailable(Boolean(id));
     publication.accountChanged(id);
     cloudPage.render();
-    const syncing = cloud.syncing();
     headerSync.parentElement!.toggleAttribute('data-syncing', syncing);
     environment.setAttribute('aria-hidden', String(syncing));
     const syncText = syncing ? 'Synkroniserer…' : '';

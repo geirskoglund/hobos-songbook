@@ -2656,10 +2656,10 @@ test('#185: Publiser and Avpubliser in the row menu move the file at once, and t
     page.getByRole('menuitem', {name: 'Avpubliser', exact: true}).locator('svg.icon path').first(),
   ).toHaveAttribute('d', await iconPath('status-privat'));
   await page.keyboard.press('Escape');
-  // No notice about the songs and no mark on the row.
+  // No notice about the songs; the row is marked published (#196).
   await expect(page.locator('#setlists-status')).toHaveText('');
   await expect(row).toHaveText(rowText);
-  await expect(page.locator('#setlist-list .row-statuses')).toHaveCount(0);
+  await expect(page.locator('#setlist-list .row-statuses')).toHaveAccessibleName('Publisert');
 
   // After a reload without network the menu still shows Avpubliser, disabled.
   await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');

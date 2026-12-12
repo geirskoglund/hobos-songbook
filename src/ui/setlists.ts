@@ -1,6 +1,7 @@
 import type {songStorage} from '../storage/songs.ts';
 import type {Song} from '../core/song.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
+import {rowStatuses} from '../domain/song-details.ts';
 import {receivedSetlist, setlistName, setlistSongCount, type Setlist, type SetlistItem} from '../domain/setlist.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
@@ -66,6 +67,8 @@ export function startSetlists(
     publication: () => Promise<PublicationView>;
     /** Samme publisering som Utfør i Publisering (#128 F16). */
     publish: (choices: PublicationChoice[]) => Promise<PublicationResult>;
+    /** #196: den egne setlisten ligger i Shared og Dropbox er tilkoblet. */
+    published: (id: string) => boolean;
   },
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -176,13 +179,14 @@ export function startSetlists(
           ...(book === null ? [options.bookName(item.songbookId) ?? ''] : []),
           songCount(setlistSongCount(item.items)),
         ],
+        statuses: rowStatuses(item, options.published(item.id)),
       }));
     // Radene tegnes bare på nytt når det de viser, er endret, så fokus og åpne menyer beholdes når
     // biblioteket leses på nytt.
-    const content = JSON.stringify(visible.map(({item, details}) => [item.id, item.name, details]));
+    const content = JSON.stringify(visible.map(({item, details, statuses}) => [item.id, item.name, details, statuses]));
     if (content !== drawn) {
       drawn = content;
-      list.replaceChildren(...visible.map(({item, details}) => row(item, details)));
+      list.replaceChildren(...visible.map(({item, details, statuses}) => row(item, details, statuses)));
     }
     const bookName = options.books().find(known => known.id === book)?.name ?? 'Alle';
     status.textContent = visible.length
@@ -193,10 +197,11 @@ export function startSetlists(
     status.classList.toggle('empty-library', !visible.length);
   }
   /** En rad i oversikten. */
-  function row(item: Setlist, details: string[]) {
+  function row(item: Setlist, details: string[], statuses: ReturnType<typeof rowStatuses>) {
     const {row, main, more} = listRow({
       title: item.name,
       details,
+      statuses,
       choose: () => openSetlist(item.id),
       menu: opener => void openMenu(opener, item),
     });
