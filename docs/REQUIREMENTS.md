@@ -257,6 +257,6 @@ Se [CLAUDE.md](../CLAUDE.md) og [TESTING](TESTING.md) for full rolle- og publise
 
 **[Å / DESIGN]** Administrasjon av eksterne kilder, setlistenes innholdseditor/fremføring og konvertering gjenstår å utforme. Fysisk mobil-/nettbrettkontroll av lesbarhet, plassbruk, berøring og navigasjon gjenstår. Se [DESIGN](DESIGN.md#åpne-utformingsoppgaver).
 
-**[TEKNISK]** Administrasjon av eksterne kilder, originaleditorens konvertering, setlisteinnhold, skjermvåkenhet, full formatstøtte, ekstern identitetsmatching og kildesynk, og `.setlist`-transport/publiseringsstatus gjenstår.
+**[TEKNISK]** Administrasjon av eksterne kilder, originaleditorens konvertering, setlisteinnhold, full formatstøtte, ekstern identitetsmatching og kildesynk, og `.setlist`-transport/publiseringsstatus gjenstår.
 
 **[TEST]** Kontroller publisering og leselenker med ekte Dropbox og fysisk enhet etter TESTING. Før v1 må rekursiv lesing fra eksterne delte mapper, fil-/kildeidentitet mellom Dropbox-kontoer, negativ tilgangstest og offline på iPad verifiseres. Se [TESTING](TESTING.md). Produktkravene er i hovedsak avklart; ingen nye serieintervjuer om hypotetiske unntak kreves.
