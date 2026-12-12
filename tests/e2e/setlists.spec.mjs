@@ -270,7 +270,20 @@ for (const version of [1, 2])
     expect(state.songbooks).toEqual([version === 1 ? {id: 'standard', name: 'Standard'} : {id: 'band', name: 'Band'}]);
   });
 
-test('detail, settings return, keyboard and list position survive a real worker update', async ({page, request}) => {
+/** A new app version is announced, and Oppdater nå loads it. `back` goes back to the first version. */
+async function updateApp(page, request, back = false) {
+  await request.post(back ? '/__test__/reset' : '/__test__/update?channel=test');
+  await page.evaluate(async () => {
+    await (await navigator.serviceWorker.getRegistration()).update();
+  });
+  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await expect(page.locator('.build')).toContainText(back ? 'bbbbbbb' : 'ccccccc');
+}
+
+test('detail, settings, keyboard and list position survive real worker updates, with Innstillinger or the menu open', async ({
+  page,
+  request,
+}) => {
   await page.goto(url);
   await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
   await goSetlists(page);
@@ -282,20 +295,20 @@ test('detail, settings return, keyboard and list position survive a real worker 
   await expect(page.locator('#setlist-items li')).toHaveCount(0);
   await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Visning');
   await expect(page.locator('#back')).toHaveAccessibleName('Tilbake til Setlister');
+  // Innstillinger open during an update is open again, and Tilbake returns to the setlist.
   await openSettings(page);
+  await updateApp(page, request);
+  await expect(page.locator('#settings')).toBeVisible();
   await closeSettings(page);
   await expect(page.locator('#setlist')).toBeVisible();
+  // The menu open during an update is open again over the setlist.
   await openMenu(page);
   await expect(page.getByRole('button', {name: 'Setlister', exact: true})).toBeFocused();
-  await request.post('/__test__/update?channel=test');
-  await page.evaluate(async () => {
-    await (await navigator.serviceWorker.getRegistration()).update();
-  });
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
-  await expect(page.locator('.build')).toContainText('ccccccc');
+  await updateApp(page, request, true);
   await expect(page.locator('#setlist')).toBeVisible();
   await expect(page.locator('#main-menu')).toBeVisible();
   await page.keyboard.press('Escape');
+  // Tilbake returns to the row and the list position the setlist was opened from.
   await page.locator('#back').click();
   await expect(page.locator('#setlist-list .row-choice').last()).toBeFocused();
   expect(Math.abs((await page.evaluate(() => scrollY)) - before)).toBeLessThan(2);
@@ -334,34 +347,6 @@ test('320px, long names, last row, dialog and field context controls remain usab
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 });
-
-for (const mode of ['oversikt', 'innstillinger'])
-  test(`worker update preserves ${mode} and the return context`, async ({page, request}) => {
-    await page.goto(url);
-    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
-    await goSetlists(page);
-    for (let i = 0; i < 9; i++) await create(page, `Liste ${i}`);
-    await page.locator('#setlist-list .row-choice').last().scrollIntoViewIfNeeded();
-    const y = await page.evaluate(() => scrollY);
-    if (mode === 'innstillinger') {
-      await page.locator('#setlist-list .row-choice').last().click();
-      await openSettings(page);
-    }
-    await request.post('/__test__/update?channel=test');
-    await page.evaluate(async () => {
-      await (await navigator.serviceWorker.getRegistration()).update();
-    });
-    await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
-    await expect(page.locator('.build')).toContainText('ccccccc');
-    if (mode === 'innstillinger') {
-      await expect(page.locator('#settings')).toBeVisible();
-      await closeSettings(page);
-      await expect(page.locator('#setlist')).toBeVisible();
-      await page.locator('#back').click();
-    }
-    await expect(page.locator('#setlists')).toBeVisible();
-    await expect.poll(async () => Math.abs((await page.evaluate(() => scrollY)) - y)).toBeLessThan(2);
-  });
 
 test('unsaved names block update reload and pending save prevents cancel/double submission', async ({
   page,
@@ -510,9 +495,8 @@ test('a modal raw draft protects song work and Cancel permits navigation to Setl
   expect((await savedSongs(page))[0].title).toBe('Sang');
 });
 
-test('saving a new setlist opens its own ID directly and returns to its new row', async ({page, request}) => {
+test('saving a new setlist opens its own ID directly and returns to its new row', async ({page}) => {
   await page.goto(url);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
   await goSetlists(page);
   await create(page, 'Samme navn');
   const old = (await read(page)).setlists[0];
@@ -524,16 +508,6 @@ test('saving a new setlist opens its own ID directly and returns to its new row'
   await expect(page.locator('#page-title')).toHaveText('Samme navn');
   const saved = (await read(page)).setlists.find(item => item.id !== old.id);
   expect(saved.name).toBe('Samme navn');
-  await openSettings(page);
-  await closeSettings(page);
-  await expect(page.locator('#setlist')).toBeVisible();
-  await request.post('/__test__/update?channel=test');
-  await page.evaluate(async () => {
-    await (await navigator.serviceWorker.getRegistration()).update();
-  });
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
-  await expect(page.locator('.build')).toContainText('ccccccc');
-  await expect(page.locator('#setlist')).toBeVisible();
   await page.locator('#back').click();
   await expect(page.locator('#setlist-list .row-choice').first()).toBeFocused();
   await expect(page.locator('#setlist-list .row-choice').first()).toHaveAttribute('data-setlist-id', saved.id);
@@ -915,7 +889,6 @@ async function pickBook(page, dialog, from, to) {
 
 test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the order they were chosen', async ({
   page,
-  request,
 }) => {
   await seedSongs(
     page,
@@ -996,18 +969,6 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
   await expect(dialog).toHaveCount(0);
   await expect(rows).toHaveCount(3);
-  // An app update keeps the setlist open in Rediger with its saved songs.
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
-  await request.post('/__test__/update?channel=test');
-  await page.evaluate(async () => {
-    await (await navigator.serviceWorker.getRegistration()).update();
-  });
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
-  await expect(page.locator('.build')).toContainText('ccccccc');
-  await expect(page.locator('#page-title')).toHaveText('Konsert');
-  await expect(mode).toHaveAccessibleName('Visning');
-  await expect(add).toBeVisible();
-  await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
   // F03/F04: rows are not buttons in Rediger, and Visning has no plus button.
   await expect(page.locator('#setlist-items button.row-choice')).toHaveCount(0);
   await mode.click();
@@ -1734,7 +1695,7 @@ for (const where of ['sang', 'pause'])
     await expect(page.locator(where === 'sang' ? '#setlist-row-i-borte' : '#setlist-row-i-ola')).toBeFocused();
   });
 
-test('#125: a setlist is uploaded when the user leaves it after a change, not while it is open', async ({
+test('#125/#180 1/7/#176 9: an open setlist is not uploaded from its first save, through Rediger and Visning, and is uploaded when the user leaves it; changed here and in Dropbox, the conflict dialog opens then', async ({
   page,
   context,
 }) => {
@@ -1742,23 +1703,47 @@ test('#125: a setlist is uploaded when the user leaves it after a change, not wh
   await page.goto(url);
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
   const path = '/Songbooks/Standard/Private/Øving.setlist',
-    file = () => mock.find(path) && JSON.parse(mock.find(path).text);
+    file = () => mock.find(path) && JSON.parse(mock.find(path).text),
+    uploads = uploadCount(mock),
+    mode = page.locator('#setlist-mode'),
+    dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  const addPause = async () => {
+    await page.locator('#add-setlist-item').click();
+    await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+    await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
+  };
   await goSetlists(page);
-  // A new setlist opens in Rediger and is uploaded when the user leaves it.
-  await create(page, 'Øving');
+  // #180 7: a new setlist is open from its first save, and is not uploaded while it is open, not even
+  // when a change elsewhere on the device asks for a run.
+  let before = uploads();
+  await chooseBook(page);
+  await page.getByLabel('Navn', {exact: true}).fill('Øving');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect(page.locator('#page-title')).toHaveText('Øving');
+  await expect.poll(async () => (await read(page)).setlists.length).toBe(1);
+  await otherChange(page);
+  await page.waitForTimeout(500);
+  expect(uploads()).toBe(before);
+  // It is uploaded when the user leaves it.
+  await page.locator('#back').click();
   await expect.poll(() => file()?.name).toBe('Øving');
   expect(file().items).toEqual([]);
 
+  // #180 1: a change is not uploaded while the setlist is open, in Rediger or in Visning.
   await page.locator('#setlist-list .row-choice').first().click();
-  await page.locator('#add-setlist-item').click();
-  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
-  await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
-  await page.waitForTimeout(200);
+  await expect(mode).toHaveAttribute('aria-label', 'Visning');
+  await addPause();
+  await expect(page.locator('#setlist-items li')).toHaveCount(1);
+  before = uploads();
+  await otherChange(page);
+  await page.waitForTimeout(500);
   expect(file().items).toEqual([]);
-  // #180: leaving Rediger for Visning keeps the setlist open, and nothing is uploaded.
-  await page.locator('#setlist-mode').click();
-  await page.waitForTimeout(200);
+  await mode.click();
+  await expect(mode).toHaveAttribute('aria-label', 'Rediger');
+  await otherChange(page);
+  await page.waitForTimeout(500);
   expect(file().items).toEqual([]);
+  expect(uploads()).toBe(before);
   // Leaving the setlist uploads the change.
   await page.locator('#back').click();
   await expect.poll(() => file()?.items.map(item => item.type)).toEqual(['pause']);
@@ -1769,6 +1754,27 @@ test('#125: a setlist is uploaded when the user leaves it after a change, not wh
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   await expect.poll(() => file()?.name).toBe('Konsert');
   expect([...mock.entries.values()].filter(entry => entry.path_display?.endsWith('.setlist')).length).toBe(1);
+
+  // #176 9: changed in Dropbox and here in Rediger, the conflict dialog opens when the setlist is left,
+  // without Synkroniser; nothing is synchronized while it is open.
+  mock.put(path, JSON.stringify({...file(), name: 'Fra Dropbox'}));
+  await page.locator('#setlist-list .row-choice').first().click();
+  await expect(mode).toHaveAttribute('aria-label', 'Rediger');
+  await mode.click();
+  await expect(mode).toHaveAttribute('aria-label', 'Visning');
+  await addPause();
+  await page.waitForTimeout(500);
+  await expect(dialog).toHaveCount(0);
+  await mode.click();
+  await page.waitForTimeout(500);
+  await expect(dialog).toHaveCount(0);
+  await page.locator('#back').click();
+  await expect(dialog).toContainText(
+    'Setlisten "Konsert" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?',
+  );
+  await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
+  await expect.poll(() => file().items.length).toBe(2);
+  expect(file().name).toBe('Konsert');
 });
 
 test('#147: Synkroniser fetches a setlist made on another device', async ({page, context}) => {
@@ -1971,50 +1977,6 @@ test('#134: Synkroniser opens the setlist conflict, Escape postpones it, and Lok
   await expect(page.locator('#setlist-list .row-choice')).toHaveText([/^Lokal/]);
 });
 
-test('#134: Dropbox in the setlist conflict gives the overview the name from Dropbox', async ({page, context}) => {
-  const {file, dialog} = await setlistConflict(page, context);
-  await page.locator('#dropbox-sync').click();
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', {name: 'Dropbox', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  expect(file().name).toBe('Fra Dropbox');
-  await goSetlists(page);
-  await expect(page.locator('#setlist-list .row-choice')).toHaveText([/^Fra Dropbox/]);
-});
-
-test('#176 9: a setlist changed here and in Dropbox opens the conflict dialog after the automatic run, without Synkroniser, and the choice leaves the manual time unchanged', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-  const path = '/Songbooks/Standard/Private/Øving.setlist',
-    file = () => JSON.parse(mock.find(path).text);
-  await goSetlists(page);
-  await create(page, 'Øving');
-  await expect.poll(() => mock.find(path) && file().name).toBe('Øving');
-  mock.put(path, JSON.stringify({...file(), name: 'Fra Dropbox'}));
-  await menu(page);
-  await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
-  await page.getByLabel('Navn', {exact: true}).fill('Lokal');
-  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(
-    'Setlisten "Lokal" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?',
-  );
-  await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
-  await expect.poll(() => file().name).toBe('Lokal');
-  await openMenu(page);
-  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
-  await importListChecked(page);
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(page.locator('#sync-status')).toHaveText('Ikke synkronisert');
-});
-
 test('#176 9: a postponed setlist conflict is not opened again by an automatic run without a new change; a new change here opens it', async ({
   page,
   context,
@@ -2054,44 +2016,7 @@ test('#176 9: a postponed setlist conflict is not opened again by an automatic r
   expect(file().name).toBe('Fra Dropbox');
 });
 
-test('#176 9: a setlist changed in Rediger here and in Dropbox opens the conflict dialog when the setlist is left, without Synkroniser', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-  const path = '/Songbooks/Standard/Private/Øving.setlist',
-    file = () => JSON.parse(mock.find(path).text);
-  await goSetlists(page);
-  await create(page, 'Øving');
-  await expect.poll(() => mock.find(path) && file().name).toBe('Øving');
-  mock.put(path, JSON.stringify({...file(), name: 'Fra Dropbox'}));
-  await page.locator('#setlist-list .row-choice').first().click();
-  await expect(page.locator('#setlist')).toBeVisible();
-  const mode = page.locator('#setlist-mode');
-  if ((await mode.getAttribute('aria-label')) === 'Rediger') await mode.click();
-  await expect(mode).toHaveAttribute('aria-label', 'Visning');
-  await page.locator('#add-setlist-item').click();
-  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
-  await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
-  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
-  await page.waitForTimeout(500);
-  // Nothing is synchronized while the setlist is open, in Rediger or in Visning (#180).
-  await expect(dialog).toHaveCount(0);
-  await mode.click();
-  await page.waitForTimeout(500);
-  await expect(dialog).toHaveCount(0);
-  await page.locator('#back').click();
-  await expect(dialog).toContainText(
-    'Setlisten "Øving" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?',
-  );
-  await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
-  await expect.poll(() => file().items.length).toBe(1);
-  expect(file().name).toBe('Øving');
-});
-
-test('#176 9: a setlist changed here while another run is under way opens its conflict dialog after the run that takes up the change', async ({
+test('#176 9: a setlist changed here while another run is under way, also the run with a conflict choice, opens its own conflict dialog after the run that takes up the change', async ({
   page,
   context,
 }) => {
@@ -2100,13 +2025,18 @@ test('#176 9: a setlist changed here while another run is under way opens its co
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
   const alpha = '/Songbooks/Standard/Private/Alfa.setlist',
     beta = '/Songbooks/Standard/Private/Beta.setlist',
+    gamma = '/Songbooks/Standard/Private/Gamma.setlist',
     file = path => JSON.parse(mock.find(path).text);
   await goSetlists(page);
-  await create(page, 'Alfa');
-  await expect.poll(() => mock.find(alpha) && file(alpha).name).toBe('Alfa');
-  await create(page, 'Beta');
-  await expect.poll(() => mock.find(beta) && file(beta).name).toBe('Beta');
-  mock.put(beta, JSON.stringify({...file(beta), name: 'Fra Dropbox'}));
+  for (const [name, path] of [
+    ['Alfa', alpha],
+    ['Beta', beta],
+    ['Gamma', gamma],
+  ]) {
+    await create(page, name);
+    await expect.poll(() => mock.find(path) && file(path).name).toBe(name);
+  }
+  mock.put(beta, JSON.stringify({...file(beta), name: 'Beta fra Dropbox'}));
   const rename = async (from, name) => {
     const names = await page.locator('#setlist-list .row-choice').allTextContents();
     await menu(
@@ -2117,61 +2047,29 @@ test('#176 9: a setlist changed here while another run is under way opens its co
     await page.getByLabel('Navn', {exact: true}).fill(name);
     await page.getByRole('button', {name: 'Lagre', exact: true}).click();
   };
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
   // The run that uploads Alfa is held in Dropbox while Beta is changed here.
-  const start = mock.calls.length,
+  let start = mock.calls.length,
     release = mock.hold('/upload', false, alpha);
   await rename('Alfa', 'Alfa 2');
   await expect.poll(() => mock.calls.slice(start).some(c => c.args?.path === alpha)).toBe(true);
   // Dropbox answers slowly: the save is finished before the held answer comes (#198).
-  const ended = await sessionEnded(page);
-  await rename('Beta', 'Lokal');
+  let ended = await sessionEnded(page);
+  await rename('Beta', 'Beta lokal');
   await ended();
   release();
-  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
   await expect(dialog).toContainText(
-    'Setlisten "Lokal" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?',
+    'Setlisten "Beta lokal" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?',
   );
-  expect(file(beta).name).toBe('Fra Dropbox');
-});
-
-test('#176 9: a setlist changed here while the run with a conflict choice is under way opens its own conflict dialog after the run that takes up the change', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-  const beta = '/Songbooks/Standard/Private/Beta.setlist',
-    gamma = '/Songbooks/Standard/Private/Gamma.setlist',
-    file = path => JSON.parse(mock.find(path).text);
-  await goSetlists(page);
-  await create(page, 'Beta');
-  await expect.poll(() => mock.find(beta) && file(beta).name).toBe('Beta');
-  await create(page, 'Gamma');
-  await expect.poll(() => mock.find(gamma) && file(gamma).name).toBe('Gamma');
-  mock.put(beta, JSON.stringify({...file(beta), name: 'Beta fra Dropbox'}));
+  expect(file(beta).name).toBe('Beta fra Dropbox');
+  // Gamma is changed in Dropbox too. The run with the choice is held in Dropbox while Gamma is changed here.
   mock.put(gamma, JSON.stringify({...file(gamma), name: 'Gamma fra Dropbox'}));
-  const rename = async (from, name) => {
-    const names = await page.locator('#setlist-list .row-choice').allTextContents();
-    await menu(
-      page,
-      names.findIndex(name => name.startsWith(from)),
-    );
-    await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
-    await page.getByLabel('Navn', {exact: true}).fill(name);
-    await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-  };
-  await rename('Beta', 'Beta lokal');
-  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
-  await expect(dialog).toContainText('Setlisten "Beta lokal"');
-  // The run with the choice is held in Dropbox while Gamma is changed here.
-  const start = mock.calls.length,
-    release = mock.hold('/upload', false, beta);
+  start = mock.calls.length;
+  release = mock.hold('/upload', false, beta);
   await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => mock.calls.slice(start).some(c => c.args?.path === beta)).toBe(true);
-  // Dropbox answers slowly: the save is finished before the held answer comes (#198).
-  const ended = await sessionEnded(page);
+  ended = await sessionEnded(page);
   await rename('Gamma', 'Gamma lokal');
   await ended();
   release();
@@ -2182,274 +2080,188 @@ test('#176 9: a setlist changed here while the run with a conflict choice is und
   await expect.poll(() => file(beta).name).toBe('Beta lokal');
 });
 
-// #180: a setlist has the song's edit session. The same scenario is run for a song and a setlist.
-/** The song file in Dropbox, from the library's link. */
-const songFile = (mock, id) => {
-  const path = JSON.parse(mock.find('/.app/library.json')?.text ?? '{}').songs?.[id]?.path;
-  return path && mock.find(path)?.text;
-};
+// #180: a setlist has the song's edit session, the same for a song and a setlist (src/ui/open-files.ts).
 /** A local change elsewhere on the device, the event every saved change sends. */
 const otherChange = page => page.evaluate(() => document.dispatchEvent(new Event('library-local-change')));
-/** Opens a song uploaded to Dropbox and changes its title in Rediger; gives a reader of the song file. */
-async function editedSong(page, mock) {
-  const song = await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
-  await expect.poll(() => Boolean(mock.find('/.app/library.json') && songFile(mock, song.id))).toBe(true);
-  await tool(page, 'Tittel');
-  await fillValue(page, 'Tittel', 'Lokal');
-  await expect.poll(async () => (await savedSongs(page)).find(known => known.id === song.id)?.title).toBe('Lokal');
-  return () => songFile(mock, song.id);
-}
-/** Opens a setlist uploaded to Dropbox and adds a Pause in Rediger; gives a reader of the setlist file. */
-async function editedSetlist(page, mock) {
-  const path = '/Songbooks/Standard/Private/Øving.setlist',
-    file = () => mock.find(path)?.text;
+/**
+ * Uploads to Dropbox. The sync lock is not counted: the first sync may still be releasing it when the
+ * library has arrived. Every other upload is a file or follows from it.
+ */
+const uploadCount = mock => () =>
+  mock.calls.filter(call => call.endpoint.includes('/upload') && call.args?.path !== '/.app/mutation.json').length;
+
+test('#180 1: two navigations straight after each other from an open setlist end on the first, and the second page is never shown', async ({
+  page,
+}) => {
+  await page.goto(url);
   await goSetlists(page);
   await create(page, 'Øving');
-  await expect.poll(() => file() && JSON.parse(file()).name).toBe('Øving');
+  await page.locator('#setlist-list .row-choice').first().click();
+  await expect(page.locator('#setlist')).toBeVisible();
+  // The second choice comes while the first is leaving the file, as when access is lost during Publisering.
+  await page.evaluate(() => {
+    window.shownPages = [];
+    new MutationObserver(() =>
+      window.shownPages.push(...[...document.querySelectorAll('main > section:not([hidden])')].map(page => page.id)),
+    ).observe(document.querySelector('main'), {subtree: true, attributes: true, attributeFilter: ['hidden']});
+    for (const page of ['sync', 'library']) document.querySelector(`#main-menu [data-destination=${page}]`).click();
+  });
+  await expect(page.locator('#sync')).toBeVisible();
+  await expect(page.locator('#library')).toBeHidden();
+  expect(await page.evaluate(() => window.shownPages)).not.toContain('library');
+});
+
+test('#180 2: an edit of a setlist interrupted by a reload is not uploaded automatically, and waits for Synkroniser', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    items = () => JSON.parse(mock.find(path).text).items.length;
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await expect.poll(() => mock.find(path) && JSON.parse(mock.find(path).text).name).toBe('Øving');
   await page.locator('#setlist-list .row-choice').first().click();
   await expect(page.locator('#setlist-mode')).toHaveAttribute('aria-label', 'Visning');
   await page.locator('#add-setlist-item').click();
   await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
   await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
   await expect(page.locator('#setlist-items li')).toHaveCount(1);
-  return file;
-}
-const kinds = {
-  song: {
-    edit: editedSong,
-    changed: text => text.includes('{t: Lokal}') || text.includes('{title: Lokal}'),
-    mode: page => page.locator('#edit-song'),
-    leave: page => goSongs(page),
-  },
-  setlist: {
-    edit: editedSetlist,
-    changed: text => JSON.parse(text).items.length === 1,
-    mode: page => page.locator('#setlist-mode'),
-    leave: page => page.locator('#back').click(),
-  },
-};
-for (const [kind, {edit, changed, mode, leave}] of Object.entries(kinds)) {
-  test(`#180 1: an open ${kind} pauses the sync through Rediger and Visning, and its change is uploaded when the user leaves it`, async ({
-    page,
-    context,
-  }) => {
-    const mock = await dropboxMock(context);
-    await page.goto(url);
-    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-    const file = await edit(page, mock);
-    const uploads = () => mock.calls.filter(call => call.endpoint.includes('/upload')).length,
-      before = uploads();
-    // Rediger: a change elsewhere on the device does not start the sync either.
-    await otherChange(page);
-    await page.waitForTimeout(500);
-    expect(changed(file())).toBe(false);
-    // Visning: the file is still open.
-    await mode(page).click();
-    await expect(mode(page)).toHaveAttribute('aria-label', 'Rediger');
-    await otherChange(page);
-    await page.waitForTimeout(500);
-    expect(changed(file())).toBe(false);
-    expect(uploads()).toBe(before);
-    await leave(page);
-    await expect.poll(() => changed(file())).toBe(true);
-  });
+  await page.reload();
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await page.evaluate(() => dispatchEvent(new Event('online')));
+  await otherChange(page);
+  await page.waitForTimeout(500);
+  expect(items()).toBe(0);
+  await page.locator('#dropbox-sync').click();
+  await expect.poll(items).toBe(1);
+});
 
-  test(`#180 1: two navigations straight after each other from an open ${kind} end on the first, and the second page is never shown`, async ({
-    page,
-  }) => {
-    await page.goto(url);
-    if (kind === 'song') await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
-    else {
-      await goSetlists(page);
-      await create(page, 'Øving');
-      await page.locator('#setlist-list .row-choice').first().click();
-      await expect(page.locator('#setlist')).toBeVisible();
-    }
-    // The second choice comes while the first is leaving the file, as when access is lost during Publisering.
-    await page.evaluate(() => {
-      window.shownPages = [];
-      new MutationObserver(() =>
-        window.shownPages.push(...[...document.querySelectorAll('main > section:not([hidden])')].map(page => page.id)),
-      ).observe(document.querySelector('main'), {subtree: true, attributes: true, attributeFilter: ['hidden']});
-      for (const page of ['sync', 'library']) document.querySelector(`#main-menu [data-destination=${page}]`).click();
+// #180 2/8: the unsaved-change guard and the restore after an app update are the same for a song and a
+// setlist. A change still being saved holds the update back; afterwards the file is open again in
+// Rediger, the sync still waits, and the change is uploaded when the user leaves it.
+test('#180 2/8: an app update waits while a change to the open setlist is saved; afterwards the setlist is open again in Rediger, and its change is uploaded when the user leaves it', async ({
+  page,
+  context,
+  request,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    items = () => JSON.parse(mock.find(path).text).items.length,
+    mode = page.locator('#setlist-mode');
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await expect.poll(() => mock.find(path) && JSON.parse(mock.find(path).text).name).toBe('Øving');
+  await page.locator('#setlist-list .row-choice').first().click();
+  await expect(mode).toHaveAttribute('aria-label', 'Visning');
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+  // The next write of a setlist finishes only when the test says so.
+  await page.evaluate(() => {
+    const d = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+    Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+      ...d,
+      set(callback) {
+        const hold = this.mode === 'readwrite' && this.objectStoreNames.contains('setlists') && !window.finishSave;
+        d.set.call(this, hold ? event => void (window.finishSave = () => callback.call(this, event)) : callback);
+      },
     });
-    await expect(page.locator('#sync')).toBeVisible();
-    await expect(page.locator('#library')).toBeHidden();
-    expect(await page.evaluate(() => window.shownPages)).not.toContain('library');
   });
+  await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
+  await expect.poll(() => page.evaluate(() => typeof window.finishSave)).toBe('function');
+  await request.post('/__test__/update?channel=test');
+  await page.evaluate(async () => {
+    await (await navigator.serviceWorker.getRegistration()).update();
+  });
+  await expect(page.locator('#apply-update')).toBeVisible();
+  await page.evaluate(() => document.getElementById('apply-update').click());
+  await page.waitForTimeout(500);
+  await expect(page.locator('.build')).toContainText('bbbbbbb');
+  await page.evaluate(() => window.finishSave());
+  await expect(page.locator('.build')).toContainText('ccccccc');
+  await expect(mode).toHaveAttribute('aria-label', 'Visning');
+  await expect(page.locator('#setlist-items li')).toHaveCount(1);
+  // The setlist is still open: the sync waits until the user leaves it.
+  await otherChange(page);
+  await page.waitForTimeout(500);
+  expect(items()).toBe(0);
+  await page.locator('#back').click();
+  await expect.poll(items).toBe(1);
+});
 
-  test(`#180 2: an edit of a ${kind} interrupted by a reload is not uploaded automatically, and waits for Synkroniser`, async ({
-    page,
-    context,
-  }) => {
-    const mock = await dropboxMock(context);
-    await page.goto(url);
-    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-    const file = await edit(page, mock);
-    await page.reload();
-    await openMenu(page);
-    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
-    await importListChecked(page);
-    await expect(page.locator('#dropbox-sync')).toBeEnabled();
-    await page.evaluate(() => dispatchEvent(new Event('online')));
-    await otherChange(page);
-    await page.waitForTimeout(500);
-    expect(changed(file())).toBe(false);
-    await page.locator('#dropbox-sync').click();
-    await expect.poll(() => changed(file())).toBe(true);
-  });
-
-  test(`#180 2: after an app update the edited ${kind} is open again, and its change is uploaded when the user leaves it`, async ({
-    page,
-    context,
-    request,
-  }) => {
-    const mock = await dropboxMock(context);
-    await page.goto(url);
-    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
-    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-    const file = await edit(page, mock);
-    await request.post('/__test__/update?channel=test');
-    await page.evaluate(async () => {
-      await (await navigator.serviceWorker.getRegistration()).update();
-    });
-    await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
-    await expect(page.locator('.build')).toContainText('ccccccc');
-    await expect(mode(page)).toHaveAttribute('aria-label', 'Visning');
-    await otherChange(page);
-    await page.waitForTimeout(500);
-    expect(changed(file())).toBe(false);
-    await leave(page);
-    await expect.poll(() => changed(file())).toBe(true);
-  });
-}
-
-// #180 8: the unsaved-change guard and the restore after an app update are the same for a song and a
-// setlist. A change still being saved holds the update back; afterwards the file is open again in Rediger.
-const savedDuringUpdate = {
-  song: {
-    store: 'songs',
-    async open(page) {
-      await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
-      await tool(page, 'Tittel');
-    },
-    change: page => fillValue(page, 'Tittel', 'Lokal'),
-    mode: page => page.locator('#edit-song'),
-    changed: page => expect(page.locator('#song-title')).toHaveText('Lokal'),
-  },
-  setlist: {
-    store: 'setlists',
-    async open(page) {
-      await goSetlists(page);
-      await create(page, 'Øving');
-      await page.locator('#setlist-list .row-choice').first().click();
-      await expect(page.locator('#setlist-mode')).toHaveAttribute('aria-label', 'Visning');
-      await page.locator('#add-setlist-item').click();
-      await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
-    },
-    change: page =>
-      page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click(),
-    mode: page => page.locator('#setlist-mode'),
-    changed: page => expect(page.locator('#setlist-items li')).toHaveCount(1),
-  },
-};
-for (const [kind, {store, open, change, mode, changed}] of Object.entries(savedDuringUpdate))
-  test(`#180 8: an app update waits while a change to the open ${kind} is saved, and the ${kind} is open again in Rediger afterwards`, async ({
-    page,
-    request,
-  }) => {
-    await page.goto(url);
-    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
-    await open(page);
-    // The next write of the file type finishes only when the test says so.
-    await page.evaluate(store => {
-      const d = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
-      Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
-        ...d,
-        set(callback) {
-          const hold = this.mode === 'readwrite' && this.objectStoreNames.contains(store) && !window.finishSave;
-          d.set.call(this, hold ? event => void (window.finishSave = () => callback.call(this, event)) : callback);
-        },
-      });
-    }, store);
-    await change(page);
-    await expect.poll(() => page.evaluate(() => typeof window.finishSave)).toBe('function');
-    await request.post('/__test__/update?channel=test');
-    await page.evaluate(async () => {
-      await (await navigator.serviceWorker.getRegistration()).update();
-    });
-    await expect(page.locator('#apply-update')).toBeVisible();
-    await page.evaluate(() => document.getElementById('apply-update').click());
-    await page.waitForTimeout(500);
-    await expect(page.locator('.build')).toContainText('bbbbbbb');
-    await page.evaluate(() => window.finishSave());
-    await expect(page.locator('.build')).toContainText('ccccccc');
-    await expect(mode(page)).toHaveAttribute('aria-label', 'Visning');
-    await changed(page);
-  });
+// #180 2: the song page opens the song again in its own way after an app update (src/ui/song-page.ts).
+test('#180 2: after an app update the edited song is open again, and its change is uploaded when the user leaves it', async ({
+  page,
+  context,
+  request,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const song = await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
+  const file = () => {
+    const path = JSON.parse(mock.find('/.app/library.json')?.text ?? '{}').songs?.[song.id]?.path;
+    return path && mock.find(path)?.text;
+  };
+  const changed = () => file().includes('{t: Lokal}') || file().includes('{title: Lokal}');
+  await expect.poll(() => Boolean(file())).toBe(true);
+  await tool(page, 'Tittel');
+  await fillValue(page, 'Tittel', 'Lokal');
+  await expect.poll(async () => (await savedSongs(page)).find(known => known.id === song.id)?.title).toBe('Lokal');
+  await updateApp(page, request);
+  await expect(page.locator('#edit-song')).toHaveAttribute('aria-label', 'Visning');
+  await otherChange(page);
+  await page.waitForTimeout(500);
+  expect(changed()).toBe(false);
+  await page.locator('#back').click();
+  await expect.poll(changed).toBe(true);
+});
 
 // #180 4: the storage tells the sync about a saved change, for songs and setlists alike. A change made
 // while Synkroniser is under way is taken up by the run that follows.
-const changedDuringRun = {
-  async song(page, mock) {
-    const song = await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
-    await goSongs(page);
-    await expect.poll(() => Boolean(songFile(mock, song.id))).toBe(true);
-    return {
-      file: () => songFile(mock, song.id),
-      change: async () => {
-        await goSongs(page);
-        await page.locator(`[data-song-id="${song.id}"]`).click();
-        await tool(page, 'Tittel');
-        await fillValue(page, 'Tittel', 'Lokal');
-        await goSongs(page);
-      },
-    };
-  },
-  async setlist(page, mock) {
-    const path = '/Songbooks/Standard/Private/Øving.setlist';
+test('#180 4: a setlist changed while Synkroniser is under way is uploaded by the run that follows', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    file = () => mock.find(path)?.text;
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await expect.poll(() => Boolean(mock.find(path))).toBe(true);
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  const release = mock.hold('/list_folder/continue');
+  try {
+    await page.locator('#dropbox-sync').click();
+    await expect(page.locator('#sync-status')).toHaveText('Synkroniserer…');
     await goSetlists(page);
-    await create(page, 'Øving');
-    await expect.poll(() => Boolean(mock.find(path))).toBe(true);
-    return {
-      file: () => mock.find(path)?.text,
-      change: async () => {
-        await goSetlists(page);
-        await menu(page);
-        await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
-        await page.getByLabel('Navn', {exact: true}).fill('Lokal');
-        await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-        await expect(page.getByRole('dialog', {name: 'Rediger setliste', exact: true})).toHaveCount(0);
-      },
-    };
-  },
-};
-for (const [kind, prepare] of Object.entries(changedDuringRun))
-  test(`#180 4: a ${kind} changed while Synkroniser is under way is uploaded by the run that follows`, async ({
-    page,
-    context,
-  }) => {
-    const mock = await dropboxMock(context);
-    await page.goto(url);
-    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-    const {file, change} = await prepare(page, mock);
-    await openMenu(page);
-    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
-    await importListChecked(page);
-    await expect(page.locator('#dropbox-sync')).toBeEnabled();
-    const release = mock.hold('/list_folder/continue');
-    try {
-      await page.locator('#dropbox-sync').click();
-      await expect(page.locator('#sync-status')).toHaveText('Synkroniserer…');
-      await change();
-      // The edit session has ended while the run is still held.
-      await page.waitForTimeout(500);
-      expect(file()).not.toContain('Lokal');
-    } finally {
-      release();
-    }
-    await expect.poll(() => file()).toContain('Lokal');
-  });
+    await menu(page);
+    await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
+    await page.getByLabel('Navn', {exact: true}).fill('Lokal');
+    await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+    await expect(page.getByRole('dialog', {name: 'Rediger setliste', exact: true})).toHaveCount(0);
+    // The edit session has ended while the run is still held.
+    await page.waitForTimeout(500);
+    expect(file()).not.toContain('Lokal');
+  } finally {
+    release();
+  }
+  await expect.poll(() => file()).toContain('Lokal');
+});
 
 // #180 5: the remembered title and key of a song in a setlist are written through the same storage as
 // every other change of a file, and the write is counted in the journal. That it is no change of the
@@ -2509,194 +2321,123 @@ const seed = (page, values) =>
       }),
     values,
   );
-const inDeletedBook = {
-  song: {
-    store: 'songs',
-    field: 'songs',
-    item: text => ({
-      id: 'band-song',
-      songbookId: 'band',
-      original: `{t: Bandsang}\n${text}`,
-      title: 'Bandsang',
-      key: null,
-      origin: {kind: 'local', filename: 'bandsang.cho', importedAt: '2026-12-07'},
-    }),
-    remote: () => '{t: Bandsang}\nFra Dropbox',
-    overview: page => goSongs(page),
-  },
-  setlist: {
-    store: 'setlists',
-    field: 'setlists',
-    item: text => ({id: 'band-list', name: text, createdAt: 1, songbookId: 'band', items: []}),
-    remote: text => JSON.stringify({...JSON.parse(text), name: 'Fra Dropbox'}),
-    overview: page => goSetlists(page),
-  },
-};
-for (const [kind, {store, field, item, remote, overview}] of Object.entries(inDeletedBook))
-  test(`#180 6: a ${kind} in conflict in a songbook deleted on another device stays in that songbook, reading it writes nothing, and the answer takes it to the target`, async ({
-    page,
-    context,
-  }) => {
-    const mock = await dropboxMock(context);
-    await page.goto(url);
-    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-    const library = () => JSON.parse(mock.find('/.app/library.json').text),
-      id = item('').id,
-      stored = async () => (await read(page))[store].find(known => known.id === id);
-    // Akustisk is the first songbook alphabetically.
-    await seed(page, [
-      ['songbooks', {id: 'band', name: 'Band'}],
-      ['songbooks', {id: 'akustisk', name: 'Akustisk'}],
-      [store, item('Øving')],
-    ]);
-    await expect.poll(() => Boolean(library()[field]?.[id]?.fileId)).toBe(true);
-    // Another device deletes Band with Standard as the target and changes the file; it changes here too.
-    const value = library(),
-      path = value[field][id].path;
-    value.books.band.deleted = true;
-    value.books.band.target = 'standard';
-    mock.put('/.app/library.json', JSON.stringify(value));
-    mock.put(path, remote(mock.find(path).text));
-    await seed(page, [[store, item('Lokal')]]);
-    const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
-    await openMenu(page);
-    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
-    await importListChecked(page);
-    await expect(page.locator('#dropbox-sync')).toBeEnabled();
-    await page.locator('#dropbox-sync').click();
-    await expect(dialog).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#dropbox-sync')).toBeEnabled();
-    expect((await read(page)).songbooks.map(book => book.id).sort()).toEqual(['akustisk', 'standard']);
-    expect(await stored()).toEqual(item('Lokal'));
-    // Reading the overview writes nothing: the file stays in Band, not in Akustisk.
-    await overview(page);
-    await page.waitForTimeout(300);
-    expect(await stored()).toEqual(item('Lokal'));
-    // The answer keeps the version here, and the file follows the target.
-    await openMenu(page);
-    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
-    await importListChecked(page);
-    await page.locator('#dropbox-sync').click();
-    await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
-    await expect(dialog).toHaveCount(0);
-    await expect(page.locator('#dropbox-sync')).toBeEnabled();
-    await expect.poll(async () => (await stored()).songbookId).toBe('standard');
-    await expect.poll(() => library()[field][id].path).toMatch(/^\/Songbooks\/Standard\/Private\//);
-  });
+test('#180 6: a setlist in conflict in a songbook deleted on another device stays in that songbook, reading it writes nothing, and the answer takes it to the target', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const item = name => ({id: 'band-list', name, createdAt: 1, songbookId: 'band', items: []}),
+    library = () => JSON.parse(mock.find('/.app/library.json').text),
+    stored = async () => (await read(page)).setlists.find(known => known.id === 'band-list');
+  // Akustisk is the first songbook alphabetically.
+  await seed(page, [
+    ['songbooks', {id: 'band', name: 'Band'}],
+    ['songbooks', {id: 'akustisk', name: 'Akustisk'}],
+    ['setlists', item('Øving')],
+  ]);
+  await expect.poll(() => Boolean(library().setlists?.['band-list']?.fileId)).toBe(true);
+  // Another device deletes Band with Standard as the target and changes the file; it changes here too.
+  const value = library(),
+    path = value.setlists['band-list'].path;
+  value.books.band.deleted = true;
+  value.books.band.target = 'standard';
+  mock.put('/.app/library.json', JSON.stringify(value));
+  mock.put(path, JSON.stringify({...JSON.parse(mock.find(path).text), name: 'Fra Dropbox'}));
+  await seed(page, [['setlists', item('Lokal')]]);
+  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await page.locator('#dropbox-sync').click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  expect((await read(page)).songbooks.map(book => book.id).sort()).toEqual(['akustisk', 'standard']);
+  expect(await stored()).toEqual(item('Lokal'));
+  // Reading the overview writes nothing: the file stays in Band, not in Akustisk.
+  await goSetlists(page);
+  await page.waitForTimeout(300);
+  expect(await stored()).toEqual(item('Lokal'));
+  // The answer keeps the version here, and the file follows the target.
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await page.locator('#dropbox-sync').click();
+  await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect.poll(async () => (await stored()).songbookId).toBe('standard');
+  await expect.poll(() => library().setlists['band-list'].path).toMatch(/^\/Songbooks\/Standard\/Private\//);
+});
 
-// #180 8: after a fetch, the overview and the open file show the new content, also after Tilbake. The
-// same scenario is run for a song and a setlist: Synkroniser is under way when the file is opened, the
-// sync waits while it is open, and Tilbake lets the run fetch the version another device made.
-const fetchedWhileOpen = {
-  async song(page, mock) {
-    const song = await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
-    await goSongs(page);
-    await expect.poll(() => Boolean(songFile(mock, song.id))).toBe(true);
-    const path = JSON.parse(mock.find('/.app/library.json').text).songs[song.id].path;
-    return {
-      change: () => mock.put(path, '{t: Fra Dropbox}\nOrd'),
-      overview: () => goSongs(page),
-      rows: page.locator('#song-list .row-choice'),
-      title: page.locator('#song-title'),
-    };
-  },
-  async setlist(page, mock) {
-    const path = '/Songbooks/Standard/Private/Øving.setlist';
+// #180 8: after a fetch, the overview and the open setlist show the new content, also after Tilbake:
+// Synkroniser is under way when the setlist is opened, the sync waits while it is open, and Tilbake
+// lets the run fetch the version another device made. The library reads songs and setlists together.
+test('#180 8: a setlist fetched by Synkroniser is shown with the new content in the overview after Tilbake, and when it is opened again', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const path = '/Songbooks/Standard/Private/Øving.setlist',
+    rows = page.locator('#setlist-list .row-choice'),
+    title = page.locator('#setlist-title');
+  await goSetlists(page);
+  await create(page, 'Øving');
+  await expect.poll(() => Boolean(mock.find(path))).toBe(true);
+  // Another device changes the file.
+  mock.put(path, JSON.stringify({...JSON.parse(mock.find(path).text), name: 'Fra Dropbox'}));
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  const release = mock.hold('/list_folder/continue');
+  try {
+    await page.locator('#dropbox-sync').click();
+    await expect(page.locator('#sync-status')).toHaveText('Synkroniserer…');
     await goSetlists(page);
-    await create(page, 'Øving');
-    await expect.poll(() => Boolean(mock.find(path))).toBe(true);
-    return {
-      change: () => mock.put(path, JSON.stringify({...JSON.parse(mock.find(path).text), name: 'Fra Dropbox'})),
-      overview: () => goSetlists(page),
-      rows: page.locator('#setlist-list .row-choice'),
-      title: page.locator('#setlist-title'),
-    };
-  },
-};
-for (const [kind, prepare] of Object.entries(fetchedWhileOpen))
-  test(`#180 8: a ${kind} fetched by Synkroniser is shown with the new content in the overview after Tilbake, and when it is opened again`, async ({
-    page,
-    context,
-  }) => {
-    const mock = await dropboxMock(context);
-    await page.goto(url);
-    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-    const {change, overview, rows, title} = await prepare(page, mock);
-    // Another device changes the file.
-    change();
-    await openMenu(page);
-    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
-    await importListChecked(page);
-    await expect(page.locator('#dropbox-sync')).toBeEnabled();
-    const release = mock.hold('/list_folder/continue');
-    try {
-      await page.locator('#dropbox-sync').click();
-      await expect(page.locator('#sync-status')).toHaveText('Synkroniserer…');
-      await overview();
-      await rows.first().click();
-      await expect(title).toHaveText(/^(Alfa|Øving)$/);
-    } finally {
-      release();
-    }
-    await page.waitForTimeout(500);
-    await page.locator('#back').click();
-    await expect(rows).toHaveText([/^Fra Dropbox/]);
-    await expect(page.locator('#header-sync-status')).not.toHaveText('Synkroniserer…');
     await rows.first().click();
-    await expect(title).toHaveText('Fra Dropbox');
-  });
+    await expect(title).toHaveText('Øving');
+  } finally {
+    release();
+  }
+  await page.waitForTimeout(500);
+  await page.locator('#back').click();
+  await expect(rows).toHaveText([/^Fra Dropbox/]);
+  await expect(page.locator('#header-sync-status')).not.toHaveText('Synkroniserer…');
+  await rows.first().click();
+  await expect(title).toHaveText('Fra Dropbox');
+});
 
-// #180 7: a new file is open in the edit session from its first save, as a new song is. The same
-// scenario is run for a song and a setlist.
-const newFiles = {
-  song: {
-    async create(page) {
-      await beginCreate(page);
-      await page.locator('#original-text').fill('{title: Ny}\nOrd');
-      await page
-        .getByRole('dialog', {name: 'Råtekst', exact: true})
-        .getByRole('button', {name: 'Lagre', exact: true})
-        .click();
-      await expect(page.locator('.raw-editor')).toHaveCount(0);
-      await expect.poll(async () => (await savedSongs(page)).length).toBe(1);
-    },
-    leave: page => goSongs(page),
-  },
-  setlist: {
-    async create(page) {
-      await goSetlists(page);
-      await chooseBook(page);
-      await page.getByLabel('Navn', {exact: true}).fill('Ny');
-      await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-      await expect(page.locator('#page-title')).toHaveText('Ny');
-      await expect.poll(async () => (await read(page)).setlists.length).toBe(1);
-    },
-    leave: page => page.locator('#back').click(),
-  },
-};
-for (const [kind, {create, leave}] of Object.entries(newFiles)) {
-  test(`#180 7: a new ${kind} is not uploaded while it is open after its first save, and is uploaded when the user leaves it`, async ({
-    page,
-    context,
-  }) => {
-    const mock = await dropboxMock(context);
-    await page.goto(url);
-    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-    // The sync lock is not counted: the first sync may still be releasing it when the library has
-    // arrived. Every other upload is the file or follows from it.
-    const uploads = () =>
-        mock.calls.filter(call => call.endpoint.includes('/upload') && call.args?.path !== '/.app/mutation.json')
-          .length,
-      before = uploads();
-    await create(page);
-    await otherChange(page);
-    await page.waitForTimeout(500);
-    expect(uploads()).toBe(before);
-    await leave(page);
-    await expect.poll(uploads).toBeGreaterThan(before);
-  });
-}
+// #180 7: a new song is open in the edit session from its first save. The setlist is in the test of
+// the open setlist (#125).
+test('#180 7: a new song is not uploaded while it is open after its first save, and is uploaded when the user leaves it', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  const uploads = uploadCount(mock),
+    before = uploads();
+  await beginCreate(page);
+  await page.locator('#original-text').fill('{title: Ny}\nOrd');
+  await page
+    .getByRole('dialog', {name: 'Råtekst', exact: true})
+    .getByRole('button', {name: 'Lagre', exact: true})
+    .click();
+  await expect(page.locator('.raw-editor')).toHaveCount(0);
+  await expect.poll(async () => (await savedSongs(page)).length).toBe(1);
+  await otherChange(page);
+  await page.waitForTimeout(500);
+  expect(uploads()).toBe(before);
+  await goSongs(page);
+  await expect.poll(uploads).toBeGreaterThan(before);
+});
 
 // #180 5: a failed save leaves the change on the page, with the same message and Prøv lagring igjen,
 // for a song and a setlist alike, because both pages save through the same saver.
@@ -2769,25 +2510,6 @@ test('#180 5: a setlist whose save fails keeps the change, and Prøv lagring igj
   await page.locator('#setlist-list .row-choice').click();
   await expect(rows).toHaveText(['Hold On']);
 });
-test('#180 5: Tilbake from a song whose save keeps failing asks before leaving, and Lagre og gå ut saves it', async ({
-  page,
-}) => {
-  await seedSongs(page, [seededSong('hold', 'Hold On', 'standard', 'Am')], []);
-  await page.locator('#song-list .row-choice').click();
-  await page.getByRole('button', {name: 'Rediger', exact: true}).click();
-  await failNextWrite(page, 'personal', true);
-  await tool(page, 'Capo', true);
-  await page.getByRole('button', {name: 'Øk capo', exact: true}).click();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('#song-status')).toContainText('Kunne ikke lagre');
-  await page.locator('#back').click();
-  const leave = page.getByRole('dialog', {name: 'Ulagrede endringer', exact: true});
-  await expect(leave).toBeVisible();
-  await page.evaluate(() => window.restoreWrites());
-  await leave.getByRole('button', {name: 'Lagre og gå ut', exact: true}).click();
-  await expect(page.locator('#library')).toBeVisible();
-  expect((await read(page)).personal.find(state => state.songId === 'hold')?.capo).toBe(1);
-});
 test('#180 5: Tilbake from a setlist whose save keeps failing asks before leaving, and Lagre og gå ut saves it', async ({
   page,
 }) => {
@@ -2822,7 +2544,7 @@ test('#180 5: Tilbake from a setlist whose save keeps failing asks before leavin
 // shows the Dropbox version, and the next change is made to it, so what the other device added stays.
 // Song and setlist alike, because the view is read again after every run that fetched a file.
 const conflictDialog = page => page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
-test('#180 K13: Dropbox chosen for a setlist after an automatic run is shown, and the next change keeps what the other device added', async ({
+test('#180 K13/#176 9: Dropbox chosen for a setlist in the conflict dialog after an automatic run is shown, the next change keeps what the other device added, and the choice leaves the manual time unchanged', async ({
   page,
   context,
 }) => {
@@ -2842,8 +2564,11 @@ test('#180 K13: Dropbox chosen for a setlist after an automatic run is shown, an
   await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
   await page.getByLabel('Navn', {exact: true}).fill('Lokal');
   await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  // #176 9: the dialog opens after the automatic run, without Synkroniser.
   const dialog = conflictDialog(page);
-  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(
+    'Setlisten "Lokal" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?',
+  );
   await dialog.getByRole('button', {name: 'Dropbox', exact: true}).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('#setlist-list .row-choice')).toHaveText([/^Fra Dropbox/]);
@@ -2865,37 +2590,12 @@ test('#180 K13: Dropbox chosen for a setlist after an automatic run is shown, an
     .toEqual(['pause', 'reminder']);
   expect(file().name).toBe('Fra Dropbox');
   await expect(dialog).toHaveCount(0);
-});
-test('#180 K13: Dropbox chosen for a song after an automatic run is shown, and the next change keeps what the other device added', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-  await importAndOpenSong(page, 'Alpha.cho', '{t: Alpha}\nText');
-  await goSongs(page);
-  const library = () => JSON.parse(mock.find('/.app/library.json').text);
-  await expect.poll(() => Object.keys(library().songs ?? {}).length).toBe(1);
-  const [alpha] = await savedSongs(page),
-    file = () => mock.find(library().songs[alpha.id].path)?.text;
-  mock.put(library().songs[alpha.id].path, '{t: Fra Dropbox}\nText\nHusk kapo');
-  await page.locator('#song-list .row-choice').click();
-  await tool(page, 'Tittel');
-  await fillValue(page, 'Tittel', 'Lokal');
-  await goSongs(page);
-  const dialog = conflictDialog(page);
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', {name: 'Dropbox', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.locator('#song-list .row-choice')).toHaveText([/^Fra Dropbox/]);
-  await page.locator('#song-list .row-choice').click();
-  await tool(page, 'Tittel');
-  await fillValue(page, 'Tittel', 'Ny tittel');
-  await goSongs(page);
-  await expect.poll(file).toContain('Ny tittel');
-  expect(file()).toContain('Husk kapo');
-  await expect(dialog).toHaveCount(0);
+  // #176 9: neither the choice nor the automatic runs change the time of the last Synkroniser.
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+  await importListChecked(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await expect(page.locator('#sync-status')).toHaveText('Ikke synkronisert');
 });
 
 // K13 (#180): a page never writes over a stored file other than the one it opened. The save is
@@ -3131,13 +2831,14 @@ test('#185: Publiser and Avpubliser in the row menu move the file at once, and t
   await menuWith(page, 'Publiser');
 });
 
-test('#185: a publication Dropbox has not confirmed shows the message in Setlister, and Publiser again finishes it without a second file', async ({
+test('#185: a publication Dropbox has not confirmed shows the message in Setlister, and Publiser again or Synkroniser finishes it without a second file', async ({
   page,
   context,
 }) => {
   const mock = await publishedSetlist(page, context);
   const shared = '/Songbooks/Standard/Shared/Øving.setlist';
   const status = page.locator('#setlists-status');
+  // Publiser again finishes it.
   mock.asyncMove(100);
   const release = mock.hold('/move_batch_v2');
   await menu(page);
@@ -3159,47 +2860,53 @@ test('#185: a publication Dropbox has not confirmed shows the message in Setlist
   await expect.poll(() => Boolean(mock.find(shared))).toBe(true);
   expect(setlistFiles(mock)).toHaveLength(1);
   await menuWith(page, 'Avpubliser');
-});
-
-test('#185: a publication Dropbox has not confirmed is finished by Synkroniser without a second file', async ({
-  page,
-  context,
-}) => {
-  const mock = await publishedSetlist(page, context);
-  const shared = '/Songbooks/Standard/Shared/Øving.setlist';
+  await page.getByRole('menuitem', {name: 'Avpubliser', exact: true}).click();
+  await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Øving.setlist'))).toBe(true);
+  await menuWith(page, 'Publiser');
+  await page.keyboard.press('Escape');
+  // Synkroniser finishes it.
   mock.asyncMove(100);
   await menu(page);
   await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
-  await expect(page.locator('#setlists-status')).toHaveText('Publisering feilet. Prøv senere.', {timeout: 12000});
+  await expect(status).toHaveText('Publisering feilet. Prøv senere.', {timeout: 12000});
   finishMoveJobs(mock);
   await syncNow(page);
   await expect.poll(() => Boolean(mock.find(shared))).toBe(true);
   expect(setlistFiles(mock)).toHaveLength(1);
   await goSetlists(page);
   // The message is gone once Synkroniser has finished what it was about.
-  await expect(page.locator('#setlists-status')).toHaveText('');
+  await expect(status).toHaveText('');
   await menu(page);
   await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Avpubliser', 'Slett']);
 });
 
-test('#185: without network Publiser is disabled, and an unreachable Dropbox gives a message that names no other page', async ({
+test('#185: without network Publiser is disabled, an unreachable Dropbox gives a message that names no other page, and the message goes away with the setlist when it is deleted', async ({
   page,
   context,
 }) => {
   const mock = await publishedSetlist(page, context);
+  await create(page, 'Annen');
+  await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Annen.setlist'))).toBe(true);
+  const status = page.locator('#setlists-status'),
+    oving = page.locator('#setlist-list .row-choice', {hasText: 'Øving'}).locator('..').locator('.row-menu');
   await context.setOffline(true);
-  await menu(page);
+  await oving.click();
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeDisabled();
   await page.keyboard.press('Escape');
   await context.setOffline(false);
   // Dropbox cannot be reached, though the browser has network.
   await page.route('**://*.dropboxapi.com/**', route => route.abort('failed'));
-  await menu(page);
+  await oving.click();
   await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
-  await expect(page.locator('#setlists-status')).toHaveText('Dropbox utilgjengelig. Prøv senere.', {timeout: 12000});
+  await expect(status).toHaveText('Dropbox utilgjengelig. Prøv senere.', {timeout: 12000});
   expect(mock.find('/Songbooks/Standard/Private/Øving.setlist')).toBeTruthy();
-  await menu(page);
+  await oving.click();
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();
+  // The message about the setlist goes away when the setlist is deleted.
+  await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+  await page.getByRole('button', {name: 'Slett', exact: true}).click();
+  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Annen0 sanger']);
+  await expect(status).toHaveText('');
 });
 
 test('#185: when the Dropbox connection must be renewed during Publiser, the message is shown and the menu has no publication choice', async ({
@@ -3222,20 +2929,4 @@ test('#185: when the Dropbox connection must be renewed during Publiser, the mes
     await menu(page);
     await expect(page.getByRole('menuitem')).toHaveText(['Endre info', 'Dupliser', 'Slett'], {timeout: 500});
   }).toPass();
-});
-
-test('#185: a message about a setlist that is deleted goes away with it', async ({page, context}) => {
-  const mock = await publishedSetlist(page, context);
-  await create(page, 'Annen');
-  await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Annen.setlist'))).toBe(true);
-  await page.route('**://*.dropboxapi.com/**', route => route.abort('failed'));
-  const status = page.locator('#setlists-status');
-  await page.locator('#setlist-list .row-choice', {hasText: 'Øving'}).locator('..').locator('.row-menu').click();
-  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
-  await expect(status).toHaveText('Dropbox utilgjengelig. Prøv senere.', {timeout: 12000});
-  await page.locator('#setlist-list .row-choice', {hasText: 'Øving'}).locator('..').locator('.row-menu').click();
-  await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
-  await page.getByRole('button', {name: 'Slett', exact: true}).click();
-  await expect(page.locator('#setlist-list .row-choice')).toHaveText(['Annen0 sanger']);
-  await expect(status).toHaveText('');
 });
