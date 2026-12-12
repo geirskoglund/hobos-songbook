@@ -1,5 +1,7 @@
 import {actionButton, icon} from './controls.ts';
+import {element} from './dom.ts';
 import {currentPage} from './layout.ts';
+import {tempoText} from '../domain/song-details.ts';
 import {createMetronome, type ClickSound} from '../domain/metronome.ts';
 
 /** Klikket: én kort, dempet tone som lages i appen. */
@@ -58,7 +60,7 @@ function webAudioSound(): ClickSound {
  * når en annen sang eller et annet tempo vises, når sangvisningen forlates og når appen havner i bakgrunnen.
  */
 export function createTempoPlayer() {
-  let button: HTMLButtonElement | undefined;
+  let button: {node: HTMLButtonElement; field: HTMLElement; bpm: number} | undefined;
   const metronome = createMetronome({
     sound: webAudioSound(),
     changed: () => reflect(),
@@ -66,8 +68,9 @@ export function createTempoPlayer() {
   function reflect() {
     if (!button) return;
     const playing = metronome.playing();
-    button.setAttribute('aria-label', playing ? 'Stopp tempo' : 'Spill av tempo');
-    button.replaceChildren(icon(playing ? 'stopp' : 'spill'));
+    button.node.setAttribute('aria-label', `${playing ? 'Stopp tempo' : 'Spill av tempo'}, ${tempoText(button.bpm)}`);
+    button.field.toggleAttribute('data-playing', playing);
+    button.field.replaceChildren(icon(playing ? 'stopp' : 'spill'));
   }
   const stop = () => metronome.stop();
   document.addEventListener('visibilitychange', () => {
@@ -81,14 +84,16 @@ export function createTempoPlayer() {
     /** Sangvisningen viser sangen `songId` med tempoet `bpm` (0 uten tempo). */
     shown: (songId: string | null, bpm: number) => metronome.shown(songId, bpm),
     stop,
-    /** Knappen for sangen `songId` med tempoet `bpm`. */
+    /** Tempopillen (D11) for sangen `songId` med tempoet `bpm`: hele pillen er én knapp. */
     button(songId: string, bpm: number) {
       const node = actionButton('', () => {
         if (metronome.playing()) metronome.stop();
         else metronome.start(songId, bpm);
       });
-      node.className = 'tempo-play';
-      button = node;
+      node.className = 'song-key tempo-pill';
+      const field = element('span', undefined, 'tempo-pill-field');
+      node.append(element('span', tempoText(bpm), 'tempo-pill-text'), field);
+      button = {node, field, bpm};
       reflect();
       return node;
     },

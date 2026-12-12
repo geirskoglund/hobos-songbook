@@ -5,7 +5,7 @@ import {renderContent, type DynamicsContext} from './song-content.ts';
 import type {parseChordPro} from '../domain/chordpro.ts';
 import {gripKey, transposeChord, transposeGrid} from '../domain/personal.ts';
 import {selectSongGrid} from '../domain/song-grid.ts';
-import {shownTempo, tempoText} from '../domain/song-details.ts';
+import {shownTempo} from '../domain/song-details.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import {importedSong} from '../domain/song.ts';
 
@@ -18,7 +18,7 @@ export interface SongViewOptions {
   current: () => SongPersonal;
   /** Redigeringsverktøylinjen, når sangen vises i redigeringsmodus. */
   toolbar?: HTMLElement;
-  /** Play-knappen etter tempopillen, når tempoet er over 0. */
+  /** Tempopillen (D11), som selv er play-knappen, når tempoet er over 0. */
   tempoButton: (bpm: number) => HTMLElement;
   chartReleased: boolean;
   chartChanged: (released: boolean) => void;
@@ -57,8 +57,8 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
   metadata.append(time);
   // Eget tempo vises bare i en importert sang uten tempo, uten egen merking (#223).
   const tempo = shownTempo(parsed.tempo, current(), importedSong(song));
-  if (tempo || editing) metadata.append(element('span', tempo ? tempoText(tempo) : 'Uten tempo', 'song-key'));
   if (tempo) metadata.append(options.tempoButton(tempo));
+  else if (editing) metadata.append(element('span', 'Uten tempo', 'song-key'));
   showChart();
   function showMetadata() {
     const state = current();

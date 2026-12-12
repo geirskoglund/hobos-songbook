@@ -1027,21 +1027,42 @@ button.song-key {
   background: transparent;
   cursor: pointer;
 }
-/* Play/stopp etter tempopillen (#216): bare ikonet, med 44 px treffområde. */
-.tempo-play {
-  justify-content: center;
-  width: var(--touch-target);
-  min-width: var(--touch-target);
-  min-height: var(--touch-target);
-  margin: -6px 0;
+/* D11 Tempopille: hele pillen er én knapp, med play eller stopp i et felt ytterst til høyre (#224). */
+button.tempo-pill {
+  position: relative;
   padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
+  align-items: stretch;
+  overflow-wrap: normal;
 }
-.tempo-play .icon {
-  width: 22px;
-  height: 22px;
+/* Minst 44 px trykkflate i høyden uten at pillen ser større ut. */
+button.tempo-pill::after {
+  content: '';
+  position: absolute;
+  inset: -7px 0;
+}
+.tempo-pill-text {
+  display: flex;
+  align-items: center;
+  padding: 2px 9px;
+}
+.tempo-pill-field {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  border-radius: 0 999px 999px 0;
+  background: var(--raised);
+  color: var(--text);
+}
+/* Stopp er litt større enn play, slik at de ser like store ut. */
+.tempo-pill-field .icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.2;
+}
+.tempo-pill-field[data-playing] .icon {
+  width: 20.4px;
+  height: 20.4px;
+  stroke-width: 1.95;
 }
 
 .chart-area {
