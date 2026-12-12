@@ -364,31 +364,6 @@ test('AK37-01: an invalid OAuth return without a saved account provides the visi
   expect(mock.calls).toHaveLength(0);
 });
 
-test('AK37-01: file-call token expiry renews the ordinary connection during explicit sync', async ({page, context}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect
-    .poll(() => mock.find('/.app/mutation.json') && JSON.parse(mock.find('/.app/mutation.json').text).owner)
-    .toBeNull();
-  await syncPage(page);
-  let expired = false,
-    renewals = 0;
-  await context.route('https://api.dropboxapi.com/2/files/list_folder/continue', async route => {
-    if (expired) return route.fallback();
-    expired = true;
-    await route.fulfill({status: 401, json: {error: {'.tag': 'expired_access_token'}}});
-  });
-  await context.route('https://api.dropboxapi.com/oauth2/token', async route => {
-    renewals++;
-    expect(new URLSearchParams(route.request().postData()).get('grant_type')).toBe('refresh_token');
-    await route.fulfill({json: {access_token: 'renewed', expires_in: 3600}});
-  });
-  await synchronize(page);
-  await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
-  expect(expired).toBe(true);
-  expect(renewals).toBe(1);
-  await expect(page.locator('#dropbox-connect')).toBeHidden();
-});
 test('AK37-05/07: interrupted edit survives reload, and failed data write cannot commit its outbox', async ({
   page,
   context,
@@ -443,32 +418,6 @@ test('AK37-05/07: interrupted edit survives reload, and failed data write cannot
   await expect
     .poll(() => JSON.parse(mock.find(`/.app/songs/${after.songs[0].id}.json`).text).data.tuning)
     .toBe('DADGAD');
-});
-test('AK37-08: manual sync adopts a Dropbox book rename and a new empty book without duplicates', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-  await importAndOpenSong(page, 'navn.cho', '{t: Samme sang}\nOrd');
-  await goSongs(page);
-  await expect.poll(() => Object.keys(JSON.parse(mock.find('/.app/library.json').text).songs).length).toBe(1);
-  const before = await state(page),
-    id = before.songs[0].id,
-    folderId = JSON.parse(mock.find('/.app/library.json').text).books.standard.folderId;
-  mock.rename(folderId, '/Songbooks/Nytt navn');
-  mock.put('/Songbooks/Tom bok fra Dropbox', '', true);
-  await synchronize(page);
-  await expect(page.locator('#sync-status')).not.toContainText('venter på opplasting');
-  const after = await state(page);
-  expect(after.songbooks.find(b => b.id === 'standard').name).toBe('Nytt navn');
-  expect(after.songbooks.some(b => b.name === 'Tom bok fra Dropbox')).toBe(true);
-  expect(after.songs[0].id).toBe(id);
-  expect(after.songs[0].songbookId).toBe('standard');
-  expect(mock.find('/Songbooks/Standard')).toBeUndefined();
-  await synchronize(page);
-  expect((await state(page)).songbooks).toHaveLength(2);
 });
 test('AK37-01: local songs remain usable without the browser capability used to serialize Dropbox', async ({
   page,

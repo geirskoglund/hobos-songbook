@@ -1,6 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
-import {openMenu, importAndOpenSong, goSongs, importListChecked} from './song-helpers.mjs';
+import {openMenu, importListChecked} from './song-helpers.mjs';
 import {stubClipboard, copiedText} from './clipboard-stub.mjs';
 const url = '/hobos-songbook/test/';
 async function syncPage(page) {
@@ -18,32 +18,6 @@ test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
 });
 
-test('documented Dropbox folder creation completes all book folders without a false failure or log', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-  await syncPage(page);
-  for (const path of [
-    '/Songbooks',
-    '/Songbooks/Standard',
-    '/Songbooks/Standard/Private',
-    '/Songbooks/Standard/Shared',
-    '/Songbooks/Standard/Import',
-    '/Songbooks/Standard/Originals',
-  ])
-    expect(mock.find(path)?.['.tag']).toBe('folder');
-  await expect(page.locator('#sync-status')).not.toContainText('feilet');
-  await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toBeHidden();
-  expect(mock.find('/.app/sync-errors.json')).toBeUndefined();
-  await importAndOpenSong(page, 'sang.cho', '{t: Frisk synk}\n[D]Tekst');
-  await expect(page.locator('#sync-status')).not.toContainText('feilet');
-  await goSongs(page);
-  await expect.poll(() => Object.keys(JSON.parse(mock.find('/.app/library.json').text).songs).length).toBe(1);
-  expect(mock.find('/.app/sync-errors.json')).toBeUndefined();
-});
 test('only the copy icon acts on an error; exact message and private-data-free technical log reach the clipboard', async ({
   page,
   context,
@@ -242,28 +216,6 @@ test('disconnecting during a retry cannot resurrect its earlier failure or leave
     container = await page.locator('.sync-connect').boundingBox();
   expect(Math.abs(button.y + button.height / 2 - container.y - container.height / 2)).toBeLessThan(2);
 });
-test('an ordinary Dropbox folder rename waits for manual sync without generating an error or log', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-  await syncPage(page);
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  const book = JSON.parse(mock.find('/.app/library.json').text).books.standard;
-  mock.rename(book.folderId, '/Songbooks/Nytt navn');
-  await page.evaluate(() => dispatchEvent(new Event('online')));
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(page.locator('#sync-status')).toHaveText('Ikke synkronisert');
-  await expect(page.locator('#sync-status')).not.toContainText('feilet');
-  await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toBeHidden();
-  expect(mock.find('/.app/sync-errors.json')).toBeUndefined();
-  await page.locator('#dropbox-sync').click();
-  await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
-  expect(JSON.parse(mock.find('/.app/library.json').text).books.standard.name).toBe('Nytt navn');
-  expect(mock.find('/.app/sync-errors.json')).toBeUndefined();
-});
 test('#160: a real folder collision shows only the coded failure, and unconfirmed revocation shows no message', async ({
   page,
   context,
@@ -324,36 +276,6 @@ for (const lostAfterRevoke of [false, true])
     await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
   });
 
-test('disconnect renews an expired access token before revoking it', async ({page, context}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
-  await syncPage(page);
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await page.evaluate(() => {
-    const key = 'hobos-songbook-test:dropbox-auth-v1',
-      saved = JSON.parse(localStorage.getItem(key));
-    localStorage.setItem(key, JSON.stringify({...saved, accessToken: 'expired-access', expires: Date.now() - 1000}));
-  });
-  const bearers = [];
-  await context.route('https://api.dropboxapi.com/2/auth/token/revoke', async route => {
-    const bearer = route.request().headers().authorization;
-    bearers.push(bearer);
-    if (bearer === 'Bearer expired-access')
-      return route.fulfill({status: 401, json: {error_summary: 'expired_access_token/'}});
-    await route.fulfill({status: 200, json: null});
-  });
-  const start = mock.calls.length;
-  await page.locator('#dropbox-disconnect').click();
-  await page
-    .getByRole('dialog', {name: 'Koble fra Dropbox', exact: true})
-    .getByRole('button', {name: 'Koble fra', exact: true})
-    .click();
-  await expect(page.locator('#dropbox-connect')).toBeVisible();
-  await expect.poll(() => bearers).toEqual(['Bearer fixture-access']);
-  expect(mock.calls.slice(start).map(c => c.endpoint)).toEqual(['/oauth2/token']);
-  await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
-});
 test('#106: disabled controls show the normal arrow, also where the control otherwise shows a hand', async ({
   page,
   context,

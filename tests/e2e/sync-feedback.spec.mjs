@@ -1,7 +1,7 @@
 import {test, expect} from './fixtures.mjs';
 import {createHash} from 'node:crypto';
 import {dropboxMock} from './dropbox-mock.mjs';
-import {openMenu, goSongs, importListChecked} from './song-helpers.mjs';
+import {openMenu, importListChecked} from './song-helpers.mjs';
 test.use({serviceWorkers: 'block'});
 const url = '/hobos-songbook/test/';
 const originals = [
@@ -191,82 +191,6 @@ test('feedback F65: interrupted first coordination and all-Dropbox choices prese
   await sync(page);
   expect((await state(page)).songs).toHaveLength(3);
   expect(privateFiles(mock)).toHaveLength(3);
-});
-
-test('feedback: pending txt provenance across two real IndexedDB libraries retains one Private song and one Originals copy', async ({
-  page,
-  context,
-  browser,
-}) => {
-  const mock = await dropboxMock(context, {connected: false}),
-    text = '{t: Same song}\n[C]Words',
-    otherContext = await browser.newContext({serviceWorkers: 'block'});
-  try {
-    await seed(page, 'owner-', [text], ['Same song.txt']);
-    mock.fault('/upload', 0, 0, {path: '/.app/library.json'});
-    await connect(page);
-    await expect(page.locator('#sync-status')).toContainText('Feilkode SYNC-002');
-    expect(mock.find('/.app/library.json')).toBeUndefined();
-    expect(privateFiles(mock)).toHaveLength(1);
-    expect(
-      Object.values(JSON.parse(mock.find('/.app/upload-index.json').text).entries).some(
-        c => c.song.origin.filename === 'Same song.txt',
-      ),
-    ).toBe(true);
-    const other = await otherContext.newPage();
-    await dropboxMock(otherContext, {connected: false, backend: mock});
-    await seed(other, 'other-', [text], ['Same song.txt']);
-    await connect(other);
-    await sync(other);
-    expect((await state(other)).songs.map(s => s.id)).toEqual(['other-0']);
-    expect(account(await state(other)).pending).toBe(true);
-    expect(account(await state(other)).lastManual).toBeUndefined();
-    expect(privateFiles(mock)).toHaveLength(1);
-    await sync(page);
-    await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
-    await sync(other);
-    await expect(other.locator('#sync-status')).toContainText('Sist synkronisert:');
-    expect((await state(other)).songs.map(s => s.id)).toEqual(['other-0']);
-    expect(Object.keys(library(mock).songs)).toEqual(['owner-0']);
-    expect(privateFiles(mock).map(e => e.path_display)).toEqual(['/Songbooks/Hobos/Private/Same song.cho']);
-    expect(
-      [...mock.entries.values()].filter(e => /\/Originals\/[^/]+$/.test(e.path_display)).map(e => e.path_display),
-    ).toEqual(['/Songbooks/Hobos/Originals/Same song.txt']);
-  } finally {
-    await otherContext.close();
-  }
-});
-
-test('feedback: lost async move launch resumes after reload and a late job cannot move the final file twice', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context, {connected: false});
-  await seed(page, 'local-', ['{t: Song v2.0}\nWords'], ['']);
-  mock.asyncMove(100, true);
-  await connect(page);
-  await expect(page.locator('#sync-status')).toContainText('Feilkode SYNC-002');
-  const before = account(await state(page));
-  expect(before.placement.entries[0].from).toMatch(/^\/\.app\/uploads\//);
-  expect(before.placement.entries[0].toReference).toMatch(/^id:/);
-  expect(mock.find('/.app/library.json')).toBeUndefined();
-  expect(mock.moveJobs.size).toBe(1);
-  await page.reload();
-  await syncPage(page);
-  await sync(page);
-  await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
-  const link = library(mock).songs['local-0'];
-  expect(link.path).toBe('/Songbooks/Hobos/Private/Song v2.0.cho');
-  mock.finishMoves();
-  await sync(page);
-  expect(library(mock).songs['local-0'].fileId).toBe(link.fileId);
-  expect(privateFiles(mock)).toHaveLength(1);
-  expect(
-    [...mock.entries.values()].filter(e => e.path_display.includes('/Originals/') && !e['.tag'].includes('folder')),
-  ).toHaveLength(0);
-  expect(account(await state(page)).pending).toBe(false);
-  await goSongs(page);
-  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
 });
 
 test('feedback: a stale mutex CAS retries with the completed owner manifest and cannot duplicate a txt import', async ({

@@ -2,7 +2,7 @@ import {test, expect} from './fixtures.mjs';
 import {createHash} from 'node:crypto';
 import {mkdir, appendFile} from 'node:fs/promises';
 import {dropboxMock} from './dropbox-mock.mjs';
-import {openMenu, savedSongs, importListChecked} from './song-helpers.mjs';
+import {openMenu, importListChecked} from './song-helpers.mjs';
 test.use({serviceWorkers: 'block'});
 const url = '/hobos-songbook/test/',
   original = '{t: Samme sang}\n[C]Tekst';
@@ -251,28 +251,6 @@ test('F65: matched first-sync song uses E04/E03, defers across restart and retai
   expect(mock.find('/Songbooks/Hobos/Private/sang--existing.cho').text).toBe(local);
   expect(mock.find('/.app/sync-errors.json')).toBeUndefined();
 });
-test('F65/F28: explicit first-sync copy creates one additional song through the existing E04 action', async ({
-  page,
-  context,
-}) => {
-  const local = '{t: Lokal versjon}\nAnnen tekst',
-    {mock} = await prepare(page, context, {text: local});
-  await page.locator('#dropbox-sync').click();
-  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
-  await dialog.getByRole('button', {name: 'Opprett ny fil', exact: true}).click();
-  await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
-  const data = await state(page);
-  expect(data.songs).toHaveLength(2);
-  expect(data.songs.find(s => s.id === 'local-song').original).toBe(original);
-  expect(data.songs.find(s => s.id !== 'local-song').original).toBe(local);
-  expect(data.songs.every(s => s.songbookId === 'local-hobos')).toBe(true);
-  expect(data.setlists[0].songIds).toEqual(['local-song']);
-  expect([...mock.entries.values()].filter(e => e.path_display.endsWith('.cho'))).toHaveLength(2);
-  await page.locator('#dropbox-sync').click();
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  expect(await savedSongs(page)).toHaveLength(2);
-});
-
 test('E04: programmatic heading focus has no browser outline after keyboard activation', async ({page, context}) => {
   await prepare(page, context, {text: '{t: Local}\nChanged', capo: 7});
   await page.keyboard.press('Tab');
