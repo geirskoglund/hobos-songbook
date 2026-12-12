@@ -83,7 +83,7 @@ test('chart pin toggles both ways, keeps its icons and resets on reopening', asy
   await page.evaluate(() => scrollTo(0, 800));
   await expect(page.locator('#chart-dock')).not.toBeInViewport();
   await page.getByRole('button', {name: '← Mine sanger'}).click();
-  await page.getByRole('button', {name: /Lang sang/}).click();
+  await page.getByRole('button', {name: /^Lang sang/}).click();
   await expect(page.locator('#chart-dock')).toBeVisible();
   await expect(page.locator('#chart-dock')).toHaveAttribute('data-sticky', 'true');
   expect(await page.evaluate(() => scrollY)).toBe(0);
@@ -305,7 +305,7 @@ test('settings stay in an accessible menu and persist offline without occupying 
   await expect(page.locator('#dynamics-profile')).not.toBeVisible();
   await context.setOffline(true);
   await page.reload();
-  await page.getByRole('button', {name: /Akkordskjema og dynamikk/}).click();
+  await page.getByRole('button', {name: /^Akkordskjema og dynamikk/}).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(page.locator('#font-size')).toHaveValue('28');
   await expect(page.locator('#show-grids')).not.toBeChecked();
