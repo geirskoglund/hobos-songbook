@@ -3,7 +3,7 @@ import {byId, element} from './dom.ts';
 import {showPage} from './layout.ts';
 import {openRawEditor} from './original-editor.ts';
 import {createSongEditor} from './song-editor.ts';
-import {renderSongView} from './song-view.ts';
+import {renderSongView, type SongView} from './song-view.ts';
 import {createTempoPlayer} from './tempo-player.ts';
 import {createDraftSaver, type DraftKind} from './draft-saver.ts';
 import {attachAnnotationGeometry} from './annotations.ts';
@@ -43,7 +43,10 @@ export function startSongPage(
   let editor: ReturnType<typeof createSongEditor> | undefined;
   let originalModal: ReturnType<typeof openRawEditor> | undefined;
   let disposeView = () => {};
+  /** Sangflaten som vises nå; en endring i redigeringen fylles inn i den (#220). */
+  let shownView: SongView | undefined;
   let renderFrame = 0,
+    repaintFrame = 0,
     visualPersonal = '',
     chartReleasedState = false;
   const chorusWrites = new Set<Promise<unknown>>();
@@ -103,6 +106,16 @@ export function startSongPage(
       void openSong(session.song, view, true);
     });
   }
+  /** Tegner endringen inn i den viste sangflaten, uten å skjule, tømme eller rulle den (#220). */
+  function repaint() {
+    if (repaintFrame) return;
+    repaintFrame = requestAnimationFrame(() => {
+      repaintFrame = 0;
+      if (!active || !session || !shownView) return;
+      active = session.song;
+      paintSong(session.song, session.personal, shownView);
+    });
+  }
   /** Editoren har endret økten. `source` betyr at originalteksten er endret. */
   function changed(source = false) {
     sessionEdited = true;
@@ -113,7 +126,7 @@ export function startSongPage(
     if (tuning) tuning.textContent = state.tuning || 'Standard stemming';
     if (source || visualPersonal !== key) {
       visualPersonal = key;
-      redraw();
+      repaint();
     } else editor?.refresh();
     void flush();
   }
@@ -233,32 +246,50 @@ export function startSongPage(
     editMenu.setAttribute('aria-label', editing ? 'Visning' : 'Rediger');
     document.body.classList.toggle('editing-active', Boolean(editing));
     if (resume) reader.style.visibility = 'hidden';
+    const view = paintSong(shown, personal);
+    if (resume) await restoreUpdateView(resume, () => active?.id === shown.id);
+    else {
+      view.title.focus({preventScroll: true});
+      window.scrollTo(0, 0);
+    }
+    reader.style.removeProperty('visibility');
+  }
+  /**
+   * Tegner sangen og kobler redigeringen og visningshjelperne til den. Med `previous` fylles den
+   * viste sangflaten på stedet; verktøylinjen og siden står da som de er.
+   */
+  function paintSong(shown: Song, personal: SongPersonal, previous?: SongView) {
     const parsed = parseChordPro(shown.original, shown.title);
     tempoPlayer.shown(shown.id, shownTempo(parsed.tempo, personal, importedSong(shown)) ?? 0);
     disposeView();
     editor?.unmount();
-    editor?.element.remove();
-    if (!editor) editor = createSongEditor(session, changed, () => showOriginal());
-    const view = renderSongView(article, {
-      song: shown,
-      parsed,
-      personal,
-      current: personalState,
-      toolbar: editing ? editor.element : undefined,
-      tempoButton: bpm => tempoPlayer.button(shown.id, bpm),
-      chartReleased: chartReleasedState,
-      chartChanged: released => (chartReleasedState = released),
-      saveChorus: (occurrence, expanded) => saveChorus(shown, occurrence, expanded),
-      chorusSaved: () => {
-        if (active?.id === shown.id) notify('');
+    if (!previous) editor?.element.remove();
+    if (!editor) editor = createSongEditor(session!, changed, () => showOriginal());
+    const view = renderSongView(
+      article,
+      {
+        song: shown,
+        parsed,
+        personal,
+        current: personalState,
+        toolbar: editing ? editor.element : undefined,
+        tempoButton: bpm => tempoPlayer.button(shown.id, bpm),
+        chartReleased: chartReleasedState,
+        chartChanged: released => (chartReleasedState = released),
+        saveChorus: (occurrence, expanded) => saveChorus(shown, occurrence, expanded),
+        chorusSaved: () => {
+          if (active?.id === shown.id) notify('');
+        },
+        chorusFailed: () => {
+          if (active?.id === shown.id)
+            notify('Refrengvalget kunne ikke lagres. Prøv igjen; tidligere valg er beholdt.', true);
+        },
       },
-      chorusFailed: () => {
-        if (active?.id === shown.id)
-          notify('Refrengvalget kunne ikke lagres. Prøv igjen; tidligere valg er beholdt.', true);
-      },
-    });
+      previous,
+    );
+    shownView = view;
     const body = view.body;
-    if (editing?.annotation) {
+    if (!previous && editing?.annotation) {
       const selection = editing.annotation;
       const line = [...body.querySelectorAll<HTMLElement>('.song-line[data-occurrence]')].find(
         line => line.dataset.occurrence === selection.occurrence,
@@ -266,7 +297,7 @@ export function startSongPage(
       if (line) editor.select(line, personalState(), selection);
     }
     if (editing) editor.mount(body);
-    showPage('reader');
+    if (!previous) showPage('reader');
     const disposeSpacing = attachSongSpacing(body);
     const disposeProfile = attachDynamicsProfile(body, parsed.hasDynamics);
     if (editing) body.dataset.editing = 'true';
@@ -277,19 +308,16 @@ export function startSongPage(
       view.disposeChart();
       disposeAnnotations();
     };
-    if (resume) await restoreUpdateView(resume, () => active?.id === shown.id);
-    else {
-      view.title.focus({preventScroll: true});
-      window.scrollTo(0, 0);
-    }
-    reader.style.removeProperty('visibility');
+    return view;
   }
   async function resetSong() {
     await Promise.all(chorusWrites);
     sessionEdited = false;
     tempoPlayer.stop();
     cancelAnimationFrame(renderFrame);
-    renderFrame = 0;
+    cancelAnimationFrame(repaintFrame);
+    renderFrame = repaintFrame = 0;
+    shownView = undefined;
     editMenu.hidden = true;
     document.body.classList.remove('editing-active');
     disposeView();

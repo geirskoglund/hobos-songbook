@@ -28,48 +28,58 @@ export interface SongViewOptions {
   chorusFailed: () => void;
 }
 
-/** Tegner sangen i `article`: tittel, metadata, akkordskjema og sangtekst med refreng. */
-export function renderSongView(article: HTMLElement, options: SongViewOptions) {
+export interface SongView {
+  title: HTMLElement;
+  metadata: HTMLElement;
+  chartArea: HTMLElement;
+  body: HTMLElement;
+  disposeChart: () => void;
+}
+
+/**
+ * Tegner sangen i `article`: tittel, metadata, akkordskjema og sangtekst med refreng. Med `previous`
+ * fylles den viste sangflaten på stedet, uten at den byttes ut eller tømmes (#220).
+ */
+export function renderSongView(article: HTMLElement, options: SongViewOptions, previous?: SongView): SongView {
   const {song, parsed, personal, current, toolbar} = options,
     editing = Boolean(toolbar);
-  article.replaceChildren();
-  const title = element('h1', parsed.title);
+  const title = previous?.title ?? element('h1'),
+    metadata = previous?.metadata ?? element('div', undefined, 'song-metadata'),
+    chartArea = previous?.chartArea ?? element('div', undefined, 'chart-area'),
+    body = previous?.body ?? element('div');
+  title.textContent = parsed.title;
   title.id = 'song-title';
   title.tabIndex = -1;
-  article.append(title);
-  const metadata = element('div', undefined, 'song-metadata');
+  if (!previous) article.replaceChildren(...(toolbar ? [toolbar] : []), title, metadata, chartArea, body);
+  const pills = document.createDocumentFragment();
   if (parsed.key) {
     const key = element('span', parsed.key, 'song-key');
     key.setAttribute('aria-label', `Toneart: ${parsed.key}`);
-    metadata.append(key);
+    pills.append(key);
   }
-  article.append(metadata);
   let disposeDock = () => {};
   let chartReleased = options.chartReleased;
-  const chartArea = element('div');
-  chartArea.className = 'chart-area';
-  article.append(chartArea);
-  if (toolbar) article.prepend(toolbar);
   showMetadata();
   // Pillene: toneart, capo, stemming, takt, tempo.
   const time = element('span', parsed.time, 'song-key');
   time.setAttribute('aria-label', `Takt: ${parsed.time}`);
-  metadata.append(time);
+  pills.append(time);
   // Eget tempo vises bare i en importert sang uten tempo, uten egen merking (#223).
   const tempo = shownTempo(parsed.tempo, current(), importedSong(song));
-  if (tempo) metadata.append(options.tempoButton(tempo));
-  else if (editing) metadata.append(element('span', 'Uten tempo', 'song-key'));
+  if (tempo) pills.append(options.tempoButton(tempo));
+  else if (editing) pills.append(element('span', 'Uten tempo', 'song-key'));
+  metadata.replaceChildren(pills);
   showChart();
   function showMetadata() {
     const state = current();
     if (state.capo || editing) {
       const key = gripKey(parsed.key, state.capo ?? 0);
-      metadata.append(
+      pills.append(
         element('span', state.capo ? `Capo ${state.capo}${key ? `: ${key}` : ''}` : 'Uten capo', 'song-key'),
       );
     }
     if (state.tuning || editing)
-      metadata.append(element('span', state.tuning || 'Standard stemming', 'song-key song-tuning'));
+      pills.append(element('span', state.tuning || 'Standard stemming', 'song-key song-tuning'));
   }
   function showChart() {
     const state = current(),
@@ -88,14 +98,13 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
           },
         },
       );
-      chartArea.append(dock.element);
+      chartArea.replaceChildren(dock.element);
       disposeDock = dock.dispose;
-    }
+    } else chartArea.replaceChildren();
   }
   const capo = personal.capo ?? 0;
-  const body = element('div');
   body.id = 'song-body';
-  article.append(body);
+  const content = document.createDocumentFragment();
   const dynamicsContext: DynamicsContext = {level: 3, chord: value => transposeChord(value, capo)};
   for (const block of parsed.blocks) {
     dynamicsContext.occurrence = block.kind === 'reference' ? block.occurrence : 'source';
@@ -107,14 +116,14 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
       const heading = element('h2', 'Refreng');
       heading.dataset.sourceLine = String(block.sourceLine);
       section.append(heading, text);
-      body.append(section);
+      content.append(section);
     } else if (block.kind === 'reference') {
       if (!block.content) {
         const missing = element('section', undefined, 'chorus reference'),
           heading = element('h2', 'Refreng');
         missing.dataset.referenceLine = heading.dataset.sourceLine = block.occurrence.replace('line:', '');
         missing.append(heading);
-        body.append(missing);
+        content.append(missing);
         continue;
       }
       const section = element('section', undefined, 'chorus reference');
@@ -154,9 +163,10 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions) {
       if (editing) heading.textContent = 'Refreng';
       else heading.append(button);
       section.append(heading, text);
-      body.append(section);
-    } else body.append(renderContent([block], dynamicsContext));
+      content.append(section);
+    } else content.append(renderContent([block], dynamicsContext));
   }
+  body.replaceChildren(content);
   paintAnnotations(body, song, current());
-  return {title, body, disposeChart: () => disposeDock()};
+  return {title, metadata, chartArea, body, disposeChart: () => disposeDock()};
 }
