@@ -51,3 +51,108 @@ test('#206 3: a song without a file name is named after its title', () => {
     'Hva nå_.cho',
   );
 });
+
+// #207: Last ned sangbok gir sangbokens sanger som én ZIP med .cho-filer rett i roten.
+const {songbookDownload} = await import('../src/domain/download.ts');
+const {unzipSync} = await import('fflate');
+const entry = (id, filename, original, more = {}) => ({
+  ...song,
+  id,
+  title: filename.replace(/\.[^.]+$/, '') || 'Uten navn',
+  original,
+  origin: {...song.origin, filename},
+  ...more,
+});
+const book = {id: 'bandet', name: 'Bandet'};
+/** The files in the ZIP, by name, as UTF-8 text character for character, a byte order mark included. */
+const utf8 = new TextDecoder('utf-8', {ignoreBOM: true, fatal: true});
+const files = zip =>
+  Object.fromEntries(Object.entries(unzipSync(zip)).map(([name, data]) => [name, utf8.decode(data)]));
+const library = (songs, more = {}) => ({songs, setlists: [], personal: [], songbooks: [book], ...more});
+
+test('#207 4–5: the ZIP holds every song in the songbook, own and imported, as .cho with the current text, and nothing from other songbooks', () => {
+  const own = entry('own', 'Egen.txt', '﻿{t: Egen}\r\n[D]Ærlig – «øl»\r\n', {songbookId: 'bandet'});
+  const imported = entry('imp', 'Hentet.cho', '{t: Hentet}\n', {
+    songbookId: 'bandet',
+    origin: {kind: 'external', provider: 'dropbox', sourceId: 's', filename: 'Hentet.cho', importedAt: ''},
+  });
+  const other = entry('other', 'Annen.cho', '{t: Annen}\n', {songbookId: 'standard'});
+  const download = songbookDownload(library([own, imported, other]), book.id);
+  assert.equal(download.filename, 'Bandet.zip');
+  assert.deepEqual(files(download.data), {'Egen.cho': own.original, 'Hentet.cho': imported.original});
+});
+
+test('#207 4: published and private songs are both in the ZIP, flat in its root without folders', () => {
+  const paths = {
+    a: '/Songbooks/Bandet/Private/Privat.cho',
+    b: '/Songbooks/Bandet/Shared/Delt.cho',
+    c: '/Songbooks/Bandet/Import/Kilde/Under/Dypt/Inne.cho',
+  };
+  const songs = [
+    entry('a', 'Privat.cho', 'a', {songbookId: 'bandet'}),
+    entry('b', 'Delt.cho', 'b', {songbookId: 'bandet'}),
+    entry('c', 'Inne.cho', 'c', {songbookId: 'bandet'}),
+  ];
+  assert.deepEqual(Object.keys(files(songbookDownload(library(songs), book.id, paths).data)).sort(), [
+    'Delt.cho',
+    'Inne.cho',
+    'Privat.cho',
+  ]);
+});
+
+test('#207 4: setlists and personal adaptations are not in the ZIP', () => {
+  const own = entry('own', 'Egen.cho', '{t: Egen}\n', {songbookId: 'bandet'});
+  const download = songbookDownload(
+    library([own], {
+      setlists: [{id: 'sl', songbookId: 'bandet', name: 'Konsert', items: []}],
+      personal: [{songId: 'own', capo: 3, tuning: 'DADGAD', tempo: 90}],
+    }),
+    book.id,
+  );
+  assert.deepEqual(files(download.data), {'Egen.cho': '{t: Egen}\n'});
+});
+
+test('#207 6: equal names after flattening get a running number, compared without case, ordered by original path', () => {
+  const songs = [
+    entry('z', 'Sang.cho', 'fra b', {songbookId: 'bandet'}),
+    entry('y', 'SANG.txt', 'fra c', {songbookId: 'bandet'}),
+    entry('x', 'Sang.cho', 'fra a', {songbookId: 'bandet'}),
+    entry('w', 'Sang (2).cho', 'egen toer', {songbookId: 'bandet'}),
+  ];
+  const paths = {
+    z: '/Songbooks/Bandet/Import/Kilde/b/Sang.cho',
+    y: '/Songbooks/Bandet/Import/Kilde/c/SANG.cho',
+    x: '/Songbooks/Bandet/Import/Kilde/a/Sang.cho',
+    w: '/Songbooks/Bandet/Private/Sang (2).cho',
+  };
+  const expected = {
+    'Sang.cho': 'fra a',
+    'Sang (2).cho': 'fra b',
+    'SANG (3).cho': 'fra c',
+    'Sang (2) (2).cho': 'egen toer',
+  };
+  assert.deepEqual(files(songbookDownload(library(songs), book.id, paths).data), expected);
+  // The same library always gives the same names, whatever order the songs are read in.
+  assert.deepEqual(files(songbookDownload(library([...songs].reverse()), book.id, paths).data), expected);
+});
+
+test('#207 6: songs without a known path are ordered by their file name, so the result is still fixed', () => {
+  const songs = [
+    entry('b', 'sang.cho', 'andre', {songbookId: 'bandet'}),
+    entry('a', 'Sang.cho', 'første', {songbookId: 'bandet'}),
+  ];
+  const once = files(songbookDownload(library(songs), book.id).data);
+  assert.deepEqual(once, files(songbookDownload(library([...songs].reverse()), book.id).data));
+  assert.equal(Object.keys(once).length, 2);
+});
+
+test('#207 3: characters not allowed in file names are replaced in the songbook name', () => {
+  assert.equal(
+    songbookDownload({...library([]), songbooks: [{...book, name: 'A/B\\C:D*E?F"G<H>I|J\u0001'}]}, book.id).filename,
+    'A_B_C_D_E_F_G_H_I_J_.zip',
+  );
+});
+
+test('#207 7: an empty songbook gives an empty ZIP', () => {
+  assert.deepEqual(files(songbookDownload(library([]), book.id).data), {});
+});

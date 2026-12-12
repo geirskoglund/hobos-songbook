@@ -46,7 +46,7 @@ test('pointer use and focus return stay quiet, while keyboard navigation has a m
   await page.keyboard.press('Enter');
   await keyboardFocus(edit);
   await page.keyboard.press('ArrowDown');
-  await keyboardFocus(page.getByRole('menuitem', {name: 'Slett', exact: true}));
+  await keyboardFocus(page.getByRole('menuitem', {name: 'Last ned', exact: true}));
   await page.keyboard.press('Escape');
   await keyboardFocus(more);
   await more.click();
