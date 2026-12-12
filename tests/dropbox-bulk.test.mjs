@@ -278,7 +278,9 @@ test('Dropbox bulk contract: per-entry write contention retries only failed entr
       async (_url, options) => {
         requests.push(JSON.parse(options.body).entries);
         return Response.json(
-          requests.length === 1 ? {entries: [success(a), {'.tag': 'failure', failure}]} : {entries: [success(b)]},
+          requests.length === 1
+            ? {entries: [success(a, 'rev-a'), {'.tag': 'failure', failure}]}
+            : {entries: [success(b, 'rev-b-retried')]},
         );
       },
       async (adapter, events) => {
@@ -287,6 +289,14 @@ test('Dropbox bulk contract: per-entry write contention retries only failed entr
         assert.equal(requests.length, 2);
         assert.equal(requests[1].length, 1);
         assert.deepEqual(requests[1][0], requests[0][1]);
+        // Each result belongs to its own entry: the retried entry gets the success from the new attempt.
+        assert.deepEqual(
+          results.map(r => [r.value?.id, r.value?.rev, r.failure]),
+          [
+            ['id:a', 'rev-a', undefined],
+            ['id:b', 'rev-b-retried', undefined],
+          ],
+        );
         assert.equal(events[0].status, 200);
         assert.equal(events[0].entryLimit, true);
       },

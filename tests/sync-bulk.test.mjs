@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {fixture, song} from './sync-fixture.mjs';
 import {SyncFailure, failureCodes, RetrySync} from '../src/core/failure.ts';
 import {maxFileBytes} from '../src/core/limits.ts';
@@ -96,6 +97,60 @@ test('bulk: hundreds of songs use bounded batch commits and sidecars reference c
   assert.deepEqual(f.data.state.uploads, {});
 });
 
+test('bulk: a first upload of 205 songs sends one Dropbox write at a time, with bounded commits and move batches', async () => {
+  const f = bulkFixture(205),
+    moves = [];
+  // Only calls the fixture makes from inside a batch belong to that batch; any other call is its own write.
+  const insideBatch = new AsyncLocalStorage();
+  let active = 0,
+    overlap = 0;
+  for (const name of [
+    'write',
+    'commitBatch',
+    'moveBatch',
+    'move',
+    'createFoldersBatch',
+    'folder',
+    'deleteBatch',
+    'deleteFile',
+    'removeEmpty',
+  ]) {
+    const inner = f.files[name],
+      batch = ['commitBatch', 'moveBatch', 'createFoldersBatch', 'deleteBatch'].includes(name);
+    f.files[name] = async (...args) => {
+      if (insideBatch.getStore()) return inner(...args);
+      if (name === 'moveBatch') moves.push(args[0].length);
+      if (++active > 1) overlap++;
+      try {
+        await new Promise(resolve => setImmediate(resolve));
+        return await (batch ? insideBatch.run(true, () => inner(...args)) : inner(...args));
+      } finally {
+        active--;
+      }
+    };
+  }
+  await f.run();
+  assert.equal(overlap, 0, 'no Dropbox write starts while another is under way');
+  assert.deepEqual(
+    f.batches.map(b => b.length),
+    [100, 100, 5, 100, 100, 5],
+  );
+  assert.deepEqual(moves, [100, 100, 5]);
+  assert.deepEqual(
+    f.singles.filter(path => !['/.app/upload-index.json', '/.app/mutation.json'].includes(path)),
+    ['/.app/library.json'],
+  );
+  assert.equal(f.singles.filter(path => path === '/.app/upload-index.json').length, 4);
+  const manifest = JSON.parse(f.entries.get('/.app/library.json').text);
+  assert.equal(Object.keys(manifest.songs).length, 205);
+  assert.equal(f.data.songs.length, 205);
+  for (const link of Object.values(manifest.songs))
+    assert.equal(
+      JSON.parse(f.entries.get('/.app/songs/' + link.id + '.json').text).original.rev,
+      f.entries.get(link.path.toLowerCase()).rev,
+    );
+});
+
 test('bulk: a rejected append entry leaves other sessions ready to commit', async () => {
   const f = bulkFixture(3),
     started = [];
@@ -159,8 +214,49 @@ test('bulk: lost commit response plus a newer local generation resumes exact rec
   assert.equal(f.entries.get(link.path.toLowerCase()).text, '{t: Newer}\nNew local words');
   assert.equal(JSON.parse(f.entries.get('/.app/songs/bulk-0.json').text).data.capo, 8);
   assert.equal([...f.entries.values()].filter(e => e.path.endsWith('.cho')).length, 20);
+  assert.equal(Object.keys(manifest.songs).length, 20);
+  for (const song of Object.values(manifest.songs))
+    assert.equal(
+      JSON.parse(f.entries.get('/.app/songs/' + song.id + '.json').text).original.rev,
+      f.entries.get(song.path.toLowerCase()).rev,
+      'the sidecar points to the content revision after the resume',
+    );
 });
 
+test('bulk: an entry Dropbox commits only on a second attempt gets its own result, and its sidecar points to that revision', async () => {
+  const f = bulkFixture();
+  await f.run();
+  f.change(d => {
+    for (const s of d.songs) s.original += '\nLocal edit';
+  });
+  const path = JSON.parse(f.entries.get('/.app/library.json').text).songs['bulk-0'].path,
+    commit = f.files.commitBatch;
+  let retried = false;
+  // As the adapter after HTTP 200 with write contention for one entry: the others are committed first,
+  // the failed entry is sent again on its own, and the results come back in the order of the request.
+  f.files.commitBatch = async jobs => {
+    const at = jobs.findIndex(j => j.path === path);
+    if (retried || at < 0) return commit(jobs);
+    retried = true;
+    const others = await commit(jobs.filter((_, i) => i !== at)),
+      [again] = await commit([jobs[at]]);
+    return [...others.slice(0, at), again, ...others.slice(at)];
+  };
+  await f.run();
+  assert.equal(retried, true);
+  assert.deepEqual(
+    f.batches.slice(-3).map(b => b.length),
+    [19, 1, 20],
+  );
+  assert.equal(f.data.state.conflicts.length, 0);
+  assert.equal(f.data.state.pending, false);
+  const manifest = JSON.parse(f.entries.get('/.app/library.json').text);
+  for (const link of Object.values(manifest.songs)) {
+    const content = f.entries.get(link.path.toLowerCase());
+    assert.ok(content.text.endsWith('Local edit'));
+    assert.equal(JSON.parse(f.entries.get('/.app/songs/' + link.id + '.json').text).original.rev, content.rev);
+  }
+});
 test('bulk: partial revision failure retains successes, rechecks the conflict and finishes independent songs', async () => {
   const f = bulkFixture();
   await f.run();
@@ -390,6 +486,7 @@ for (const change of ['remote', 'local', 'both'])
     const expected = change === 'remote' ? 'Remote name' : 'Local name';
     assert.equal(f.data.songbooks[0].name, expected);
     assert.equal(f.data.state.manifest.books.standard.folderId, book.folderId);
+    assert.equal(f.entries.has('/songbooks/standard'), false, 'the old folder name is not made again');
     assert.equal(f.data.state.pending, false);
     const manifest = JSON.parse(f.entries.get('/.app/library.json').text);
     assert.equal(Object.keys(manifest.songs).length, 2);

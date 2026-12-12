@@ -453,6 +453,10 @@ test('AK37-08: manual sync follows a folder rename with the same book and folder
   await f.run();
   const book = f.data.state.manifest.books.standard;
   await f.files.move(book.folderId, '/Songbooks/Nytt navn');
+  // An automatic run leaves the rename for manual sync, without a failure.
+  const automatic = await f.run(false);
+  assert.equal(automatic.failure, undefined);
+  assert.equal(f.data.songbooks[0].name, 'Standard');
   await f.run();
   assert.equal(f.data.songbooks[0].name, 'Nytt navn');
   assert.equal(f.data.songbooks[0].id, 'standard');
@@ -464,6 +468,36 @@ test('AK37-08: manual sync follows a folder rename with the same book and folder
   );
   await f.run();
   assert.equal(f.data.songbooks.length, 1);
+  assert.deepEqual(
+    f.data.songs.map(s => [s.id, s.songbookId]),
+    [['one', 'standard']],
+  );
+});
+test('AK37-08: one manual sync adopts a book rename and a new empty book, and the song keeps its ID and book', async () => {
+  const f = fixture();
+  await f.run();
+  const book = f.data.state.manifest.books.standard;
+  await f.files.move(book.folderId, '/Songbooks/Nytt navn');
+  await f.files.folder('/Songbooks/Tom bok fra Dropbox');
+  await f.run();
+  assert.equal(f.data.songbooks.find(b => b.id === 'standard').name, 'Nytt navn');
+  assert.equal(f.data.songbooks.filter(b => b.name === 'Tom bok fra Dropbox').length, 1);
+  assert.deepEqual(
+    f.data.songs.map(s => [s.id, s.songbookId]),
+    [['one', 'standard']],
+  );
+  assert.equal(f.data.state.manifest.songs.one.songbookId, 'standard');
+  assert.equal(f.data.state.pending, false);
+  assert.equal(
+    [...f.entries.values()].some(e => e.path.startsWith('/Songbooks/Standard')),
+    false,
+  );
+  await f.run();
+  assert.equal(f.data.songbooks.length, 2);
+  assert.deepEqual(
+    f.data.songs.map(s => [s.id, s.songbookId]),
+    [['one', 'standard']],
+  );
 });
 test('AK37-01/05/07: adapter awaits the account/session guard again after acquiring a token', async () => {
   const {dropboxAdapter} = await import('../src/adapters/dropbox.ts');
@@ -545,6 +579,21 @@ test('AK37-08: a new empty Dropbox folder becomes exactly one book only on manua
   await f.run();
   assert.equal(f.data.songbooks.filter(b => b.name === book.name).length, 1);
   assert.equal((await f.files.list('/Songbooks/Tom fra Dropbox')).length, 5);
+});
+test('the first connection makes the book folder Standard with Private, Shared, Import and Originals as folders', async () => {
+  const f = fixture();
+  const state = await f.run(true);
+  assert.equal(state.failure, undefined);
+  for (const path of [
+    '/Songbooks',
+    '/Songbooks/Standard',
+    '/Songbooks/Standard/Private',
+    '/Songbooks/Standard/Shared',
+    '/Songbooks/Standard/Import',
+    '/Songbooks/Standard/Originals',
+  ])
+    assert.equal(f.entries.get(path.toLowerCase())?.folder, true, path);
+  assert.equal(f.data.state.pending, false);
 });
 test('#163: a new songbook gets the Deleted folder beside the other areas', async () => {
   const f = fixture();

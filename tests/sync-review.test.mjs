@@ -71,6 +71,9 @@ test('review F57: a book folder deleted by hand removes uploaded songs; never-up
       {kind: 'deleted-book', songbookId: 'standard', name: 'Standard', songs: ['unsent'], setlists: []},
     ]);
     assert.equal(f.data.state.pending, true);
+    assert.equal(f.entries.has(book.path.toLowerCase()), false, 'the deleted folder is not made again');
+    assert.equal(f.data.state.manifest.books.standard.deleted, true);
+    assert.equal(JSON.parse(f.entries.get('/.app/library.json').text).books.standard.deleted, true);
   }
 });
 
@@ -201,3 +204,53 @@ for (const phase of ['first join', 'known binding', 'linked in Shared'])
     assert.equal(local.data.state.failure.code, failureCodes.personal);
     assert.equal(local.data.state.pending, true);
   });
+
+test('review: while one device writes the library for a discovered file, the other device does not write it', async () => {
+  const left = fixture();
+  left.change(d => {
+    d.songs = [];
+    d.personal = [];
+  });
+  await left.run();
+  const right = fixture();
+  right.data = structuredClone(left.data);
+  delete right.data.state.mutationOwner;
+  delete right.data.state.mutationPending;
+  await left.files.write('/Songbooks/Standard/Private/discovered.cho', '{t: Discovered}\nText', null);
+  let release, started;
+  const gate = new Promise(resolve => (release = resolve)),
+    writing = new Promise(resolve => (started = resolve)),
+    rightWrites = [];
+  const leftFiles = {
+      ...left.files,
+      async write(...args) {
+        if (args[0] === '/.app/library.json' && args[2]) {
+          started();
+          await gate;
+        }
+        return left.files.write(...args);
+      },
+    },
+    rightFiles = {
+      ...left.files,
+      async write(...args) {
+        rightWrites.push(args[0]);
+        return left.files.write(...args);
+      },
+    };
+  const leftRun = retry(left.storage, leftFiles);
+  await writing;
+  await retry(right.storage, rightFiles).catch(error => assert.ok(error instanceof DeferredSync));
+  assert.equal(rightWrites.includes('/.app/library.json'), false, 'no library write while the other device writes it');
+  release();
+  await leftRun;
+  await retry(right.storage, rightFiles);
+  const manifest = JSON.parse(left.entries.get('/.app/library.json').text);
+  assert.equal(Object.values(manifest.songs).length, 1);
+  assert.equal(left.data.songs.length, 1);
+  assert.equal(right.data.songs.length, 1);
+  const id = right.data.songs[0].id;
+  await retry(right.storage, rightFiles);
+  assert.equal(right.data.songs[0].id, id);
+  assert.equal(right.data.songs.length, 1);
+});

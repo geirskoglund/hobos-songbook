@@ -223,6 +223,9 @@ test('names: lost move launch, destination collision and a late old server job c
     return move(entries);
   };
   await assert.rejects(f.run());
+  // The move is kept with the staged file as source and the book folder ID as target, before any resume.
+  assert.ok(f.data.state.placement.entries[0].from.startsWith('/.app/uploads/'));
+  assert.match(f.data.state.placement.entries[0].toReference, /^id:/);
   const intended = f.data.songs[0].original;
   const foreign = await f.files.write('/Songbooks/Standard/Private/Same.cho', intended, null);
   await retry(f);
@@ -242,6 +245,45 @@ test('names: lost move launch, destination collision and a late old server job c
   assert.ok(delayed.every(entry => entry.from.startsWith('/.app/uploads/')));
 });
 
+test('names: a lost move launch without a collision resumes to the readable name, and a late old job cannot move the final file', async () => {
+  const f = fixture();
+  f.change(d => {
+    d.songs = [];
+    d.personal = [];
+  });
+  await f.run();
+  // An app-created song: no import filename, so no Originals copy.
+  f.change(d => {
+    const created = song('one', 'standard', '{t: Song v2.0}\nWords');
+    d.songs = [{...created, title: 'Song v2.0', origin: {...created.origin, filename: ''}}];
+    d.personal = [{songId: 'one', version: 3, chorus: {}}];
+  });
+  const move = f.files.moveBatch;
+  let delayed;
+  f.files.moveBatch = async entries => {
+    if (!delayed) {
+      delayed = structuredClone(entries);
+      throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.move-batch'}, 'lost async launch reply');
+    }
+    return move(entries);
+  };
+  await assert.rejects(f.run());
+  assert.equal(f.entries.has('/.app/library.json') && Boolean(manifest(f).songs.one), false);
+  assert.ok(f.data.state.placement.entries[0].from.startsWith('/.app/uploads/'));
+  assert.match(f.data.state.placement.entries[0].toReference, /^id:/);
+  await retry(f);
+  const link = manifest(f).songs.one;
+  assert.equal(link.path, '/Songbooks/Standard/Private/Song v2.0.cho');
+  const late = await move(delayed);
+  assert.ok(late.entries.every(result => result.missing));
+  await retry(f);
+  assert.equal(manifest(f).songs.one.fileId, link.fileId);
+  assert.equal(manifest(f).songs.one.path, link.path);
+  assert.equal(songs(f).length, 1);
+  assert.equal([...f.entries.values()].filter(e => e.path.includes('/Originals/') && !e.folder).length, 0);
+  assert.equal(f.data.state.pending, false);
+  assert.equal(f.data.songs.length, 1);
+});
 test('names: a completed move whose reply was lost resumes by its owned file ID without another copy', async () => {
   const f = fixture(),
     move = f.files.moveBatch;
@@ -404,8 +446,14 @@ test('names: pending txt provenance survives an interrupted manifest and two ind
   assert.equal(b.data.state.bindings.songs['song-b'], 'song-a');
   assert.equal(Object.keys(manifest(a).songs).length, 1);
   assert.equal(manifest(a).songs['song-a'].origin.filename, 'Same song.txt');
-  assert.equal(songs(a).length, 1);
-  assert.equal([...a.entries.values()].filter(e => e.path.includes('/Originals/')).length, 1);
+  assert.deepEqual(
+    songs(a).map(e => e.path),
+    ['/Songbooks/Hobos/Private/Same song.cho'],
+  );
+  assert.deepEqual(
+    [...a.entries.values()].filter(e => e.path.includes('/Originals/')).map(e => e.path),
+    ['/Songbooks/Hobos/Originals/Same song.txt'],
+  );
   assert.deepEqual(JSON.parse(a.entries.get('/.app/upload-index.json').text).entries, {});
 });
 
