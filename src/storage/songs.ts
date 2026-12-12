@@ -536,18 +536,48 @@ export function songStorage(namespace: string) {
       }
     });
   }
+  /** Stien filen med ID-en på enheten har i Dropbox, når synken kjenner den. */
+  function knownPath(field: FileField, id: string, state?: SyncedFileNames) {
+    const wire = state?.bindings?.[field]?.[id] ?? id,
+      link = (state && storedKinds[field].reservations(state)?.[wire]) ?? state?.manifest[field]?.[wire];
+    return link?.path || undefined;
+  }
   /** Filnavnet hver fil har i Dropbox, for hver filtype, etter ID-en på enheten. */
   function transferNames(files: TransferFiles, state?: SyncedFileNames): TransferNames {
     const names: TransferNames = {};
     for (const field of fileFields) {
       const known: Record<string, string> = (names[field] = {});
       for (const item of files[field] ?? []) {
-        const wire = state?.bindings?.[field]?.[item.id] ?? item.id,
-          link = (state && storedKinds[field].reservations(state)?.[wire]) ?? state?.manifest[field]?.[wire];
-        if (link?.path) known[item.id] = link.path.split('/').at(-1)!;
+        const path = knownPath(field, item.id, state);
+        if (path) known[item.id] = path.split('/').at(-1)!;
       }
     }
     return names;
+  }
+  /**
+   * #207: stien hver av sangene har i Dropbox, etter ID-en på enheten, når synken på enheten kjenner den.
+   * Uten konto er ingen sti kjent. Leser bare enheten.
+   */
+  async function songPaths(ids: string[], accountId?: string): Promise<Record<string, string>> {
+    if (!accountId) return {};
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('sync'),
+        state = tx.objectStore('sync').get(syncStateKey(accountId));
+      tx.oncomplete = () => {
+        db.close();
+        const paths: Record<string, string> = {};
+        for (const id of ids) {
+          const path = knownPath('songs', id, state.result as SyncedFileNames | undefined);
+          if (path) paths[id] = path;
+        }
+        resolve(paths);
+      };
+      tx.onabort = tx.onerror = () => {
+        db.close();
+        reject(new Error('Kunne ikke lese sangene for nedlasting.'));
+      };
+    });
   }
   /**
    * Kontrollen før overføringen når en sangbok slettes: mulige duplikater i målboken, for alle filtypene.
@@ -663,6 +693,7 @@ export function songStorage(namespace: string) {
     renameSongbook: (id: string, name: string) => writeSongbook(id, name, false),
     deleteSongbook,
     prepareTransfer,
+    songPaths,
     createSetlist: (id: string, name: string, songbookId: string) => writeSetlist(id, name, {songbookId}),
     renameSetlist: (id: string, name: string) => writeSetlist(id, name),
     deleteSetlist: (id: string) => writeSetlist(id),

@@ -1,9 +1,11 @@
 /**
- * Laster ned en tekstfil i UTF-8 gjennom nettleserens vanlige nedlasting, uten dialog i appen (#206). Alt
- * skjer på enheten, så det virker uten nett.
+ * Laster ned en fil gjennom nettleserens vanlige nedlasting, uten dialog i appen: tekst i UTF-8 (#206)
+ * eller en ZIP (#207). Alt skjer på enheten, så det virker uten nett.
  */
-export function downloadFile(filename: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], {type: 'text/plain;charset=utf-8'}));
+export function downloadFile(filename: string, data: string | Uint8Array) {
+  const part = typeof data === 'string' ? data : new Uint8Array(data),
+    type = typeof data === 'string' ? 'text/plain;charset=utf-8' : 'application/zip';
+  const url = URL.createObjectURL(new Blob([part], {type}));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;

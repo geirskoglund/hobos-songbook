@@ -14,6 +14,8 @@ import {nameDialog} from './name-dialog.ts';
 import {currentPage} from './layout.ts';
 import {copyText} from './clipboard.ts';
 import {SyncFailure} from '../core/failure.ts';
+import {songbookDownload} from '../domain/download.ts';
+import {downloadFile} from './download.ts';
 
 export function startSongbooks(
   storage: ReturnType<typeof songStorage>,
@@ -74,6 +76,7 @@ export function startSongbooks(
                     },
                   ]
                 : []),
+              {name: 'Last ned', icon: 'eksporter', run: () => void download(book)},
               {name: 'Slett', icon: 'slett', run: () => void remove(opener, book)},
             ],
             'below',
@@ -85,6 +88,18 @@ export function startSongbooks(
       list.append(row);
     }
     add.disabled = false;
+  }
+  /**
+   * #207: Last ned gir sangbokens sanger slik de ligger på enheten nå, som én ZIP med `.cho`-filer, uten
+   * setlister og personlige lag. Dropbox-stien fra synken på enheten gir fast rekkefølge når to sanger
+   * får samme filnavn.
+   */
+  async function download(book: Songbook) {
+    const library = await storage.library();
+    const ids = library.songs.filter(song => song.songbookId === book.id).map(song => song.id);
+    const paths = await storage.songPaths(ids, options.account()).catch(() => ({}));
+    const file = songbookDownload(library, book.id, paths);
+    downloadFile(file.filename, file.data);
   }
   function accept(next: LibrarySnapshot) {
     snapshot = next;
