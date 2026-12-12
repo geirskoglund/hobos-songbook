@@ -124,8 +124,13 @@ test('archive: recreation uses a new identity; an inactive device sees the new b
   await run(a);
   assert.notEqual(manifest(a).books.replacement.folderId, folder);
   assert.equal(manifest(a).books.replacement.path, '/Songbooks/Archive.A');
-  const b = stale(old);
+  const b = stale(old),
+    start = a.calls.length;
   await run(b, a.files);
+  assert.equal(
+    a.calls.slice(start).some(c => c[0] === 'deleteBatch' || c[0] === 'deleteFile'),
+    false,
+  );
   assert.deepEqual(b.data.songbooks.map(b => b.id).sort(), ['replacement', 'target']);
   assert.equal(b.data.songbooks.find(b => b.id === 'replacement').name, 'Archive.A');
   assert.deepEqual(b.data.songs.map(s => [s.id, s.songbookId]).sort(), [
@@ -138,6 +143,7 @@ test('archive: recreation uses a new identity; an inactive device sees the new b
 });
 test('archive: delete, transfer and recreate the same name offline completes within one manual synchronization', async () => {
   const f = await setup(),
+    snapshot = structuredClone(f.data),
     old = manifest(f).books.old.folderId;
   remove(f);
   f.change(d => {
@@ -151,6 +157,24 @@ test('archive: delete, transfer and recreate the same name offline completes wit
   assert.equal(manifest(f).songs.one.songbookId, 'target');
   assert.equal(manifest(f).songs.two.songbookId, 'replacement');
   assert.equal(f.data.state.pending, false);
+  // An inactive device keeps the moved song and gets the replacement, without a name conflict or a deletion.
+  const b = stale(snapshot),
+    start = f.calls.length;
+  await run(b, f.files);
+  assert.deepEqual(b.data.songbooks.map(b => b.id).sort(), ['replacement', 'target']);
+  assert.equal(b.data.songbooks.find(b => b.id === 'replacement').name, 'Archive.A');
+  assert.deepEqual(b.data.songs.map(s => [s.id, s.songbookId]).sort(), [
+    ['one', 'target'],
+    ['two', 'replacement'],
+  ]);
+  assert.equal(b.data.personal.find(p => p.songId === 'one').capo, 3);
+  assert.equal(b.data.state.conflicts.length, 0);
+  assert.equal(b.data.state.pending, false);
+  assert.equal(manifest(f).deletedSongs?.one, undefined);
+  assert.equal(
+    f.calls.slice(start).some(c => c[0] === 'deleteBatch' || c[0] === 'deleteFile'),
+    false,
+  );
 });
 test('archive: a lost reply recovers the same target without a second ID move', async () => {
   const f = await setup(),

@@ -404,8 +404,14 @@ test('names: pending txt provenance survives an interrupted manifest and two ind
   assert.equal(b.data.state.bindings.songs['song-b'], 'song-a');
   assert.equal(Object.keys(manifest(a).songs).length, 1);
   assert.equal(manifest(a).songs['song-a'].origin.filename, 'Same song.txt');
-  assert.equal(songs(a).length, 1);
-  assert.equal([...a.entries.values()].filter(e => e.path.includes('/Originals/')).length, 1);
+  assert.deepEqual(
+    songs(a).map(e => e.path),
+    ['/Songbooks/Hobos/Private/Same song.cho'],
+  );
+  assert.deepEqual(
+    [...a.entries.values()].filter(e => e.path.includes('/Originals/')).map(e => e.path),
+    ['/Songbooks/Hobos/Originals/Same song.txt'],
+  );
   assert.deepEqual(JSON.parse(a.entries.get('/.app/upload-index.json').text).entries, {});
 });
 

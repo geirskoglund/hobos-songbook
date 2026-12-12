@@ -227,6 +227,33 @@ test('moving a private file to Originals removes the local song and preserves th
   assert.ok(f.entries.has(target.toLowerCase()));
   assert.equal(f.entries.has(link.path.toLowerCase()), false);
 });
+for (const folder of ['Shared', 'Originals'])
+  test(`a local text edit to a private file moved to ${folder} is never written back to the old path or moved`, async () => {
+    const f = fixture();
+    await f.run();
+    const link = f.data.state.manifest.songs.one,
+      target = '/Songbooks/Standard/' + folder + '/moved.cho';
+    await f.files.move(link.fileId, target);
+    f.change(d => (d.songs[0].original = '{t: Local}\nLocal words'));
+    const start = f.calls.length;
+    await f.run();
+    assert.equal(f.entries.get(target.toLowerCase())?.id, link.fileId);
+    assert.equal(f.entries.has(link.path.toLowerCase()), false);
+    assert.equal(
+      f.calls.slice(start).some(c => c[0] === 'move' || (c[0] === 'write' && c[1] === link.path)),
+      false,
+    );
+    if (folder === 'Shared') {
+      assert.equal(f.entries.get(target.toLowerCase()).text, '{t: Local}\nLocal words');
+      assert.equal(f.data.songs[0].id, 'one');
+      assert.equal(f.data.state.manifest.songs.one.path, target);
+      assert.equal(f.data.state.manifest.deletedSongs?.one, undefined);
+    } else {
+      assert.equal(f.entries.get(target.toLowerCase()).text, '{t: En sang}\n[C]Hei');
+      assert.equal(f.data.songs.length, 0);
+      assert.ok(f.data.state.manifest.deletedSongs.one);
+    }
+  });
 test('#163: a song file moved by hand to the book Deleted folder is removed and the file is left untouched', async () => {
   const f = fixture();
   await f.run(true);

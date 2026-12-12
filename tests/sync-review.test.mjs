@@ -71,6 +71,7 @@ test('review F57: a book folder deleted by hand removes uploaded songs; never-up
       {kind: 'deleted-book', songbookId: 'standard', name: 'Standard', songs: ['unsent'], setlists: []},
     ]);
     assert.equal(f.data.state.pending, true);
+    assert.equal(f.entries.has(book.path.toLowerCase()), false, 'the deleted folder is not made again');
   }
 });
 

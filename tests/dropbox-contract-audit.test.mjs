@@ -450,3 +450,78 @@ test('malformed finish response still records the actual HTTP receipt and reques
       assert.equal(events[0].requestId, '0123456789abcdef');
     },
   ));
+test('F58/F60: a reset cursor lists the whole account again, and a failed later page gives no partial change list', async () => {
+  const file = {
+    '.tag': 'file',
+    id: 'id:song',
+    name: 'song.cho',
+    path_display: '/Songbooks/Book/Private/song.cho',
+    path_lower: '/songbooks/book/private/song.cho',
+    rev: '015f0000000000000001',
+    size: 9,
+    content_hash: 'a'.repeat(64),
+    server_modified: '2026-01-01T00:00:00Z',
+    client_modified: '2026-01-01T00:00:00Z',
+  };
+  const calls = [];
+  await adapterTest(
+    async (url, init) => {
+      const path = new URL(url).pathname,
+        body = JSON.parse(init.body);
+      calls.push([path, body.cursor]);
+      if (path === '/2/files/list_folder/continue')
+        return Response.json({error_summary: 'reset/..', error: {'.tag': 'reset'}}, {status: 409});
+      return Response.json({entries: [file], has_more: false, cursor: 'fresh'});
+    },
+    async a => {
+      const result = await a.files.changes('expired');
+      assert.equal(result.reset, true);
+      assert.equal(result.cursor, 'fresh');
+      assert.deepEqual(
+        result.entries.map(e => e.id),
+        ['id:song'],
+      );
+      assert.deepEqual(calls, [
+        ['/2/files/list_folder/continue', 'expired'],
+        ['/2/files/list_folder', undefined],
+      ]);
+    },
+  );
+  calls.length = 0;
+  await adapterTest(
+    async url => {
+      const path = new URL(url).pathname;
+      calls.push(path);
+      if (path === '/2/files/list_folder') return Response.json({entries: [file], has_more: true, cursor: 'page2'});
+      return new Response('Server error', {status: 500});
+    },
+    async a => {
+      await assert.rejects(a.files.changes(undefined), e => e.info?.code === 'SYNC-003');
+      assert.equal(calls[0], '/2/files/list_folder');
+      assert.ok(calls.slice(1).every(path => path === '/2/files/list_folder/continue'));
+    },
+  );
+});
+test('AK37-01: a server-expired access token on a listing call is renewed once and the connection stays', async () => {
+  const requests = [];
+  await adapterTest(
+    async (url, init) => {
+      const path = new URL(url).pathname;
+      requests.push({path, auth: init.headers?.Authorization});
+      if (path === '/oauth2/token') return Response.json({access_token: 'renewed', expires_in: 3600});
+      if (requests.filter(r => r.path === '/2/files/list_folder/continue').length === 1)
+        return Response.json({error: {'.tag': 'expired_access_token'}}, {status: 401});
+      return Response.json({entries: [], has_more: false, cursor: 'next'});
+    },
+    async a => {
+      const result = await a.files.changes('cursor');
+      assert.equal(result.cursor, 'next');
+      assert.deepEqual(
+        requests.map(r => r.path),
+        ['/2/files/list_folder/continue', '/oauth2/token', '/2/files/list_folder/continue'],
+      );
+      assert.equal(requests[2].auth, 'Bearer renewed');
+      assert.equal(a.account().id, 'fixture');
+    },
+  );
+});

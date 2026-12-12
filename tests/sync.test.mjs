@@ -453,6 +453,10 @@ test('AK37-08: manual sync follows a folder rename with the same book and folder
   await f.run();
   const book = f.data.state.manifest.books.standard;
   await f.files.move(book.folderId, '/Songbooks/Nytt navn');
+  // An automatic run leaves the rename for manual sync, without a failure.
+  const automatic = await f.run(false);
+  assert.equal(automatic.failure, undefined);
+  assert.equal(f.data.songbooks[0].name, 'Standard');
   await f.run();
   assert.equal(f.data.songbooks[0].name, 'Nytt navn');
   assert.equal(f.data.songbooks[0].id, 'standard');

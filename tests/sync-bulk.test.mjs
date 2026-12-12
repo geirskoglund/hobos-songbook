@@ -96,6 +96,63 @@ test('bulk: hundreds of songs use bounded batch commits and sidecars reference c
   assert.deepEqual(f.data.state.uploads, {});
 });
 
+test('bulk: a first upload of 205 songs sends one Dropbox write at a time, with bounded commits and move batches', async () => {
+  const f = bulkFixture(205),
+    moves = [];
+  let active = 0,
+    batches = 0,
+    overlap = 0;
+  for (const name of [
+    'write',
+    'commitBatch',
+    'moveBatch',
+    'move',
+    'createFoldersBatch',
+    'folder',
+    'deleteBatch',
+    'deleteFile',
+    'removeEmpty',
+  ]) {
+    const inner = f.files[name],
+      batch = ['commitBatch', 'moveBatch', 'createFoldersBatch', 'deleteBatch'].includes(name),
+      // The fixture performs the entries of a batch through its single-file methods.
+      nested = () => batches > 0 && ['write', 'move', 'folder', 'deleteFile', 'removeEmpty'].includes(name);
+    f.files[name] = async (...args) => {
+      if (name === 'moveBatch') moves.push(args[0].length);
+      const inside = nested();
+      if (!inside && ++active > 1) overlap++;
+      if (batch) batches++;
+      try {
+        await new Promise(resolve => setImmediate(resolve));
+        return await inner(...args);
+      } finally {
+        if (batch) batches--;
+        if (!inside) active--;
+      }
+    };
+  }
+  await f.run();
+  assert.equal(overlap, 0, 'no Dropbox write starts while another is under way');
+  assert.deepEqual(
+    f.batches.map(b => b.length),
+    [100, 100, 5, 100, 100, 5],
+  );
+  assert.deepEqual(moves, [100, 100, 5]);
+  assert.deepEqual(
+    f.singles.filter(path => !['/.app/upload-index.json', '/.app/mutation.json'].includes(path)),
+    ['/.app/library.json'],
+  );
+  assert.equal(f.singles.filter(path => path === '/.app/upload-index.json').length, 4);
+  const manifest = JSON.parse(f.entries.get('/.app/library.json').text);
+  assert.equal(Object.keys(manifest.songs).length, 205);
+  assert.equal(f.data.songs.length, 205);
+  for (const link of Object.values(manifest.songs))
+    assert.equal(
+      JSON.parse(f.entries.get('/.app/songs/' + link.id + '.json').text).original.rev,
+      f.entries.get(link.path.toLowerCase()).rev,
+    );
+});
+
 test('bulk: a rejected append entry leaves other sessions ready to commit', async () => {
   const f = bulkFixture(3),
     started = [];
@@ -390,6 +447,7 @@ for (const change of ['remote', 'local', 'both'])
     const expected = change === 'remote' ? 'Remote name' : 'Local name';
     assert.equal(f.data.songbooks[0].name, expected);
     assert.equal(f.data.state.manifest.books.standard.folderId, book.folderId);
+    assert.equal(f.entries.has('/songbooks/standard'), false, 'the old folder name is not made again');
     assert.equal(f.data.state.pending, false);
     const manifest = JSON.parse(f.entries.get('/.app/library.json').text);
     assert.equal(Object.keys(manifest.songs).length, 2);

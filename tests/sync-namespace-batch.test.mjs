@@ -141,10 +141,25 @@ test('namespace recovery: lost delete reply leaves F57 committed and resumes aft
   const book = manifest(f).books.standard;
   for (const [key, e] of [...f.entries])
     if (e.path === book.path || e.path.startsWith(book.path + '/')) f.entries.delete(key);
-  const remove = f.files.deleteBatch;
-  let first = true;
+  const remove = f.files.deleteBatch,
+    deleteFile = f.files.deleteFile,
+    sent = [];
+  let first = true,
+    inside = false,
+    single = 0;
+  f.files.deleteFile = async (...args) => {
+    if (!inside) single++;
+    return deleteFile(...args);
+  };
   f.files.deleteBatch = async entries => {
-    const reply = await remove(entries);
+    sent.push(entries.length);
+    inside = true;
+    let reply;
+    try {
+      reply = await remove(entries);
+    } finally {
+      inside = false;
+    }
     if (first) {
       first = false;
       throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.request'}, 'lost reply');
@@ -154,10 +169,14 @@ test('namespace recovery: lost delete reply leaves F57 committed and resumes aft
   await assert.rejects(f.run());
   assert.equal(f.data.songs.length, 0);
   assert.equal(f.data.personal.length, 0);
+  assert.equal(f.data.songbooks.length, 0);
   assert.equal(f.data.state.namespaceJob.kind, 'delete');
   await run(f);
   assert.equal(f.data.state.pending, false);
   assert.equal(f.data.state.namespaceJob, undefined);
+  assert.equal(f.data.songs.length, 0);
+  assert.deepEqual(sent, [7, 7], 'the same batch is sent again');
+  assert.equal(single, 0, 'never one file at a time');
 });
 
 for (const kind of ['folders', 'move', 'delete'])
@@ -513,5 +532,146 @@ test('namespace recovery: observing a later content revision during move cannot 
   assert.equal(f.data.state.pending, true);
   await run(f);
   assert.equal(f.data.songs[0].original, '{t: External edit}\nNew words');
+  assert.equal(f.data.state.pending, false);
+});
+
+test('namespace batch: new books, a transfer of 100 songs and the archive of the old folder use only batch routes', async () => {
+  const {f, folders, moves} = batchFixture(multiple(100)),
+    singles = [],
+    folder = f.files.folder,
+    move = f.files.move;
+  let batching = 0;
+  const moveBatch = f.files.moveBatch;
+  f.files.moveBatch = async entries => {
+    batching++;
+    try {
+      return await moveBatch(entries);
+    } finally {
+      batching--;
+    }
+  };
+  f.files.folder = async (...args) => {
+    singles.push('folder');
+    return folder(...args);
+  };
+  f.files.move = async (...args) => {
+    if (!batching) singles.push('move');
+    return move(...args);
+  };
+  f.change(d => {
+    d.songbooks.push(...Array.from({length: 4}, (_, i) => ({id: 'book-' + i, name: 'Book ' + i})));
+  });
+  await run(f);
+  assert.ok(
+    folders.some(group => group.length >= 16),
+    'four book layouts in one group',
+  );
+  assert.deepEqual(singles, []);
+  const before = manifest(f),
+    personal = structuredClone(f.data.personal);
+  await f.files.write('/Songbooks/Standard/Originals/unknown.pdf', 'preserved source', null);
+  const start = f.calls.length;
+  moves.length = 0;
+  f.change(d => {
+    d.songbooks = d.songbooks.filter(book => book.id !== 'standard');
+    for (const s of d.songs) s.songbookId = 'book-0';
+    d.journal.deletedBooks.standard = {id: 'standard', name: 'Standard', deleted: true};
+  });
+  await run(f);
+  const after = manifest(f),
+    calls = f.calls.slice(start);
+  assert.deepEqual(
+    moves.map(group => group.length),
+    [100, 1],
+  );
+  assert.deepEqual(singles, []);
+  assert.equal(calls.filter(c => c[0] === 'metadata').length, 0);
+  assert.equal(calls.filter(c => c[0] === 'deleteBatch' || c[0] === 'deleteFile').length, 0);
+  assert.equal(after.books.standard.archive.done, true);
+  assert.equal(
+    [...f.entries.values()].find(e => e.text === 'preserved source').path,
+    after.books.standard.archive.path + '/Originals/unknown.pdf',
+  );
+  for (const [id, link] of Object.entries(after.songs)) {
+    assert.equal(link.fileId, before.songs[id].fileId);
+    assert.equal(link.songbookId, 'book-0');
+    assert.equal([...f.entries.values()].find(e => e.id === link.fileId).path, link.path);
+  }
+  assert.deepEqual(f.data.personal, personal);
+  assert.equal(f.data.state.pending, false);
+  assert.equal(f.entries.has('/songbooks/standard'), false);
+});
+
+test('namespace recovery: an async delete receipt survives a new local generation and resumes the same server job', async () => {
+  const f = multiple(3);
+  await run(f);
+  const book = manifest(f).books.standard;
+  for (const [key, e] of [...f.entries])
+    if (e.path === book.path || e.path.startsWith(book.path + '/')) f.entries.delete(key);
+  const remove = f.files.deleteBatch;
+  let plan,
+    launches = 0;
+  f.files.deleteBatch = async entries => {
+    launches++;
+    plan = structuredClone(entries);
+    f.change(d => d.songbooks.push({id: 'new', name: 'New'}));
+    return {asyncJobId: 'delete-job'};
+  };
+  await assert.rejects(f.run());
+  assert.equal(f.data.state.namespaceJob.jobId, 'delete-job');
+  assert.notEqual(f.data.state.localGeneration, f.data.journal.generation);
+  const checked = [];
+  f.files.checkDeleteBatch = async id => {
+    checked.push(id);
+    return remove(plan);
+  };
+  await run(f);
+  assert.equal(launches, 1);
+  assert.deepEqual(checked, ['delete-job']);
+  assert.equal(f.data.state.namespaceJob, undefined);
+  assert.equal(f.data.state.pending, false);
+  assert.equal(f.data.songs.length, 0);
+});
+
+test('namespace recovery: an async folder batch is checked without a new launch, and a lost reply resumes with the folder made', async () => {
+  const f = fixture(),
+    create = f.files.createFoldersBatch,
+    launches = [],
+    checks = [];
+  let pending;
+  f.change(d => {
+    d.songbooks.push(...Array.from({length: 4}, (_, i) => ({id: 'book-' + i, name: 'Book ' + i})));
+  });
+  f.files.createFoldersBatch = async entries => {
+    launches.push(entries.map(e => e.path));
+    if (entries.some(e => e.path === '/Songbooks/Book 0')) {
+      pending = entries;
+      return {asyncJobId: 'folders-job'};
+    }
+    return create(entries);
+  };
+  f.files.checkCreateFoldersBatch = async id => {
+    checks.push(id);
+    return checks.length === 1 ? {inProgress: true} : create(pending);
+  };
+  await run(f);
+  assert.deepEqual(checks, ['folders-job', 'folders-job']);
+  assert.equal(launches.filter(paths => paths.includes('/Songbooks/Book 0')).length, 1, 'no new launch');
+  assert.equal(f.data.state.pending, false);
+  for (let i = 0; i < 4; i++) assert.ok(manifest(f).books['book-' + i].folderId);
+  let lost = true;
+  f.files.createFoldersBatch = async entries => {
+    const reply = await create(entries);
+    if (lost && entries.some(e => e.path === '/Songbooks/Lost response')) {
+      lost = false;
+      throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.request'}, 'lost reply');
+    }
+    return reply;
+  };
+  f.change(d => d.songbooks.push({id: 'lost', name: 'Lost response'}));
+  await assert.rejects(f.run());
+  const id = f.entries.get('/songbooks/lost response').id;
+  await run(f);
+  assert.equal(manifest(f).books.lost.folderId, id);
   assert.equal(f.data.state.pending, false);
 });
