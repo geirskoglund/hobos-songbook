@@ -381,7 +381,7 @@ test('L01 is one row with optional menu and status icons, measured as the song l
     expect(statusOnly.groupRight).toBeCloseTo(statusOnly.right, 0);
     expect(inert.groupRight).toBeCloseTo(inert.right, 0);
     expect(both.groupRight).toBeCloseTo(both.menuLeft, 0);
-    expect(long.label).toBe('Privat, Delt, Importert, Slettet, Slettet hos kilden');
+    expect(long.label).toBe('Privat, Publisert, Importert, Slettet, Slettet hos kilden');
     for (const [row, count] of [
       [statusOnly, 2],
       [both, 2],
@@ -395,8 +395,8 @@ test('L01 is one row with optional menu and status icons, measured as the song l
       }
       expect(row.titleRight).toBeLessThanOrEqual(row.groupLeft);
     }
-    expect(both.label).toBe('Privat, Delt');
-    expect(both.rowLabel).toBe('Med begge, D, Privat, Delt');
+    expect(both.label).toBe('Privat, Publisert');
+    expect(both.rowLabel).toBe('Med begge, D, Privat, Publisert');
     expect(inert.rowLabel).toBeNull();
     // Long text wraps inside the row, before the icons and the menu.
     expect(long.textOverflow).toBe(false);

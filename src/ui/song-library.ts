@@ -1,7 +1,7 @@
 import {byId} from './dom.ts';
 import {listReturn, type UpdateView} from './update-view.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
-import {songDetails} from '../domain/song-details.ts';
+import {rowStatuses, songDetails} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Setlist} from '../domain/setlist.ts';
@@ -33,6 +33,8 @@ export function startSongLibrary(
     blocked: () => boolean;
     add: (action: 'create' | 'import') => void;
     reload: () => void;
+    /** #196: den egne sangen ligger i Shared og Dropbox er tilkoblet. */
+    published: (id: string) => boolean;
     /** Bokvalget D10 med forslaget som startverdi. */
     chooseTarget: (
       title: string,
@@ -121,6 +123,7 @@ export function startSongLibrary(
         title: song.title,
         details: songDetails(song, listPersonal.get(song.id)),
         choose: () => options.open(song, listReturn(main.id)),
+        statuses: rowStatuses(song, options.published(song.id)),
       });
       main.id = `song-row-${song.id}`;
       main.dataset.songId = song.id;
@@ -276,6 +279,10 @@ export function startSongLibrary(
     /** Dropbox-kontoen er byttet, så en publisert sangbok i filteret gjelder ikke lenger. */
     forgetRemoteFilter() {
       if (remoteFilterBook) selectFilter(null);
+    },
+    /** #196: publiseringen er endret; sanglisten viser merkene på nytt når den er lest. */
+    statusesChanged() {
+      if (ready) draw();
     },
     lockImport(importing: boolean) {
       add.disabled = importing || !ready;
