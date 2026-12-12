@@ -18,6 +18,7 @@ import {openFiles} from './open-files.ts';
 import {syncPage} from './sync.ts';
 import {startSongbooks} from './songbooks.ts';
 import {publicationPage} from './publication.ts';
+import {filesPage} from './files.ts';
 import {startSongLibrary} from './song-library.ts';
 import {startSongImport} from './song-import.ts';
 import {startSongPage} from './song-page.ts';
@@ -177,6 +178,7 @@ export function startSongbook() {
     choose: library.select,
     refreshed: library.publicationRefreshed,
   });
+  filesPage(storage, () => cloud.account()?.id);
   const headerSync = byId('header-sync'),
     headerSyncStatus = byId('header-sync-status');
   headerSync.append(icon('synkroniser'));

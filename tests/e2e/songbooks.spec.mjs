@@ -277,6 +277,7 @@ test('menu, L01 administration, validation, rename identity, D09 icons and safe 
     'Setlister',
     'Synkronisering',
     'Sangbøker',
+    'Filer',
     'Innstillinger',
   ]);
   expect(await page.locator('[data-destination=songbooks] .icon path').first().getAttribute('d')).toContain('M12 6.5');

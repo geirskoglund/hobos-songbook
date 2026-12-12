@@ -9,6 +9,7 @@ export const pages = [
   'songbooks',
   'sync',
   'publication',
+  'files',
 ] as const;
 export type Page = (typeof pages)[number];
 const pageNames: Record<Page, string> = {
@@ -21,6 +22,7 @@ const pageNames: Record<Page, string> = {
   songbooks: 'Sangbøker',
   sync: 'Synkronisering',
   publication: 'Publisering',
+  files: 'Filer',
 };
 /** A page may show its own content in the shared title, such as the open setlist's name. */
 const pageTitles: Partial<Record<Page, string>> = {};

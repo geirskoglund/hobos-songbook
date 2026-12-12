@@ -156,3 +156,100 @@ test('#207 3: characters not allowed in file names are replaced in the songbook 
 test('#207 7: an empty songbook gives an empty ZIP', () => {
   assert.deepEqual(files(songbookDownload(library([]), book.id).data), {});
 });
+
+// #208: Last ned alle sanger gir én ZIP med én mappe per sangbok og sangbokens .cho-filer rett under.
+const {allSongsDownload} = await import('../src/domain/download.ts');
+const books = (...items) => items.map(([id, name]) => ({id, name}));
+const all = (songs, songbooks, more = {}) => ({songs, setlists: [], personal: [], songbooks, ...more});
+const today = new Date(2026, 0, 5, 0, 30);
+
+test('#208 4: the ZIP is named after the app with the date on the device clock, in its time zone', () => {
+  assert.equal(allSongsDownload(all([], []), {}, today).filename, "Hobo's Songbook 2026-01-05.zip");
+  assert.equal(
+    allSongsDownload(all([], []), {}, new Date(2026, 11, 31, 23, 59)).filename,
+    "Hobo's Songbook 2026-12-31.zip",
+  );
+});
+
+test('#208 5: one folder per songbook, named after it, with its songs as .cho right below and nothing else', () => {
+  const songbooks = books(['standard', 'Standard'], ['bandet', 'Bandet']);
+  const songs = [
+    entry('a', 'Egen.txt', '﻿{t: Egen}\r\n[D]Ærlig – «øl»\r\n', {songbookId: 'standard'}),
+    entry('b', 'Hentet.cho', '{t: Hentet}\n', {
+      songbookId: 'bandet',
+      origin: {kind: 'external', provider: 'dropbox', sourceId: 's', filename: 'Hentet.cho', importedAt: ''},
+    }),
+    entry('c', 'Delt.cho', '{t: Delt}\n', {songbookId: 'bandet'}),
+  ];
+  const download = allSongsDownload(
+    all(songs, songbooks, {
+      setlists: [{id: 'sl', songbookId: 'bandet', name: 'Konsert', items: []}],
+      personal: [{songId: 'a', capo: 3, tuning: 'DADGAD', notes: {n: {line: 1, text: 'Pust her'}}}],
+    }),
+    {},
+    today,
+  );
+  assert.deepEqual(files(download.data), {
+    'Standard/': '',
+    'Standard/Egen.cho': songs[0].original,
+    'Bandet/': '',
+    'Bandet/Hentet.cho': '{t: Hentet}\n',
+    'Bandet/Delt.cho': '{t: Delt}\n',
+  });
+});
+
+test('#208 5: songs from subfolders are flattened, and equal names in a songbook get a running number as in #207', () => {
+  const songs = [
+    entry('z', 'Sang.cho', 'fra b', {songbookId: 'bandet'}),
+    entry('x', 'sang.cho', 'fra a', {songbookId: 'bandet'}),
+    entry('y', 'Sang.cho', 'i standard', {songbookId: 'standard'}),
+  ];
+  const paths = {
+    z: '/Songbooks/Bandet/Import/Kilde/b/Sang.cho',
+    x: '/Songbooks/Bandet/Import/Kilde/a/sang.cho',
+    y: '/Songbooks/Standard/Private/Sang.cho',
+  };
+  const songbooks = books(['standard', 'Standard'], ['bandet', 'Bandet']);
+  // The same name in another songbook keeps its name: each folder has its own names.
+  assert.deepEqual(files(allSongsDownload(all(songs, songbooks), paths, today).data), {
+    'Bandet/': '',
+    'Bandet/sang.cho': 'fra a',
+    'Bandet/Sang (2).cho': 'fra b',
+    'Standard/': '',
+    'Standard/Sang.cho': 'i standard',
+  });
+});
+
+test('#208 5: characters not allowed in file names are replaced in the folder name as in #207', () => {
+  const songs = [entry('a', 'Sang.cho', 'a', {songbookId: 'rar'})];
+  assert.deepEqual(
+    Object.keys(files(allSongsDownload(all(songs, books(['rar', 'A/B\\C:D*E?F"G<H>I|J\u0001'])), {}, today).data)),
+    ['A_B_C_D_E_F_G_H_I_J_/', 'A_B_C_D_E_F_G_H_I_J_/Sang.cho'],
+  );
+});
+
+test('#208 5: an empty songbook gives an empty folder, and no songbooks give an empty ZIP', () => {
+  assert.deepEqual(files(allSongsDownload(all([], books(['tom', 'Tom bok'])), {}, today).data), {'Tom bok/': ''});
+  assert.deepEqual(files(allSongsDownload(all([], []), {}, today).data), {});
+});
+
+test('#208 6: two songbooks with the same folder name after replacement get a running number, ordered by songbook name', () => {
+  const songbooks = books(['b2', 'Rock:Pop'], ['b1', 'Rock?Pop'], ['b3', 'rock_pop']);
+  const songs = [
+    entry('a', 'A.cho', 'a', {songbookId: 'b1'}),
+    entry('b', 'B.cho', 'b', {songbookId: 'b2'}),
+    entry('c', 'C.cho', 'c', {songbookId: 'b3'}),
+  ];
+  const expected = {
+    'Rock_Pop/': '',
+    'Rock_Pop/B.cho': 'b',
+    'Rock_Pop (2)/': '',
+    'Rock_Pop (2)/A.cho': 'a',
+    'rock_pop (3)/': '',
+    'rock_pop (3)/C.cho': 'c',
+  };
+  const once = files(allSongsDownload(all(songs, songbooks), {}, today).data);
+  assert.deepEqual(once, expected);
+  // The same library always gives the same names, whatever order the songbooks are read in.
+  assert.deepEqual(files(allSongsDownload(all(songs, [...songbooks].reverse()), {}, today).data), expected);
+});

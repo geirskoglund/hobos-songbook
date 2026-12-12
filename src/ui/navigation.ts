@@ -13,6 +13,7 @@ export function navigation(choose: (page: Page) => void) {
     ['sync', 'Synkronisering', 'synkroniser'],
     ['songbooks', 'Sangbøker', 'sangbok'],
     ['publication', 'Publisering', 'publiser'],
+    ['files', 'Filer', 'fil-sang'],
     ['settings', 'Innstillinger', 'innstillinger'],
   ];
   for (const [page, name, glyph] of destinations) {
