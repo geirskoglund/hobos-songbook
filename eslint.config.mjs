@@ -140,8 +140,8 @@ export default defineConfig(
     languageOptions: {globals: globals.node},
   },
   {
-    // E2E-testene sender funksjoner til nettleseren med page.evaluate().
-    files: ['tests/e2e/**/*.mjs'],
+    // E2E-testene og ikongeneratoren sender funksjoner til nettleseren med page.evaluate().
+    files: ['tests/e2e/**/*.mjs', 'scripts/generate-icons.mjs'],
     languageOptions: {globals: {...globals.node, ...globals.browser}},
   },
   {
