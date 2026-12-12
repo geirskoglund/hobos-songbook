@@ -231,45 +231,6 @@ async function goSetlistsWithoutReady(page) {
   await page.getByRole('button', {name: 'Setlister', exact: true}).click();
 }
 
-for (const version of [1, 2])
-  test(`v${version} upgrade preserves original, personal and songbook data`, async ({page}) => {
-    await page.goto('/__test__/ready');
-    const original = {
-      id: 'stable',
-      original: '\uFEFF{t: Behold}\r\nTekst\r\n',
-      title: 'Behold',
-      key: null,
-      origin: {kind: 'local', filename: 'behold.cho', importedAt: '2026'},
-      ...(version === 2 ? {songbookId: 'band'} : {}),
-    };
-    await page.evaluate(
-      ({version, song}) =>
-        new Promise(resolve => {
-          const r = indexedDB.open('hobos-songbook-test', version);
-          r.onupgradeneeded = () => {
-            r.result.createObjectStore('songs', {keyPath: 'id'}).add(song);
-            r.result
-              .createObjectStore('personal', {keyPath: 'songId'})
-              .add({songId: song.id, version: 3, chorus: {}, capo: 3});
-            if (version === 2) r.result.createObjectStore('songbooks', {keyPath: 'id'}).add({id: 'band', name: 'Band'});
-          };
-          r.onsuccess = () => {
-            r.result.close();
-            resolve();
-          };
-        }),
-      {version, song: original},
-    );
-    await page.goto(url);
-    await goSetlists(page);
-    await create(page, 'Ny');
-    const state = await read(page);
-    expect(state.version).toBe(5);
-    expect(state.songs).toEqual([{...original, songbookId: version === 1 ? 'standard' : 'band'}]);
-    expect(state.personal).toEqual([{songId: 'stable', version: 3, chorus: {}, capo: 3}]);
-    expect(state.songbooks).toEqual([version === 1 ? {id: 'standard', name: 'Standard'} : {id: 'band', name: 'Band'}]);
-  });
-
 /** A new app version is announced, and Oppdater nå loads it. `back` goes back to the first version. */
 async function updateApp(page, request, back = false) {
   await request.post(back ? '/__test__/reset' : '/__test__/update?channel=test');
@@ -437,50 +398,6 @@ test('rename retains song references and unknown fields on the current stored re
   expect((await read(page)).setlists).toEqual(before.setlists.map(item => ({...item, name: 'Nytt navn'})));
 });
 
-test('aborted v2 upgrade rolls back setlist store and retries without changing existing stores', async ({page}) => {
-  await page.goto('/__test__/ready');
-  await page.evaluate(
-    () =>
-      new Promise(resolve => {
-        const r = indexedDB.open('hobos-songbook-test', 2);
-        r.onupgradeneeded = () => {
-          r.result.createObjectStore('songs', {keyPath: 'id'});
-          r.result.createObjectStore('personal', {keyPath: 'songId'});
-          r.result.createObjectStore('songbooks', {keyPath: 'id'}).add({id: 'standard', name: 'Standard'});
-        };
-        r.onsuccess = () => {
-          r.result.close();
-          resolve();
-        };
-      }),
-  );
-  await page.addInitScript(() => {
-    const create = IDBDatabase.prototype.createObjectStore;
-    IDBDatabase.prototype.createObjectStore = function (...args) {
-      const store = create.apply(this, args);
-      if (args[0] === 'setlists') store.transaction.abort();
-      return store;
-    };
-    window.restoreUpgrade = () => {
-      IDBDatabase.prototype.createObjectStore = create;
-    };
-  });
-  await page.goto(url);
-  await expect(page.locator('#retry-storage')).toBeVisible();
-  expect(await read(page)).toEqual({
-    version: 2,
-    songs: [],
-    personal: [],
-    songbooks: [{id: 'standard', name: 'Standard'}],
-  });
-  await page.evaluate(() => window.restoreUpgrade());
-  await page.locator('#retry-storage').click();
-  await expect(page.locator('#add-song')).toBeEnabled();
-  await goSetlists(page);
-  await create(page, 'Trygt nytt forsøk');
-  expect((await read(page)).version).toBe(5);
-});
-
 test('a modal raw draft protects song work and Cancel permits navigation to Setlister', async ({page}) => {
   await page.goto(url);
   await importAndOpenSong(page, 'behold.txt', '{t: Sang}\nTekst');
@@ -545,74 +462,6 @@ async function seedPrevious(page, {songs = [], songbooks = [], setlists = []}) {
     {songs, songbooks, setlists},
   );
 }
-
-test('#180 6: a v4 setlist without a songbook upgrades atomically, preserves every stored field and remains stable offline', async ({
-  page,
-  context,
-}) => {
-  const legacy = {id: 'stable-list', name: 'Behold meg', createdAt: 1, songIds: [], future: {keep: true}};
-  await seedPrevious(page, {songbooks: [{id: 'standard', name: 'Standard'}], setlists: [legacy]});
-  await page.goto(url);
-  await goSetlists(page);
-  await expect(page.locator('#setlist-list .row-choice')).toHaveCount(1);
-  const state = await read(page);
-  expect(state).toEqual({
-    version: 5,
-    sync: [],
-    songs: [],
-    personal: [],
-    songbooks: [{id: 'standard', name: 'Standard'}],
-    setlists: [{...legacy, songbookId: 'standard'}],
-  });
-  await page.locator('#setlist-songbook-filter').click();
-  await page.getByRole('option', {name: 'Standard', exact: true}).click();
-  await expect(page.locator('#setlist-list .row-choice')).toHaveText('Behold meg0 sanger');
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
-  await page.reload();
-  await goSetlists(page);
-  await expect(page.locator('#setlist-songbook-filter')).toHaveText('Standard');
-  expect(await read(page)).toEqual(state);
-  await context.setOffline(true);
-  await page.reload();
-  await goSetlists(page);
-  await expect(page.locator('#setlist-songbook-filter')).toHaveText('Standard');
-  await page.locator('#setlist-list .row-choice').click();
-  await expect(page.locator('#page-title')).toHaveText('Behold meg');
-  expect((await read(page)).setlists).toEqual(state.setlists);
-});
-
-test('#180 6: an aborted upgrade rolls back setlist changes; retry migrates once', async ({page}) => {
-  const legacy = {id: 'stable-list', name: 'Behold meg', createdAt: 1, songIds: [], future: {keep: true}};
-  await seedPrevious(page, {songbooks: [{id: 'standard', name: 'Standard'}], setlists: [legacy]});
-  await page.addInitScript(() => {
-    const update = IDBCursor.prototype.update;
-    IDBCursor.prototype.update = function (...args) {
-      const request = update.apply(this, args);
-      this.source.transaction.abort();
-      return request;
-    };
-    window.restoreMigration = () => {
-      IDBCursor.prototype.update = update;
-    };
-  });
-  await page.goto(url);
-  await expect(page.locator('#retry-storage')).toBeVisible();
-  expect(await read(page)).toEqual({
-    version: 4,
-    songs: [],
-    personal: [],
-    songbooks: [{id: 'standard', name: 'Standard'}],
-    setlists: [legacy],
-    sync: [],
-  });
-  await page.evaluate(() => window.restoreMigration());
-  await page.locator('#retry-storage').click();
-  await expect(page.locator('#add-song')).toBeEnabled();
-  const state = await read(page);
-  expect(state.version).toBe(5);
-  expect(state.setlists).toEqual([{...legacy, songbookId: 'standard'}]);
-  expect(state.songbooks).toEqual([{id: 'standard', name: 'Standard'}]);
-});
 
 test('#127: setlists belong to one songbook, share the D09 filter and follow a deleted book', async ({page}) => {
   const old = {id: 'old', name: 'Gammel', createdAt: 1, songIds: [], future: {keep: true}};

@@ -164,6 +164,20 @@ test('book choices filter real songs, preserve membership and persist separately
 }) => {
   await seed(page, 2);
   await page.goto(url);
+  // A v2 database keeps its books, the song's book and the personal layer; no Standard is added.
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
+  expect(await snapshot(page)).toEqual({
+    version: 5,
+    sync: [],
+    songs: [{...legacy, songbookId: 'band'}],
+    personal: [personal],
+    songbooks: [
+      {id: 'band', name: 'Band'},
+      {id: 'empty', name: 'Tom sangbok'},
+      {id: 'standard', name: 'Standard'},
+    ],
+    setlists: [],
+  });
   await importAndOpenSong(page, 'local.txt', '{t: Lokal}\nTekst');
   await goSongs(page);
   await page.locator('#songbook-filter').click();

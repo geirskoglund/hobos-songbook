@@ -95,12 +95,30 @@ async function goBooks(page) {
   await expect(page.locator('#add-songbook')).toBeEnabled();
 }
 
-test('the previously published v4 database upgrades without downgrade, replacement or lost records', async ({
+test('the previously published v4 database upgrades without downgrade, replacement or lost records; an aborted attempt changes nothing, and later writes preserve v4 metadata', async ({
   page,
   context,
 }) => {
   const seeded = await seed(page);
+  // #180 6: the first attempt is aborted while the setlist without a songbook is migrated.
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('upgrade-aborted')) return;
+    sessionStorage.setItem('upgrade-aborted', 'yes');
+    const update = IDBCursor.prototype.update;
+    IDBCursor.prototype.update = function (...args) {
+      const request = update.apply(this, args);
+      this.source.transaction.abort();
+      return request;
+    };
+    window.restoreMigration = () => {
+      IDBCursor.prototype.update = update;
+    };
+  });
   await page.goto(url);
+  await expect(page.locator('#retry-storage')).toBeVisible();
+  expect(await snapshot(page)).toEqual(seeded);
+  await page.evaluate(() => window.restoreMigration());
+  await page.locator('#retry-storage').click();
   await expect(page.locator('#song-list .row-choice')).toHaveText('Behold sangenDCapo 2: CStemming: DADGAD4/4');
   await expect(page.locator('#retry-storage')).toBeHidden();
   // v5 (#180 6): a setlist stored before setlists belonged to a songbook is in Standard, as a song.
@@ -118,14 +136,8 @@ test('the previously published v4 database upgrades without downgrade, replaceme
   await page.reload();
   await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
   expect(await snapshot(page)).toEqual(before);
-});
-
-test('local book and song writes preserve v4 metadata, extra stores, identities and setlist references', async ({
-  page,
-}) => {
-  await seed(page);
-  await page.goto(url);
-  const before = await snapshot(page);
+  await context.setOffline(false);
+  // Local book and song writes preserve v4 metadata, extra stores, identities and setlist references.
   await goBooks(page);
   await page.locator('#songbook-menu-my-book').click();
   await page.getByRole('menuitem', {name: 'Endre navn', exact: true}).click();
