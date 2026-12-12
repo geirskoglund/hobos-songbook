@@ -72,9 +72,9 @@ test('#201 1, 3–5, 9: without Dropbox an own song moves to another songbook fr
   await goSongs(page);
   await setlistWith(page, 'Øving', 'Egen');
 
-  // 1: Flytt til sangbok with flytt.svg, over Slett.
+  // 1: Flytt til sangbok with flytt.svg, first in the menu (#202: Kopier til sangbok stands between it and Slett).
   await row(page, song.id).locator('.row-menu').click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Flytt til sangbok', 'Slett']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
   await expect(page.getByRole('menuitem').first().locator('.icon path')).toHaveAttribute('d', await iconPath('flytt'));
   await page.keyboard.press('Escape');
 

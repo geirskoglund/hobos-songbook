@@ -1,5 +1,6 @@
 import {parseChordPro} from '../domain/chordpro.ts';
 import {reconcilePersonal} from '../domain/annotations.ts';
+import {copyPersonal} from '../domain/song.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import {direction, hash, parsePersonal, personalData, same, type Choice} from './model.ts';
 import type {FileValue, PersonalFile, SongLink, UploadIntent} from '../core/sync-model.ts';
@@ -276,9 +277,7 @@ export const songPlan: PlanHooks = {
       const copyId = s.state.reservations[`copy:${link.id}`]?.id ?? crypto.randomUUID();
       if (!s.snapshot.songs.some(other => other.id === copyId) && !s.removedIds.has(copyId)) {
         const copy: Song = {...song!, id: copyId, origin: {...song!.origin, kind: 'local'}};
-        const copied = structuredClone(localPersonal!);
-        copied.songId = copyId;
-        for (const annotation of Object.values(copied.annotations ?? {})) annotation.anchor.songId = copyId;
+        const copied = copyPersonal(localPersonal!, copyId);
         s.state.reservations[`copy:${link.id}`] = {
           id: copyId,
           songbookId: copy.songbookId,

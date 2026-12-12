@@ -1,4 +1,5 @@
-import type {Song} from '../core/song.ts';
+import type {Song, SongPersonal} from '../core/song.ts';
+import {songFilename} from './import.ts';
 import {parseChordPro} from './chordpro.ts';
 import {documentFile, readDocument} from './document.ts';
 import {pdfFile, readPdf} from './pdf.ts';
@@ -59,3 +60,26 @@ function songFrom(filename: string, original: string, songbookId: string, source
 }
 /** A song fetched from an import's shared folder. Its file content is read-only (#101 F16). */
 export const importedSong = (song: Pick<Song, 'origin'>) => song.origin.kind === 'external';
+/** Det personlige laget til sangen `id`, kopiert fra en annen sang, med markeringene forankret i `id`. */
+export function copyPersonal(personal: SongPersonal, id: string): SongPersonal {
+  const copied = structuredClone(personal);
+  copied.songId = id;
+  for (const annotation of Object.values(copied.annotations ?? {})) annotation.anchor.songId = id;
+  return copied;
+}
+/**
+ * #202: Kopier til sangbok. Kopien er en ny, egen sang `id` i sangboken `songbookId`, med samme innhold og
+ * et identisk personlig lag. Den har filnavnet til sangfilen og ingen kildefil, så den får ingen kopi i
+ * Originals; en kopi av en importert sang er en vanlig egen sang.
+ */
+export function copySong(song: Song, personal: SongPersonal | undefined, id: string, songbookId: string) {
+  const copy: Song = {
+    id,
+    songbookId,
+    original: song.original,
+    title: song.title,
+    key: song.key,
+    origin: {kind: 'local', filename: song.origin.filename && songFilename(song), importedAt: song.origin.importedAt},
+  };
+  return {song: copy, personal: personal && copyPersonal(personal, id)};
+}

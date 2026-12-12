@@ -96,8 +96,8 @@ export function openDialog(box: HTMLDialogElement, options: DialogOptions = {}) 
 }
 
 /**
- * Et spørsmål under importen eller Flytt til sangbok (#201), med svaret fra footeren. Escape og trykk
- * utenfor gir `cancel`.
+ * Et spørsmål under importen, Flytt til sangbok eller Kopier til sangbok (#201, #202), med svaret fra
+ * footeren. Escape og trykk utenfor gir `cancel`.
  */
 function askQuestion<T>(
   name: string,
@@ -179,6 +179,21 @@ export const confirmMove = (question: 'unpublish' | 'same-title', opener: HTMLEl
       question === 'unpublish'
         ? {id: 'ok', label: 'OK', value: true, primary: true, icon: 'ok'}
         : {id: 'add', label: 'Legg til', value: true, primary: true, icon: 'legg-til'},
+    ],
+    false,
+    opener,
+  );
+/**
+ * #202: spørsmålet i Kopier til sangbok om en sang med samme tittel i den nye sangboken, med Avbryt først.
+ * Svarer om kopieringen skal fortsette.
+ */
+export const confirmCopy = (opener: HTMLElement) =>
+  askQuestion(
+    'Kopier til sangbok',
+    'En sang med samme navn ligger allerede i den nye sangboken.',
+    [
+      {id: 'cancel', label: 'Avbryt', value: false, icon: 'avbryt'},
+      {id: 'add', label: 'Legg til', value: true, primary: true, icon: 'legg-til'},
     ],
     false,
     opener,
