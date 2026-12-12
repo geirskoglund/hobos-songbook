@@ -8,8 +8,9 @@ const clickLength = 30;
 /**
  * Falsk klokke og falsk lydkilde. Lydkildens tid står stille de første `lag` ms, som når lyden kommer
  * sent i gang. Et klikk er hørt når det er spilt ferdig; stilnes det mens det spilles, er det kuttet.
+ * Med `dead` står lydkildens tid stille for godt, og med `mute` blir klikkene aldri spilt ferdig.
  */
-function fake({lag = 0} = {}) {
+function fake({lag = 0, dead = false, mute = false} = {}) {
   let now = 1000,
     next = 1;
   const timers = new Map(),
@@ -17,7 +18,7 @@ function fake({lag = 0} = {}) {
     changes = [];
   let silenced = 0,
     cut = 0;
-  const audio = () => Math.max(1000, now - lag);
+  const audio = () => (dead ? 1000 : Math.max(1000, now - lag));
   const later = (run, ms) => {
     const id = next++;
     timers.set(id, {at: now + ms, run});
@@ -27,6 +28,10 @@ function fake({lag = 0} = {}) {
     now: audio,
     play(at, ended) {
       const click = {at, done: false};
+      if (dead || mute) {
+        clicks.push(click);
+        return;
+      }
       click.timer = later(
         () => {
           click.done = true;
@@ -48,7 +53,11 @@ function fake({lag = 0} = {}) {
       }
     },
   };
-  const metronome = createMetronome({sound, changed: playing => changes.push(playing)});
+  const wait = (run, ms) => {
+    const id = later(run, ms);
+    return () => timers.delete(id);
+  };
+  const metronome = createMetronome({sound, changed: playing => changes.push(playing), wait});
   return {
     metronome,
     clicks,
@@ -180,4 +189,39 @@ test('play again starts a new run of 16 clicks', () => {
   t.advance(60000);
   assert.equal(t.clicks.length, 2 + 16);
   assert.equal(t.metronome.playing(), false);
+});
+
+test('when the sound stands still, as after the phone has closed it, play returns after the time the 16 clicks take', () => {
+  const t = fake({dead: true});
+  t.metronome.start('a', 120);
+  t.advance(15 * 500 + 10);
+  assert.equal(t.metronome.playing(), true);
+  t.advance(1000);
+  assert.equal(t.metronome.playing(), false);
+  assert.deepEqual(t.changes, [true, false]);
+  t.advance(60000);
+  assert.deepEqual(t.changes, [true, false]);
+});
+
+test('when the clicks are never played to the end, play returns after the time the 16 clicks take', () => {
+  const t = fake({mute: true});
+  t.metronome.start('a', 120);
+  t.advance(15 * 500 + 10);
+  assert.equal(t.metronome.playing(), true);
+  t.advance(1000);
+  assert.equal(t.metronome.playing(), false);
+  assert.deepEqual(t.changes, [true, false]);
+});
+
+test('a stopped run that never finished does not stop the next run', () => {
+  const t = fake({mute: true});
+  t.metronome.start('a', 120);
+  t.advance(4000);
+  t.metronome.stop();
+  t.metronome.start('a', 120);
+  t.advance(15 * 500 + 10);
+  assert.equal(t.metronome.playing(), true);
+  t.advance(1000);
+  assert.equal(t.metronome.playing(), false);
+  assert.deepEqual(t.changes, [true, false, true, false]);
 });
