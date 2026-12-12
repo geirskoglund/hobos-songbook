@@ -1,0 +1,114 @@
+<!doctype html>
+<!-- Den felles kilden for app-ikonene. scripts/generate-icons.mjs tegner PNG-filene herfra.
+     data-channel velger utgave; testutgaven får TEST-klistremerket. data-safe krymper innholdet
+     så det tåler at Android klipper ikonet til en sirkel (maskable). -->
+<html lang="nb" data-channel="production">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: Fredoka;
+        font-weight: 600;
+        src: url('./fredoka-latin-600-normal.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: Fredoka;
+        font-weight: 700;
+        src: url('./fredoka-latin-700-normal.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: Inter;
+        font-weight: 800;
+        src: url('./inter-latin-800-normal.woff2') format('woff2');
+      }
+      html,
+      body {
+        margin: 0;
+        width: 168px;
+        height: 168px;
+        overflow: hidden;
+        background: #eab53c;
+      }
+      .icon {
+        position: relative;
+        width: 168px;
+        height: 168px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #2a2421;
+        font-family: Fredoka, sans-serif;
+      }
+      .content {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+      [data-safe] .content {
+        transform: scale(var(--safe-scale));
+      }
+      .wordmark {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      [data-channel='test'] .wordmark {
+        transform: translateY(5px) scale(0.92);
+      }
+      .hobos {
+        font-weight: 700;
+        font-size: 43px;
+        line-height: 1;
+        letter-spacing: -1.4px;
+        display: flex;
+        align-items: baseline;
+      }
+      .hobos .s {
+        font-size: 24px;
+        line-height: 1;
+        margin-left: 1px;
+      }
+      .songbook {
+        font-weight: 600;
+        font-size: 22px;
+        letter-spacing: 0.5px;
+        margin-top: 1px;
+      }
+      .sticker {
+        position: absolute;
+        left: 93px;
+        top: 50px;
+        transform: rotate(20deg);
+        background: #b8432f;
+        color: #ffffff;
+        font-family: Inter, sans-serif;
+        font-weight: 800;
+        font-size: 13px;
+        letter-spacing: 1.5px;
+        line-height: 1;
+        padding: 4px 8px;
+        border: 2px solid #ffffff;
+        border-radius: 5px;
+        box-shadow: 1px 2px 3px rgba(0, 0, 0, 0.35);
+      }
+      [data-channel='production'] .sticker {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="icon">
+      <div class="content">
+        <div class="wordmark">
+          <div class="hobos"><span>hobo</span><span class="s">s</span></div>
+          <div class="songbook">songbook</div>
+        </div>
+        <div class="sticker">TEST</div>
+      </div>
+    </div>
+  </body>
+</html>
