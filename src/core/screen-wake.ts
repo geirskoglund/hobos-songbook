@@ -9,23 +9,18 @@ export interface ScreenWakeApi {
 export interface ScreenWakeState {
   enabled: boolean;
   visible: boolean;
-  page: string;
 }
 
-/** Sangflaten, setlistens detaljside og sidene som åpnes fra den. Setlisteoversikten er ikke med. */
-const awakePages = ['reader', 'setlist', 'setlist-entry'];
-
 /**
- * Holder skjermen våken mens en sang eller setliste er åpen og valget er på. Appen ber bare når
- * behovet oppstår (åpning, retur, appen synlig igjen, valget slått på), aldri mer enn én gang om
- * gangen. Avslag og manglende støtte er stille.
+ * Holder skjermen våken mens appen er åpen og synlig og valget er på. Appen ber bare når behovet
+ * oppstår (oppstart, appen synlig igjen, valget slått på), aldri mer enn én gang om gangen. Avslag og manglende støtte er stille.
  */
 export function screenWake(api: ScreenWakeApi | undefined) {
-  const state: ScreenWakeState = {enabled: true, visible: true, page: ''};
+  const state: ScreenWakeState = {enabled: true, visible: true};
   let held: ScreenLock | undefined,
     pending = false,
     wanted = false;
-  const want = () => Boolean(api) && state.enabled && state.visible && awakePages.includes(state.page);
+  const want = () => Boolean(api) && state.enabled && state.visible;
   const quietly = (lock: ScreenLock) => void lock.release().catch(() => {});
   function request() {
     let call: Promise<ScreenLock>;

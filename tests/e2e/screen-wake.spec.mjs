@@ -18,7 +18,7 @@ test('uten støtte er bryteren deaktivert og av, med «Støttes ikke av enheten.
   await expect(page.getByText('Støttes ikke av enheten.', {exact: true})).toBeVisible();
 });
 
-test('med støtte holdes skjermen våken i sangvisning og slippes på Sanger', async ({page}) => {
+test('med støtte holdes skjermen våken i hele appen', async ({page}) => {
   await page.addInitScript(() => {
     window.wakeLocks = 0;
     Object.defineProperty(Navigator.prototype, 'wakeLock', {
@@ -42,8 +42,11 @@ test('med støtte holdes skjermen våken i sangvisning og slippes på Sanger', a
   await expect(toggle).toBeEnabled();
   await expect(toggle).toBeChecked();
   await expect(page.getByText('Støttes ikke av enheten.', {exact: true})).toHaveCount(0);
-  await importAndOpenSong(page, 'våken.cho', '{t: Våken}\n[C]Hei');
   await expect.poll(() => page.evaluate(() => window.wakeLocks)).toBe(1);
+  await importAndOpenSong(page, 'våken.cho', '{t: Våken}\n[C]Hei');
   await goSongs(page);
+  await expect.poll(() => page.evaluate(() => window.wakeLocks)).toBe(1);
+  await openSettings(page);
+  await toggle.setChecked(false);
   await expect.poll(() => page.evaluate(() => window.wakeLocks)).toBe(0);
 });

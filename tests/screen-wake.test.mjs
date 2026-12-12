@@ -78,50 +78,20 @@ test('valget lagres og huskes som personlig innstilling i samme miljø', () => {
   assert.equal(readPreferences('hobos-songbook-production').keepAwake, true);
 });
 
-test('en åpen sang holder skjermen våken, og andre skjermer slipper den', async () => {
+test('skjermen holdes våken mens appen er åpen og synlig, uansett skjerm', async () => {
   const fake = fakeWakeLock(),
     wake = screenWake(fake.api);
-  await awake(fake, wake, {enabled: true, visible: true, page: 'library'});
-  assert.equal(fake.requests.length, 0);
-  await awake(fake, wake, {page: 'reader'});
+  await awake(fake, wake, {enabled: true, visible: true});
   assert.equal(fake.held.length, 1);
-  for (const page of ['library', 'setlists', 'sync', 'songbooks', 'publication', 'settings', 'files']) {
-    await awake(fake, wake, {page: 'reader'});
-    assert.equal(fake.held.length, 1, page);
-    await awake(fake, wake, {page});
-    assert.equal(fake.held.length, 0, page);
-  }
+  for (let i = 0; i < 3; i++) await awake(fake, wake, {});
+  assert.equal(fake.requests.length, 1, 'Nye oppdateringer uten endring ber ikke på nytt.');
+  assert.equal(fake.held.length, 1);
 });
 
-test('setlistens detaljside og sidene som åpnes fra den holder skjermen våken uten opphold', async () => {
+test('av og på virker med en gang', async () => {
   const fake = fakeWakeLock(),
     wake = screenWake(fake.api);
-  await awake(fake, wake, {enabled: true, visible: true, page: 'setlist'});
-  assert.equal(fake.held.length, 1);
-  for (const page of ['reader', 'setlist-entry', 'reader', 'setlist']) {
-    await awake(fake, wake, {page});
-    assert.equal(fake.held.length, 1);
-  }
-  assert.equal(fake.requests.length, 1, 'Bytte mellom sidene ber ikke på nytt.');
-  await awake(fake, wake, {page: 'setlists'});
-  assert.equal(fake.held.length, 0);
-});
-
-test('Innstillinger åpnet midlertidig fra en sang slipper skjermen, og retur ber om den igjen', async () => {
-  const fake = fakeWakeLock(),
-    wake = screenWake(fake.api);
-  await awake(fake, wake, {enabled: true, visible: true, page: 'reader'});
-  await awake(fake, wake, {page: 'settings'});
-  assert.equal(fake.held.length, 0);
-  await awake(fake, wake, {page: 'reader'});
-  assert.equal(fake.held.length, 1);
-  assert.equal(fake.requests.length, 2);
-});
-
-test('av og på virker med en gang mens sangen er åpen', async () => {
-  const fake = fakeWakeLock(),
-    wake = screenWake(fake.api);
-  await awake(fake, wake, {enabled: false, visible: true, page: 'reader'});
+  await awake(fake, wake, {enabled: false, visible: true});
   assert.equal(fake.requests.length, 0);
   await awake(fake, wake, {enabled: true});
   assert.equal(fake.held.length, 1);
@@ -134,7 +104,7 @@ test('av og på virker med en gang mens sangen er åpen', async () => {
 test('når enheten slipper skjermen og appen blir synlig igjen, ber appen på nytt', async () => {
   const fake = fakeWakeLock(),
     wake = screenWake(fake.api);
-  await awake(fake, wake, {enabled: true, visible: true, page: 'reader'});
+  await awake(fake, wake, {enabled: true, visible: true});
   await fake.held[0].release();
   await awake(fake, wake, {visible: false});
   assert.equal(fake.requests.length, 1);
@@ -143,48 +113,48 @@ test('når enheten slipper skjermen og appen blir synlig igjen, ber appen på ny
   assert.equal(fake.held.length, 1);
 });
 
-test('avslag gir ingen feil, og appen prøver igjen neste gang sangen åpnes', async () => {
+test('avslag gir ingen feil, og appen prøver igjen neste gang den blir synlig', async () => {
   const fake = fakeWakeLock(),
     wake = screenWake(fake.api);
-  wake.update({enabled: true, visible: true, page: 'reader'});
+  wake.update({enabled: true, visible: true});
   fake.last().answered = true;
   fake.last().deny();
   await settle();
   assert.equal(fake.held.length, 0);
-  wake.update({page: 'reader'});
-  assert.equal(fake.requests.length, 1, 'Ingen ny forespørsel før sangen åpnes på nytt.');
-  await awake(fake, wake, {page: 'library'});
-  await awake(fake, wake, {page: 'reader'});
+  wake.update({});
+  assert.equal(fake.requests.length, 1, 'Ingen ny forespørsel før appen blir synlig igjen.');
+  await awake(fake, wake, {visible: false});
+  await awake(fake, wake, {visible: true});
   assert.equal(fake.requests.length, 2);
   assert.equal(fake.held.length, 1);
 });
 
-test('raske skjermbytter gir aldri mer enn én forespørsel om gangen', async () => {
+test('raske bytter gir aldri mer enn én forespørsel om gangen', async () => {
   const fake = fakeWakeLock(),
     wake = screenWake(fake.api);
-  wake.update({enabled: true, visible: true, page: 'reader'});
-  wake.update({page: 'library'});
-  wake.update({page: 'reader'});
-  wake.update({page: 'settings'});
-  wake.update({page: 'setlist'});
+  wake.update({enabled: true, visible: true});
+  wake.update({visible: false});
+  wake.update({visible: true});
+  wake.update({enabled: false});
+  wake.update({enabled: true});
   assert.equal(fake.requests.length, 1);
   fake.last().grant();
   await settle();
   assert.equal(fake.held.length, 1);
-  wake.update({page: 'library'});
-  wake.update({page: 'reader'});
+  wake.update({visible: false});
+  wake.update({visible: true});
   await settle();
-  wake.update({page: 'library'});
+  wake.update({visible: false});
   await settle();
   for (const request of fake.requests.slice(1)) request.grant();
   await settle();
-  assert.equal(fake.held.length, 0, 'Svar som kommer etter at sangen er lukket, slippes.');
+  assert.equal(fake.held.length, 0, 'Svar som kommer etter at appen er skjult, slippes.');
 });
 
 test('uten støtte gjør skjermvåkenheten ingenting og kaster ingen feil', () => {
   const wake = screenWake(undefined);
   assert.equal(wake.supported, false);
-  assert.doesNotThrow(() => wake.update({enabled: true, visible: true, page: 'reader'}));
+  assert.doesNotThrow(() => wake.update({enabled: true, visible: true}));
 });
 
 test('uten støtte er bryteren deaktivert og av, og det lagrede valget endres ikke', () => {

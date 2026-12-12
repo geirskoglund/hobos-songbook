@@ -1,6 +1,5 @@
 import {rangeControl, switchControl} from './controls.ts';
 import {byId} from './dom.ts';
-import {currentPage} from './layout.ts';
 import {applyPreferences} from './preferences.ts';
 import {defaultPreferences, readPreferences, savePreferences} from '../storage/preferences.ts';
 import {keepAwakeSwitch, savedKeepAwake, screenWake} from '../core/screen-wake.ts';
@@ -50,13 +49,9 @@ export function startDisplaySettings() {
   }
   const wakeState = () => ({
     enabled: preferences.keepAwake,
-    page: currentPage(),
     visible: document.visibilityState === 'visible',
   });
   wake.update(wakeState());
-  new MutationObserver(() => wake.update(wakeState())).observe(document.documentElement, {
-    attributeFilter: ['data-page'],
-  });
   document.addEventListener('visibilitychange', () => wake.update(wakeState()));
   function update() {
     preferences = {
