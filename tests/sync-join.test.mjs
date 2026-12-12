@@ -110,15 +110,14 @@ test('different content and personal layers use both existing conflict choices; 
 });
 test('first-coordination copy choice creates exactly one additional song and does not rejoin the chosen copy', async () => {
   const {f} = await joinedFixture({localText: '{t: Lokal}\nNy tekst'});
-  f.data.setlists = [
-    {
-      id: 'list',
-      name: 'Øving',
-      createdAt: 1,
-      songbookId: 'local-book',
-      items: [{id: 'item', type: 'song', songId: 'local-song', title: '', key: null}],
-    },
-  ];
+  const setlist = {
+    id: 'list',
+    name: 'Øving',
+    createdAt: 1,
+    songbookId: 'local-book',
+    items: [{id: 'item', type: 'song', songId: 'local-song', title: '', key: null}],
+  };
+  f.change(d => (d.setlists = [structuredClone(setlist)]));
   await f.run();
   await f.run(true, {conflict: f.data.state.conflicts[0], choice: 'copy'});
   await f.run();
@@ -129,10 +128,8 @@ test('first-coordination copy choice creates exactly one additional song and doe
   assert.equal(f.data.songs.find(s => s.id === 'local-song').original, original);
   assert.equal(f.data.songs.find(s => s.id !== 'local-song').original, '{t: Lokal}\nNy tekst');
   assert.ok(f.data.songs.every(s => s.songbookId === 'local-book'));
-  assert.deepEqual(
-    f.data.setlists[0].items.map(item => item.songId),
-    ['local-song'],
-  );
+  // The setlist is still there, unchanged, and still points to the original song, not to the copy.
+  assert.deepEqual(f.data.setlists, [setlist]);
 });
 for (const counts of [
   [2, 1],

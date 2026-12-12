@@ -9,18 +9,12 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
     calls = [];
   let fault = null,
     hold = null,
-    lostBatch = false,
-    batchFailure = null,
     lostMove = false,
     nextAsyncMove = null,
     moveFailure = null;
   let latency = 0,
     active = 0,
-    maximum = 0,
-    namespaceAsync = null,
-    lostDelete = false,
-    lostFolders = false;
-  const namespaceJobs = backend?.namespaceJobs ?? new Map();
+    maximum = 0;
   let limitWrites = false,
     activeWrites = 0,
     rateCount = 0;
@@ -360,30 +354,7 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
         const kind = endpoint.endsWith('/delete_batch') ? 'delete' : 'folders',
           items = kind === 'delete' ? args.entries : args.paths;
         if (!items?.length || (kind === 'folders' && args.autorename !== false)) throw Error('Invalid namespace batch');
-        if (namespaceAsync?.kind === kind) {
-          const options = namespaceAsync;
-          namespaceAsync = null;
-          const id = 'namespace-job-' + crypto.randomUUID();
-          namespaceJobs.set(id, {kind, entries: structuredClone(items), checks: options.checks});
-          if (options.loseLaunch) return route.abort('failed');
-          return ok({'.tag': 'async_job_id', async_job_id: id});
-        }
-        const result = namespaceResult({kind, entries: items});
-        if (kind === 'delete' && lostDelete) {
-          lostDelete = false;
-          return route.abort('failed');
-        }
-        if (kind === 'folders' && lostFolders) {
-          lostFolders = false;
-          return route.abort('failed');
-        }
-        return ok(result);
-      }
-      if (endpoint.endsWith('/delete_batch/check') || endpoint.endsWith('/create_folder_batch/check')) {
-        const job = namespaceJobs.get(args.async_job_id);
-        if (!job) return route.fulfill({status: 409, json: {error_summary: 'invalid_async_job_id/'}});
-        if (job.checks-- > 0) return ok({'.tag': 'in_progress'});
-        return ok(namespaceResult(job));
+        return ok(namespaceResult({kind, entries: items}));
       }
       if (endpoint.endsWith('/list_folder')) {
         const current = snapshot(args);
@@ -473,17 +444,6 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
         const results = args.entries.map(({cursor, commit}) => {
           if (commit.autorename !== false || commit.strict_conflict !== true)
             throw Error('Batch must preserve revision guards');
-          if (batchFailure && commit.path === batchFailure.path) {
-            const failure = {
-              '.tag': 'failure',
-              failure:
-                batchFailure.tag === 'path/too_many_write_operations'
-                  ? {'.tag': 'path', path: {'.tag': 'too_many_write_operations'}}
-                  : {'.tag': batchFailure.tag},
-            };
-            if (--batchFailure.remaining <= 0) batchFailure = null;
-            return failure;
-          }
           const bytes = sessions.get(cursor.session_id);
           if (!bytes)
             return {
@@ -501,10 +461,6 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
           sessions.delete(cursor.session_id);
           return {...value, '.tag': 'success'};
         });
-        if (lostBatch) {
-          lostBatch = false;
-          return route.abort('failed');
-        }
         return ok({entries: results});
       }
       if (endpoint.endsWith('/move_batch_v2')) {
@@ -565,7 +521,6 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
     history,
     sessions,
     moveJobs,
-    namespaceJobs,
     cursors,
     calls,
     links,
@@ -612,21 +567,6 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
     unshare(url) {
       foreign.set(url, {error: 'shared_link_not_found/'});
     },
-    loseDeleteReply() {
-      lostDelete = true;
-    },
-    loseFoldersReply() {
-      lostFolders = true;
-    },
-    asyncNamespace(kind, checks = 1, loseLaunch = false) {
-      namespaceAsync = {kind, checks, loseLaunch};
-    },
-    finishNamespaceJobs() {
-      for (const job of namespaceJobs.values()) namespaceResult(job);
-    },
-    loseBatchReply() {
-      lostBatch = true;
-    },
     loseMoveReply() {
       lostMove = true;
     },
@@ -635,9 +575,6 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
     },
     finishMoves() {
       for (const job of moveJobs.values()) moveResult(job);
-    },
-    failBatchEntry(path, tag = 'too_many_write_operations', repeat = 1) {
-      batchFailure = {path, tag, remaining: repeat};
     },
     failMoveEntry(source, repeat) {
       moveFailure = {source, remaining: repeat};
@@ -650,9 +587,6 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
     throttled: () => rateCount,
     limitConcurrentWrites() {
       limitWrites = true;
-    },
-    resetCursors() {
-      cursors.clear();
     },
     rename(from, to) {
       relocate(find(from), to);

@@ -72,6 +72,8 @@ test('review F57: a book folder deleted by hand removes uploaded songs; never-up
     ]);
     assert.equal(f.data.state.pending, true);
     assert.equal(f.entries.has(book.path.toLowerCase()), false, 'the deleted folder is not made again');
+    assert.equal(f.data.state.manifest.books.standard.deleted, true);
+    assert.equal(JSON.parse(f.entries.get('/.app/library.json').text).books.standard.deleted, true);
   }
 });
 

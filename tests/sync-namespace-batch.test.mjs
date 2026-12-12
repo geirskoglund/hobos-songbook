@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {fixture, song} from './sync-fixture.mjs';
 import {RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 async function run(f) {
@@ -537,27 +538,20 @@ test('namespace recovery: observing a later content revision during move cannot 
 
 test('namespace batch: new books, a transfer of 100 songs and the archive of the old folder use only batch routes', async () => {
   const {f, folders, moves} = batchFixture(multiple(100)),
-    singles = [],
-    folder = f.files.folder,
-    move = f.files.move;
-  let batching = 0;
-  const moveBatch = f.files.moveBatch;
-  f.files.moveBatch = async entries => {
-    batching++;
-    try {
-      return await moveBatch(entries);
-    } finally {
-      batching--;
-    }
-  };
-  f.files.folder = async (...args) => {
-    singles.push('folder');
-    return folder(...args);
-  };
-  f.files.move = async (...args) => {
-    if (!batching) singles.push('move');
-    return move(...args);
-  };
+    // Every Dropbox request the engine makes; what the fixture does inside a batch belongs to that batch.
+    requests = [],
+    insideBatch = new AsyncLocalStorage(),
+    batch = ['commitBatch', 'moveBatch', 'createFoldersBatch', 'deleteBatch', 'beginUploadBatch'];
+  const begin = f.files.beginUpload;
+  f.files.beginUploadBatch = texts => Promise.all(texts.map(async text => ({session: await begin(text)})));
+  for (const [name, inner] of Object.entries(f.files))
+    if (typeof inner === 'function')
+      f.files[name] = async (...args) => {
+        if (insideBatch.getStore()) return inner(...args);
+        requests.push(name);
+        return batch.includes(name) ? insideBatch.run(true, () => inner(...args)) : inner(...args);
+      };
+  const singles = () => requests.filter(name => ['folder', 'move', 'deleteFile', 'removeEmpty'].includes(name));
   f.change(d => {
     d.songbooks.push(...Array.from({length: 4}, (_, i) => ({id: 'book-' + i, name: 'Book ' + i})));
   });
@@ -566,12 +560,13 @@ test('namespace batch: new books, a transfer of 100 songs and the archive of the
     folders.some(group => group.length >= 16),
     'four book layouts in one group',
   );
-  assert.deepEqual(singles, []);
+  assert.deepEqual(singles(), []);
   const before = manifest(f),
     personal = structuredClone(f.data.personal);
   await f.files.write('/Songbooks/Standard/Originals/unknown.pdf', 'preserved source', null);
   const start = f.calls.length;
   moves.length = 0;
+  requests.length = 0;
   f.change(d => {
     d.songbooks = d.songbooks.filter(book => book.id !== 'standard');
     for (const s of d.songs) s.songbookId = 'book-0';
@@ -584,7 +579,8 @@ test('namespace batch: new books, a transfer of 100 songs and the archive of the
     moves.map(group => group.length),
     [100, 1],
   );
-  assert.deepEqual(singles, []);
+  assert.deepEqual(singles(), []);
+  assert.ok(requests.length < 30, `${requests.length} Dropbox requests for the transfer`);
   assert.equal(calls.filter(c => c[0] === 'metadata').length, 0);
   assert.equal(calls.filter(c => c[0] === 'deleteBatch' || c[0] === 'deleteFile').length, 0);
   assert.equal(after.books.standard.archive.done, true);

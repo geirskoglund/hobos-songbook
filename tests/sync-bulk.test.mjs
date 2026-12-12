@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {fixture, song} from './sync-fixture.mjs';
 import {SyncFailure, failureCodes, RetrySync} from '../src/core/failure.ts';
 import {maxFileBytes} from '../src/core/limits.ts';
@@ -99,8 +100,9 @@ test('bulk: hundreds of songs use bounded batch commits and sidecars reference c
 test('bulk: a first upload of 205 songs sends one Dropbox write at a time, with bounded commits and move batches', async () => {
   const f = bulkFixture(205),
     moves = [];
+  // Only calls the fixture makes from inside a batch belong to that batch; any other call is its own write.
+  const insideBatch = new AsyncLocalStorage();
   let active = 0,
-    batches = 0,
     overlap = 0;
   for (const name of [
     'write',
@@ -114,20 +116,16 @@ test('bulk: a first upload of 205 songs sends one Dropbox write at a time, with 
     'removeEmpty',
   ]) {
     const inner = f.files[name],
-      batch = ['commitBatch', 'moveBatch', 'createFoldersBatch', 'deleteBatch'].includes(name),
-      // The fixture performs the entries of a batch through its single-file methods.
-      nested = () => batches > 0 && ['write', 'move', 'folder', 'deleteFile', 'removeEmpty'].includes(name);
+      batch = ['commitBatch', 'moveBatch', 'createFoldersBatch', 'deleteBatch'].includes(name);
     f.files[name] = async (...args) => {
+      if (insideBatch.getStore()) return inner(...args);
       if (name === 'moveBatch') moves.push(args[0].length);
-      const inside = nested();
-      if (!inside && ++active > 1) overlap++;
-      if (batch) batches++;
+      if (++active > 1) overlap++;
       try {
         await new Promise(resolve => setImmediate(resolve));
-        return await inner(...args);
+        return await (batch ? insideBatch.run(true, () => inner(...args)) : inner(...args));
       } finally {
-        if (batch) batches--;
-        if (!inside) active--;
+        active--;
       }
     };
   }
