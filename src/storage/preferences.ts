@@ -4,8 +4,15 @@ export interface Preferences {
   fontSize: number;
   showDynamics: boolean;
   showGrids: boolean;
+  keepAwake: boolean;
 }
-export const defaultPreferences: Preferences = {theme: 'dark', fontSize: 22, showDynamics: true, showGrids: true};
+export const defaultPreferences: Preferences = {
+  theme: 'dark',
+  fontSize: 22,
+  showDynamics: true,
+  showGrids: true,
+  keepAwake: true,
+};
 export function readPreferences(namespace: string): Preferences {
   const raw = localSettings(namespace, localStorage).get('display');
   if (!raw) return {...defaultPreferences};
@@ -14,6 +21,7 @@ export function readPreferences(namespace: string): Preferences {
     theme: 'dark',
     showDynamics: value.showDynamics !== false,
     showGrids: value.showGrids !== false,
+    keepAwake: value.keepAwake !== false,
     fontSize: Number.isInteger(value.fontSize) && value.fontSize >= 16 && value.fontSize <= 36 ? value.fontSize : 22,
   };
 }

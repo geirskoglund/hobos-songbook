@@ -16,7 +16,7 @@ Opprinnelig grunnlag er den daterte spesifikasjonen 5. november 2026 i [issue #1
 - **[B]** Offline-first PWA på statisk GitHub Pages, uten egen backend eller skydatabase. Appen skal kunne installeres og kjøre standalone der plattformen støtter det. Ingen separat fullskjerm-/skjul-nettleser-kontroll i v1; nettleserens UI-begrensninger gjelder ved vanlig nettleserbruk.
 - **[B]** Manuell scrolling, ikke autoscroll. Nødvendig fremføringsinformasjon er synlig uten å åpne notater/menyer.
 - **[B]** Når brukeren tar i bruk en ny appversjon, beholdes aktiv skjerm og posisjon generelt i hele appen, inkludert oversikt, sang og åpen hovedmeny og Innstillinger-side. Oppdateringen skal ikke sende brukeren til førstesiden. Tilstanden gjelder aktuell fane og miljø.
-- **[B]** Sangvisning og setliste holder som standard skjermen våken via støttet nettleserfunksjon. Brukeren kan slå dette av. Manglende plattformstøtte håndteres uten å love at dvale alltid kan hindres.
+- **[B]** Appen holder som standard skjermen våken mens den er åpen, via støttet nettleserfunksjon. Brukeren kan slå dette av. Manglende plattformstøtte håndteres uten å love at dvale alltid kan hindres.
 - **[B]** Skriftstørrelse i sangvisning justeres og huskes som personlig innstilling på tvers av sanger. V1 bruker fast mørkt Organisk-tema uavhengig av OS; lysmodus og temavelger inngår ikke. Eldre lagret lysmodus normaliseres uten å slette andre innstillinger.
 - **[B]** Appen styrer tekst- og kontekstbetjening på alle skjermer, også i skrivefelt. Nettleserens tekst-/lenkemenyer, native verktøytips og valideringsballonger erstattes av appens egne utvalg, feltmenyer, verktøytips og feilvisning. Merk alt, klipp/kopier, innliming, angre og vanlig tekstinnskriving beholdes. Innliming bruker eksisterende utklippstavletilgang eller tastaturet uten ny tilgangsforespørsel. Nettleserens hovedmenyer og nødvendige OS-funksjoner som filvalg/skjermtastatur er utenfor denne kontrollen. Se [DESIGN](DESIGN.md#felles-interaksjonsprinsipp).
 
@@ -257,6 +257,6 @@ Se [CLAUDE.md](../CLAUDE.md) og [TESTING](TESTING.md) for full rolle- og publise
 
 **[Å / DESIGN]** Administrasjon av eksterne kilder, setlistenes innholdseditor/fremføring og konvertering gjenstår å utforme. Fysisk mobil-/nettbrettkontroll av lesbarhet, plassbruk, berøring og navigasjon gjenstår. Se [DESIGN](DESIGN.md#åpne-utformingsoppgaver).
 
-**[TEKNISK]** Administrasjon av eksterne kilder, originaleditorens konvertering, setlisteinnhold, skjermvåkenhet, full formatstøtte, ekstern identitetsmatching og kildesynk, og `.setlist`-transport/publiseringsstatus gjenstår.
+**[TEKNISK]** Administrasjon av eksterne kilder, originaleditorens konvertering, setlisteinnhold, full formatstøtte, ekstern identitetsmatching og kildesynk, og `.setlist`-transport/publiseringsstatus gjenstår.
 
 **[TEST]** Kontroller publisering og leselenker med ekte Dropbox og fysisk enhet etter TESTING. Før v1 må rekursiv lesing fra eksterne delte mapper, fil-/kildeidentitet mellom Dropbox-kontoer, negativ tilgangstest og offline på iPad verifiseres. Se [TESTING](TESTING.md). Produktkravene er i hovedsak avklart; ingen nye serieintervjuer om hypotetiske unntak kreves.

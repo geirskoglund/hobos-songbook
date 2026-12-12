@@ -245,7 +245,7 @@ Dialoger bruker én gjenbrukbar ramme/livssyklus og integrert footer med 1, 2 el
 ## Vedtatte prinsipper for v1
 
 - Fremføring prioriterer lesbarhet og nødvendig informasjon uten å åpne notater/menyer. Manuell scroll, ingen autoscroll. Ingen unødig lys/støy eller preg av gammeldags administrasjon.
-- Fast mørkt Organisk-tema i v1, uavhengig av OS. Personlig skriftstørrelse huskes på tvers av sanger. Wake Lock der støttet, med brukerinnstilling og ærlig håndtering av plattformbegrensninger. Ingen ekstra fullskjermkontroll kreves.
+- Fast mørkt Organisk-tema i v1, uavhengig av OS. Personlig skriftstørrelse huskes på tvers av sanger. Bryteren «Hold skjermen våken» (D05) i Innstillinger holder skjermen våken mens appen er åpen og er på som standard. Mangler enheten støtte, er bryteren deaktivert og av, med «Støttes ikke av enheten.» rett under i feilfargen. Ingen ekstra fullskjermkontroll kreves.
 - Biblioteket er én alfabetisk liste med husket sangbokfilter. Radene viser tittel med metadata som beskrevet for startsiden Sanger. Ingen søk/bokstavgrupper i v1.
 - Personlige notater/markeringer er synlige under spilling, endres i den felles redigeringsmodusen og skrives i énlinjefelt; visningen kan bryte lange notater etter bredden. Selektive gule tekstspenn/hele linjer støttes; ingen ekstra vertikal strek eller frihånd.
 - **Vedtatt retning, tatt i bruk:** notater mot høyre side når plassen tillater det, også i overlegg med halvgjennomsiktig bakgrunn slik at underliggende tekst kan skimtes. Den implementerte betjeningen står under «Sangredigering og personlige tilpasninger». Fysisk lesbarhet og bruk med skjermtastatur gjenstår å verifisere, uten generelt overlappsforbud.
