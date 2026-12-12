@@ -5,7 +5,7 @@ import {placeOverlay} from './layout.ts';
 /** The approved status icons a list row may show, with their spoken names. */
 const rowStatuses = {
   'status-privat': 'Privat',
-  'status-delt': 'Delt',
+  'status-delt': 'Publisert',
   'status-importert': 'Importert',
   'status-slettet': 'Slettet',
   'status-slettet-hos-kilden': 'Slettet hos kilden',

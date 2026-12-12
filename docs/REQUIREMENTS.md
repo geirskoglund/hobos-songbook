@@ -182,7 +182,7 @@ Notater og gulmarkeringer bruker separate koordinatmodeller uten kopier av origi
 - **[B]** Setlister kan opprettes, redigeres og lagres fullt offline. De beholdes lokalt, lastes automatisk opp til privat App folder når nett finnes, og hentes på andre enheter ved Synkroniser (#119 F29).
 - **[B]** En setliste publiseres gjennom sangboken den hører til: publisering flytter setlistefilen fra bokens `Private` til `Shared`, og avpublisering flytter den tilbake, med samme identitet. Brukeren publiserer og avpubliserer setlister fra radmenyen i Setlister, ikke fra Publisering (#128 F01, F02, F17).
 - **[B]** Endringer i en publisert setliste lastes opp til `Shared` etter de samme reglene som for private setlister. Det finnes ingen egen arbeidsversjon og ingen ny publisering for å oppdatere filen (#128 F03).
-- **[B]** Publisering gir ingen varsel om private eller utilgjengelige sanger; appen holder ikke rede på om sangene er tilgjengelige for andre. Publiserte setlister merkes ikke på raden (#128 F04, F05).
+- **[B]** Publisering gir ingen varsel om private eller utilgjengelige sanger; appen holder ikke rede på om sangene er tilgjengelige for andre (#128 F04).
 - **[B]** Duplisering gir ny selvstendig setlisteidentitet og gjenbruker sangreferanser uten å kopiere sanginnhold. Samme sangoppføring tillates bare én gang per setliste. Like titler fra ulike kilder er fortsatt ulike oppføringer.
 
 ### Innhold i setlistefilen

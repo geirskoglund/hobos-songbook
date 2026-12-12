@@ -48,3 +48,15 @@ export function songDetails(
   if (tempo) details.push(tempoText(tempo));
   return details;
 }
+
+/**
+ * #196: statusikonet på raden i Sanger og Setlister. Importert innhold er alltid merket. Eget innhold
+ * er merket publisert når det ligger i Shared; `published` er bare sann med Dropbox-tilkobling.
+ */
+export function rowStatuses(
+  item: {origin?: {kind: string}},
+  published: boolean,
+): ('status-importert' | 'status-delt')[] {
+  if (item.origin?.kind === 'external') return ['status-importert'];
+  return published ? ['status-delt'] : [];
+}
