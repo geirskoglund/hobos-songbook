@@ -14,6 +14,9 @@ import {
 } from './song-helpers.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 const url = '/hobos-songbook/test/';
+// The tests in this file are independent (own browser context, server reset before each test),
+// so they are spread over all workers instead of running one after another on one.
+test.describe.configure({mode: 'parallel'});
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
 });

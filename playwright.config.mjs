@@ -12,7 +12,7 @@ if (!executablePath)
 export default defineConfig({
   testDir: './tests/e2e',
   // Files run in parallel, each worker against its own server port (tests/e2e/fixtures.mjs sets baseURL).
-  // Tests within a file still run in order.
+  // Tests within a file still run in order, unless the file sets test.describe.configure({mode: 'parallel'}).
   workers: 4,
   fullyParallel: false,
   timeout: 60000,
