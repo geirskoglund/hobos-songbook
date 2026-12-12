@@ -10,7 +10,7 @@ import {
   type SetlistItem,
 } from '../domain/setlist.ts';
 import {rememberDeleted, trackLocal} from './journal.ts';
-import {importedSong} from '../domain/song.ts';
+import {copySong, importedSong} from '../domain/song.ts';
 import {readOnlyImport} from '../domain/edit-session.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
 import {transferPlan, type TransferFiles, type TransferNames, type TransferPlan} from '../domain/transfer.ts';
@@ -89,6 +89,8 @@ interface FileWrite<T> {
   songbookId?: string;
   /** Alle elementene i lageret leses også, og gis som `all`. */
   all?: boolean;
+  /** Lagene til elementet `from` leses også, og gis som `from` (#202: sangen som kopieres). */
+  from?: string;
   /**
    * Svarer elementet som lagres, null når elementet slettes, eller undefined når det står urørt.
    * `refuse` stopper hele skrivingen med feilen; `put` skriver et lag som hører til elementet.
@@ -99,6 +101,7 @@ interface FileWrite<T> {
       refuse(reason: string | Error): never;
       all: T[];
       layers: Record<string, unknown>;
+      from: Record<string, unknown>;
       put(layer: string, value: unknown): void;
       /**
        * Den lagrede filen er en annen enn `baseline`, den skjermbildet startet fra, eller finnes ikke:
@@ -337,7 +340,11 @@ export function songStorage(namespace: string) {
         const items = id === null || write.all ? read(store.getAll()) : undefined,
           current = id === null ? undefined : read(store.get(id)),
           book = write.songbookId === undefined ? undefined : read(tx.objectStore('songbooks').get(write.songbookId)),
-          stored = id === null ? [] : layers.map(layer => [layer, read(tx.objectStore(layer).get(id))] as const);
+          stored = id === null ? [] : layers.map(layer => [layer, read(tx.objectStore(layer).get(id))] as const),
+          from =
+            write.from === undefined
+              ? []
+              : layers.map(layer => [layer, read(tx.objectStore(layer).get(write.from!))] as const);
         let done = 0;
         const ready = () => {
           if (++done !== reads.length) return;
@@ -349,6 +356,7 @@ export function songStorage(namespace: string) {
               refuse,
               all: (items?.result ?? []) as T[],
               layers: Object.fromEntries(stored.map(([layer, request]) => [layer, request.result])),
+              from: Object.fromEntries(from.map(([layer, request]) => [layer, request.result])),
               put: (layer: string, value: unknown) => void puts.push([layer, value]),
               replaced: (baseline: T) => !current?.result || content(current.result as T) !== content(baseline),
             };
@@ -767,6 +775,40 @@ export function songStorage(namespace: string) {
         },
       });
       return saved!;
+    },
+    /**
+     * #202: Kopier til sangbok. Kopien `copyId` er en ny sang i sangboken `targetId`, lagret med et identisk
+     * personlig lag gjennom den felles lagringen, som en ny sang; synken laster den opp til Private.
+     * Kontrollen av sanger med samme tittel (`plan`) gjøres på nytt i transaksjonen.
+     */
+    async copySong(
+      id: string,
+      copyId: string,
+      targetId: string,
+      plan: TransferPlan,
+    ): Promise<{song: Song; personal?: SongPersonal}> {
+      let personal: SongPersonal | undefined;
+      const [saved] = await writeFile<Song>('songs', copyId, {
+        problem: 'Kunne ikke kopiere sangen. Prøv igjen.',
+        songbookId: targetId,
+        all: true,
+        from: id,
+        next(current, {refuse, all, from, put}) {
+          const song = all.find(item => item.id === id);
+          if (current) refuse('Kunne ikke kopiere sangen. Prøv igjen.');
+          if (!song) refuse('Sangen finnes ikke lenger. Åpne sanglisten på nytt.');
+          if (song!.songbookId === targetId || song!.songbookId !== plan.sourceId)
+            refuse('Sangen kan ikke kopieres til denne sangboken.');
+          if (transferPlan({songs: all}, plan.sourceId, targetId, {}, {songId: id}).signature !== plan.signature)
+            refuse('Sanglisten er endret. Kontroller kopieringen og prøv igjen.');
+          const stored = from.personal as SongPersonal | undefined;
+          const copy = copySong(song!, stored && cleanPersonal(stored), copyId, targetId);
+          personal = copy.personal;
+          if (personal) put('personal', personal);
+          return copy.song;
+        },
+      });
+      return {song: saved!, personal};
     },
     /**
      * Sletter en sang med det personlige laget gjennom den felles lagringen, og fører den i

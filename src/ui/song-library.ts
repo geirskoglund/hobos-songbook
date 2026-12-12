@@ -5,7 +5,7 @@ import {rowStatuses, songDetails} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import {importedSong} from '../domain/song.ts';
 import {deleteDialog} from './delete-dialog.ts';
-import {confirmMove} from './dialog.ts';
+import {confirmCopy, confirmMove} from './dialog.ts';
 import type {OpenFiles} from './open-files.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Setlist} from '../domain/setlist.ts';
@@ -48,7 +48,10 @@ export function startSongLibrary(
       cancelled?: () => void,
       exclude?: string,
     ) => void;
-    /** Den felles økten; Slett og Flytt til sangbok endrer sangen i den, som en setliste (#200, #201). */
+    /**
+     * Den felles økten; Slett og Flytt til sangbok endrer sangen i den, og Kopier til sangbok lagrer kopien
+     * i den, som en setliste (#200–#202).
+     */
     files: () => OpenFiles;
   },
 ) {
@@ -131,8 +134,9 @@ export function startSongLibrary(
         details: songDetails(song, listPersonal.get(song.id)),
         choose: () => options.open(song, listReturn(main.id)),
         statuses: rowStatuses(song, options.published(song.id)),
-        // #200, #201: en egen sang har radmeny med Flytt til sangbok og Slett; en importert har ingen.
-        ...(importedSong(song) ? {} : {menu: (opener: HTMLButtonElement) => openMenu(opener, song)}),
+        // #200–#202: en egen sang har radmeny med Flytt til sangbok, Kopier til sangbok og Slett; en
+        // importert har bare Kopier til sangbok.
+        menu: (opener: HTMLButtonElement) => openMenu(opener, song),
       });
       main.id = `song-row-${song.id}`;
       main.dataset.songId = song.id;
@@ -147,12 +151,16 @@ export function startSongLibrary(
     status.classList.toggle('empty-library', !visible.length);
   }
   function openMenu(opener: HTMLButtonElement, song: Song) {
+    const copyItem = {name: 'Kopier til sangbok', icon: 'dupliser', run: () => void copy(opener, song)};
     contextMenu(
       opener,
-      [
-        {name: 'Flytt til sangbok', icon: 'flytt', run: () => void move(opener, song)},
-        {name: 'Slett', icon: 'slett', run: () => remove(opener, song)},
-      ],
+      importedSong(song)
+        ? [copyItem]
+        : [
+            {name: 'Flytt til sangbok', icon: 'flytt', run: () => void move(opener, song)},
+            copyItem,
+            {name: 'Slett', icon: 'slett', run: () => remove(opener, song)},
+          ],
       'below',
     );
   }
@@ -183,6 +191,36 @@ export function startSongLibrary(
     } catch (cause) {
       status.classList.remove('empty-library');
       status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke flytte sangen. Prøv igjen.';
+      status.dataset.error = 'true';
+    }
+  }
+  /**
+   * #202: Kopier til sangbok. En annen sangbok velges i D10, og ligger det en sang med samme tittel der,
+   * spør appen før sangen kopieres. Kopien lagres som en ny sang i den felles økten, som Dupliser for en
+   * setliste, og synken laster den opp til Private som en ny sang.
+   */
+  async function copy(opener: HTMLElement, song: Song) {
+    const target = await new Promise<string | null>(resolve =>
+      options.chooseTarget('Kopier til sangbok', opener, null, resolve, () => resolve(null), song.songbookId),
+    );
+    if (!target) return;
+    try {
+      const plan = await storage.prepareTransfer(song.songbookId, target, undefined, {songId: song.id});
+      if (plan.matches.length && !(await confirmCopy(opener))) return;
+      const id = crypto.randomUUID();
+      const copied = await options.files().edit(id, () => storage.copySong(song.id, id, target, plan));
+      files = {...files, songs: [...files.songs, copied.song]};
+      if (copied.personal) listPersonal.set(id, copied.personal);
+      options.changed({songs: [copied.song]});
+      draw();
+      const menu = document
+        .getElementById(`song-row-${song.id}`)
+        ?.closest('.list-row')
+        ?.querySelector<HTMLElement>('.row-menu');
+      (menu ?? list.querySelector<HTMLElement>('.row-choice') ?? add).focus({preventScroll: true});
+    } catch (cause) {
+      status.classList.remove('empty-library');
+      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke kopiere sangen. Prøv igjen.';
       status.dataset.error = 'true';
     }
   }

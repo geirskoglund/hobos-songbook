@@ -73,7 +73,7 @@ test('#200 1–3, 5, 8: without Dropbox an own song has a row menu with Slett, t
   await expect(page.locator('#song-title')).toBeVisible();
   await goSongs(page);
   await menu.click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Flytt til sangbok', 'Slett']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Flytt til sangbok', 'Kopier til sangbok', 'Slett']);
   await expect(page.getByRole('menuitem').last().locator('.icon path')).toHaveAttribute('d', await iconPath('slett'));
   await expect(page.locator('#library')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -116,7 +116,7 @@ test('#200 1–3, 5, 8: without Dropbox an own song has a row menu with Slett, t
   await expect(page.locator('#setlist-entry-title')).toHaveText('Egen');
 });
 
-test('#200 1, 4, 6: an imported song has no row menu, and a published own song is unpublished by Slett, its file goes to Deleted in its songbook and its personal file goes', async ({
+test('#200 1, 4, 6: an imported song has no Slett, and a published own song is unpublished by Slett, its file goes to Deleted in its songbook and its personal file goes', async ({
   page,
   context,
 }) => {
@@ -136,10 +136,12 @@ test('#200 1, 4, 6: an imported song has no row menu, and a published own song i
   await expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /);
   await expect.poll(() => Boolean(mock.find(`/.app/songs/${song.id}.json`))).toBe(true);
 
-  // 1: the imported song gets no row menu in this part.
+  // 1: the imported song has no Slett (#202: its row menu has only Kopier til sangbok).
   await goSongs(page);
   await expect(page.locator('#song-list .row-title')).toHaveText(['Alfa', 'Egen']);
-  await expect(row(page, 'Alfa').locator('.row-menu')).toHaveCount(0);
+  await row(page, 'Alfa').locator('.row-menu').click();
+  await expect(page.getByRole('menuitem', {name: 'Slett', exact: true})).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(row(page, 'Egen').locator('.row-menu')).toHaveCount(1);
 
   // 4: a published song: the confirmation says it is unpublished.
