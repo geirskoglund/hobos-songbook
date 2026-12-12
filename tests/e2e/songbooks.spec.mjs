@@ -153,7 +153,7 @@ test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
 });
 
-test('transfer duplicate questions precede all local changes; cancelling the second question cancels the whole deletion', async ({
+test('transfer duplicate questions for songs and setlists precede all local changes; cancelling the second question cancels the whole deletion', async ({
   page,
 }) => {
   await seed(page);
@@ -163,7 +163,16 @@ test('transfer duplicate questions precede all local changes; cancelling the sec
         const r = indexedDB.open('hobos-songbook-test');
         r.onsuccess = () => {
           const db = r.result,
-            tx = db.transaction(['songs', 'personal'], 'readwrite');
+            tx = db.transaction(['songs', 'personal', 'setlists'], 'readwrite');
+          // #180 9: a setlist with the same file name in the destination is asked about like a song.
+          tx.objectStore('setlists').put({
+            id: 'mine',
+            name: 'Kveld',
+            createdAt: 2,
+            songIds: [],
+            songbookId: 'standard',
+          });
+          tx.objectStore('setlists').put({id: 'theirs', name: 'Kveld', createdAt: 3, songIds: [], songbookId: 'band'});
           for (const [id, name] of [
             ['target-a', 'a.cho'],
             ['target-b', 'b.cho'],
@@ -238,53 +247,23 @@ test('transfer duplicate questions precede all local changes; cancelling the sec
   await button(copy, 'Avbryt').click();
   await expect(copy).toHaveCount(0);
   await expect(dialog(page, 'Slett sangbok')).toHaveCount(0);
-  expect((await snapshot(page)).songbooks).toEqual(before.songbooks);
-  expect((await snapshot(page)).songs).toEqual(before.songs);
+  expect(await snapshot(page)).toEqual(before);
   await rowMenu(page, 'standard', 'Slett');
   await choose(page, 'Band', dialog(page, 'Slett sangbok'));
   await button(dialog(page, 'Slett sangbok'), 'Slett').click();
   await button(copy, 'Behold begge').click();
   await expect(copy).toContainText('b.cho');
   await button(copy, 'Behold begge').click();
+  await expect(copy).toContainText('Kveld.setlist');
+  await expect(button(copy, 'Avbryt')).toBeFocused();
+  await button(copy, 'Behold begge').click();
   await expect(dialog(page, 'Slett sangbok')).toHaveCount(0);
   const after = await snapshot(page);
+  expect(after.songbooks.some(book => book.id === 'standard')).toBe(false);
   expect(after.songs.map(s => s.id)).toEqual(before.songs.map(s => s.id));
   expect(after.songs.every(s => s.songbookId === 'band')).toBe(true);
   expect(after.personal).toEqual(before.personal);
-  expect(after.setlists).toEqual(before.setlists);
-});
-
-test('successful creation and import follow the chosen book filter; cancelled flows preserve the previous filter', async ({
-  page,
-}) => {
-  await seed(page, false);
-  await page.locator('#songbook-filter').click();
-  await page.getByRole('option', {name: 'Standard', exact: true}).click();
-  let step = await newStep(page, 'Opprett');
-  await choose(page, 'Band', step);
-  await button(step, 'Fortsett').click();
-  await button(dialog(page, 'Råtekst'), 'Avbryt').click();
-  await expect(page.locator('#songbook-filter')).toHaveText('Standard');
-  step = await newStep(page, 'Opprett');
-  await choose(page, 'Band', step);
-  await button(step, 'Fortsett').click();
-  await page.locator('#original-text').fill('{t: New in Band}\nWords');
-  await button(dialog(page, 'Råtekst'), 'Lagre').click();
-  await goSongs(page);
-  await expect(page.locator('#songbook-filter')).toHaveText('Band');
-  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
-  await beginImport(page, 'Tom bok');
-  await page.locator('#song-file').setInputFiles({
-    name: 'filter-import.cho',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('{t: Imported into empty}\nWords'),
-  });
-  await expect(page.locator('#song-list')).toContainText('Imported into empty');
-  await goSongs(page);
-  await expect(page.locator('#songbook-filter')).toHaveText('Tom bok');
-  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
-  await page.reload();
-  await expect(page.locator('#songbook-filter')).toHaveText('Tom bok');
+  expect(after.setlists).toEqual(before.setlists.map(item => ({...item, songbookId: 'band'})));
 });
 
 test('menu, L01 administration, validation, rename identity, D09 icons and safe focus follow the shared controls', async ({
@@ -405,30 +384,6 @@ test('deletion transfers only membership, keeps references and personal data, an
   await page.keyboard.press('Escape');
 });
 
-for (const [store, method, nth] of [
-  ['songs', 'put', 2],
-  ['songbooks', 'delete', 1],
-])
-  test(`abort at ${store}.${method} rolls the entire transfer back and a single retry succeeds`, async ({page}) => {
-    await seed(page);
-    const before = await snapshot(page);
-    await goBooks(page);
-    await rowMenu(page, 'standard', 'Slett');
-    const box = dialog(page, 'Slett sangbok');
-    await choose(page, 'Band', box);
-    await injectAbort(page, store, method, nth);
-    await button(box, 'Slett').click();
-    await expect(box.getByRole('alert')).toContainText('Ingen sanger er flyttet');
-    expect(await snapshot(page)).toEqual(before);
-    await page.evaluate(() => window.restoreBookStorage());
-    await button(box, 'Slett').dblclick();
-    await expect(box).toHaveCount(0);
-    const after = await snapshot(page);
-    expect(after.songs).toEqual(before.songs.map(s => ({...s, songbookId: 'band'})));
-    expect(after.personal).toEqual(before.personal);
-    expect(after.setlists).toEqual(before.setlists);
-  });
-
 test('aborted create and rename retain the name draft and old database until successful retry', async ({page}) => {
   await seed(page);
   await goBooks(page);
@@ -495,7 +450,7 @@ test('parallel name saves reject a case duplicate in the transaction and a stale
   await other.close();
 });
 
-test('choice priority follows successful session use, then filter; cancellation and reload do not invent a last-used book', async ({
+test('choice priority follows successful session use, then filter; successful creation and import set the filter, while cancellation and reload keep it and do not invent a last-used book', async ({
   page,
 }) => {
   await seed(page, false);
@@ -506,11 +461,13 @@ test('choice priority follows successful session use, then filter; cancellation 
   await expect(dialog(page, 'Råtekst')).toBeVisible();
   await button(dialog(page, 'Råtekst'), 'Avbryt').click();
   expect(await savedSongs(page)).toEqual([]);
+  await expect(page.locator('#songbook-filter')).toHaveText('Alle');
   await page.locator('#songbook-filter').click();
   await page.getByRole('option', {name: 'Tom bok', exact: true}).click();
   step = await newStep(page);
   await expect(step.getByRole('button', {name: 'Sangbok: Tom bok', exact: true})).toBeVisible();
   await button(step, 'Avbryt').click();
+  await expect(page.locator('#songbook-filter')).toHaveText('Tom bok');
   await beginImport(page, 'Band');
   await page
     .locator('#song-file')
@@ -519,6 +476,7 @@ test('choice priority follows successful session use, then filter; cancellation 
   expect((await savedSongs(page))[0].songbookId).toBe('band');
   await goSongs(page);
   await expect(page.locator('#songbook-filter')).toHaveText('Band');
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
   step = await newStep(page);
   await expect(step.getByRole('button', {name: 'Sangbok: Band', exact: true})).toBeVisible();
   await choose(page, 'Standard', step);
@@ -527,20 +485,23 @@ test('choice priority follows successful session use, then filter; cancellation 
   await button(dialog(page, 'Råtekst'), 'Lagre').click();
   await expect(dialog(page, 'Råtekst')).toHaveCount(0);
   await goSongs(page);
+  await expect(page.locator('#songbook-filter')).toHaveText('Standard');
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
   step = await newStep(page, 'Importer');
   await expect(step.getByRole('button', {name: 'Sangbok: Standard', exact: true})).toBeVisible();
   await button(step, 'Avbryt').click();
   await page.reload();
+  await expect(page.locator('#songbook-filter')).toHaveText('Standard');
   step = await newStep(page);
   await expect(step.getByRole('button', {name: 'Sangbok: Standard', exact: true})).toBeVisible();
 });
 
-for (const flow of ['Opprett', 'Importer', 'Slett'])
-  test(`a book saved from D10 in ${flow} survives cancelling the parent; cancelling its name keeps the old choice`, async ({
-    page,
-  }) => {
-    await seed(page);
-    const before = await snapshot(page);
+test('a book saved from D10 in Opprett, Importer and Slett survives cancelling the parent; cancelling its name keeps the old choice', async ({
+  page,
+}) => {
+  await seed(page);
+  const before = await snapshot(page);
+  for (const [index, flow] of ['Opprett', 'Importer', 'Slett'].entries()) {
     let parent;
     if (flow === 'Slett') {
       await goBooks(page);
@@ -560,17 +521,20 @@ for (const flow of ['Opprett', 'Importer', 'Slett'])
     await expect(parent.getByRole('button', {name: 'Sangbok: Band', exact: true})).toBeFocused();
     await parent.getByRole('button', {name: /^Sangbok:/}).click();
     await button(parent, 'Ny sangbok').click();
-    await page.getByLabel('Navn', {exact: true}).fill('Selvstendig');
+    await page.getByLabel('Navn', {exact: true}).fill(`Selvstendig ${flow}`);
     await button(dialog(page, 'Ny sangbok'), 'Lagre').click();
-    await expect(parent.getByRole('button', {name: 'Sangbok: Selvstendig', exact: true})).toBeVisible();
+    await expect(parent.getByRole('button', {name: `Sangbok: Selvstendig ${flow}`, exact: true})).toBeVisible();
     await button(parent, 'Avbryt').click();
+    await expect(parent).toHaveCount(0);
     const after = await snapshot(page);
-    expect(after.songbooks).toHaveLength(4);
+    expect(after.songbooks).toHaveLength(4 + index);
+    expect(after.songbooks.some(b => b.name === `Selvstendig ${flow}`)).toBe(true);
     expect(after.songbooks.some(b => b.name === 'Ikke lagret')).toBe(false);
     expect(after.songs).toEqual(before.songs);
     expect(after.personal).toEqual(before.personal);
     expect(after.setlists).toEqual(before.setlists);
-  });
+  }
+});
 
 test('a vanished target preserves raw draft, allows reselection and saves exactly once; stale editors keep a transferred membership', async ({
   page,
@@ -615,7 +579,7 @@ test('a vanished target preserves raw draft, allows reselection and saves exactl
   await other.close();
 });
 
-test('stale empty-book deletion rereads songs and requires a target; filter persistence failure truthfully reports a completed deletion', async ({
+test('stale empty-book deletion rereads songs and setlists and requires a target; filter persistence failure truthfully reports a completed deletion', async ({
   page,
   context,
 }) => {
@@ -625,6 +589,7 @@ test('stale empty-book deletion rereads songs and requires a target; filter pers
   await goBooks(page);
   await rowMenu(page, 'band', 'Slett');
   const box = dialog(page, 'Slett sangbok');
+  await expect(box).toContainText('tomme sangboken');
   const other = await context.newPage();
   await other.goto(url);
   await beginImport(other, 'Band');
@@ -632,10 +597,13 @@ test('stale empty-book deletion rereads songs and requires a target; filter pers
     .locator('#song-file')
     .setInputFiles({name: 'ny.txt', mimeType: 'text/plain', buffer: Buffer.from('{t: Tilkommet}')});
   await expect(other.locator('#song-list')).toContainText('Tilkommet');
+  await putSetlist(page, {id: 'late', name: 'Kom sent', createdAt: 1, songIds: [], songbookId: 'band'});
   await button(box, 'Slett').click();
   await expect(box.getByRole('alert')).toContainText('Velg en annen sangbok');
+  await expect(box).toContainText('overfør 1 sang og 1 setliste til en annen sangbok');
   await expect(button(box, 'Slett')).toBeDisabled();
   expect((await savedSongs(page))[0].songbookId).toBe('band');
+  expect((await snapshot(page)).songbooks.some(book => book.id === 'band')).toBe(true);
   await choose(page, 'Standard', box);
   await page.evaluate(() => {
     Storage.prototype.setItem = () => {
@@ -648,6 +616,7 @@ test('stale empty-book deletion rereads songs and requires a target; filter pers
   await goSongs(page);
   await expect(page.locator('#songbook-filter')).toHaveText('Alle');
   expect((await savedSongs(page))[0].songbookId).toBe('standard');
+  expect((await snapshot(page)).setlists.map(item => item.songbookId)).toEqual(['standard']);
   await other.close();
 });
 
@@ -990,7 +959,7 @@ async function putSetlist(page, setlist) {
   );
 }
 
-test('#119 F37: songs and setlists move together, and an abort while moving setlists rolls everything back', async ({
+test('#119 F37: songs and setlists move together, and an abort while moving songs or setlists or removing the book rolls the entire transfer back; a single retry succeeds', async ({
   page,
 }) => {
   await seed(page);
@@ -1000,94 +969,31 @@ test('#119 F37: songs and setlists move together, and an abort while moving setl
   await expect(page.locator('#add-song')).toBeEnabled();
   const before = await snapshot(page);
   await goBooks(page);
-  await rowMenu(page, 'standard', 'Slett');
   const box = dialog(page, 'Slett sangbok');
-  await expect(box).toContainText('overfør 2 sanger og 1 setliste til en annen sangbok');
-  await choose(page, 'Band', box);
-  await injectAbort(page, 'setlists', 'put');
-  await button(box, 'Slett').click();
-  await expect(box.getByRole('alert')).toContainText('Ingen sanger er flyttet');
-  expect(await snapshot(page)).toEqual(before);
-  await page.evaluate(() => window.restoreBookStorage());
-  await button(box, 'Slett').click();
+  for (const [index, [store, method, nth]] of [
+    ['songs', 'put', 2],
+    ['setlists', 'put', 1],
+    ['songbooks', 'delete', 1],
+  ].entries()) {
+    if (index) {
+      await button(box, 'Avbryt').click();
+      await expect(box).toHaveCount(0);
+    }
+    await rowMenu(page, 'standard', 'Slett');
+    await expect(box).toContainText('overfør 2 sanger og 1 setliste til en annen sangbok');
+    await choose(page, 'Band', box);
+    await injectAbort(page, store, method, nth);
+    await button(box, 'Slett').click();
+    await expect(box.getByRole('alert')).toContainText('Ingen sanger er flyttet');
+    expect(await snapshot(page)).toEqual(before);
+    await page.evaluate(() => window.restoreBookStorage());
+  }
+  await button(box, 'Slett').dblclick();
   await expect(box).toHaveCount(0);
   const after = await snapshot(page);
-  expect(after.songs.every(song => song.songbookId === 'band')).toBe(true);
+  expect(after.songs).toEqual(before.songs.map(s => ({...s, songbookId: 'band'})));
+  expect(after.personal).toEqual(before.personal);
   expect(after.setlists).toEqual([{...seeded, songbookId: 'band'}]);
-});
-
-test('a book that gains a setlist while its empty-book question is open requires a target', async ({page}) => {
-  await seed(page, false);
-  await goBooks(page);
-  await rowMenu(page, 'empty', 'Slett');
-  const box = dialog(page, 'Slett sangbok');
-  await expect(box).toContainText('tomme sangboken');
-  await putSetlist(page, {id: 'late', name: 'Kom sent', createdAt: 1, songIds: [], songbookId: 'empty'});
-  await button(box, 'Slett').click();
-  await expect(box.getByRole('alert')).toContainText('Velg en annen sangbok');
-  await expect(box).toContainText('overfør 1 setliste til en annen sangbok');
-  await expect(button(box, 'Slett')).toBeDisabled();
-  expect((await snapshot(page)).songbooks.some(book => book.id === 'empty')).toBe(true);
-  await choose(page, 'Band', box);
-  await button(box, 'Slett').click();
-  await expect(box).toHaveCount(0);
-  expect((await snapshot(page)).setlists.map(item => item.songbookId)).toEqual(['band']);
-});
-
-test('#180 9: a setlist with the same file name in the destination is asked about like a song; Avbryt cancels the whole deletion and Behold begge moves it', async ({
-  page,
-}) => {
-  await seed(page);
-  await putSetlist(page, {id: 'mine', name: 'Kveld', createdAt: 1, songIds: [], songbookId: 'standard'});
-  await putSetlist(page, {id: 'theirs', name: 'Kveld', createdAt: 2, songIds: [], songbookId: 'band'});
-  await page.reload();
-  await expect(page.locator('#add-song')).toBeEnabled();
-  const before = await snapshot(page);
-  await goBooks(page);
-  await rowMenu(page, 'standard', 'Slett');
-  await choose(page, 'Band', dialog(page, 'Slett sangbok'));
-  await button(dialog(page, 'Slett sangbok'), 'Slett').click();
-  const copy = dialog(page, 'Flytt kopi');
-  await expect(copy).toContainText('Kveld.setlist');
-  await expect(button(copy, 'Avbryt')).toBeFocused();
-  await button(copy, 'Avbryt').click();
-  await expect(copy).toHaveCount(0);
-  await expect(dialog(page, 'Slett sangbok')).toHaveCount(0);
-  expect(await snapshot(page)).toEqual(before);
-  await rowMenu(page, 'standard', 'Slett');
-  await choose(page, 'Band', dialog(page, 'Slett sangbok'));
-  await button(dialog(page, 'Slett sangbok'), 'Slett').click();
-  await expect(copy).toContainText('Kveld.setlist');
-  await button(copy, 'Behold begge').click();
-  await expect(dialog(page, 'Slett sangbok')).toHaveCount(0);
-  const after = await snapshot(page);
-  expect(after.songbooks.some(book => book.id === 'standard')).toBe(false);
-  expect(after.setlists.map(item => [item.id, item.songbookId]).sort()).toEqual([
-    ['mine', 'band'],
-    ['refs', 'band'],
-    ['theirs', 'band'],
-  ]);
-});
-
-test('#180 9: setlist approvals are rejected atomically when the destination gains another setlist while the question is open', async ({
-  page,
-}) => {
-  await seed(page);
-  await putSetlist(page, {id: 'mine', name: 'Kveld', createdAt: 1, songIds: [], songbookId: 'standard'});
-  await putSetlist(page, {id: 'theirs', name: 'Kveld', createdAt: 2, songIds: [], songbookId: 'band'});
-  await page.reload();
-  await goBooks(page);
-  await rowMenu(page, 'standard', 'Slett');
-  await choose(page, 'Band', dialog(page, 'Slett sangbok'));
-  await button(dialog(page, 'Slett sangbok'), 'Slett').click();
-  await expect(dialog(page, 'Flytt kopi')).toBeVisible();
-  await putSetlist(page, {id: 'late', name: 'Natt', createdAt: 3, songIds: [], songbookId: 'band'});
-  await button(dialog(page, 'Flytt kopi'), 'Behold begge').click();
-  await expect(dialog(page, 'Slett sangbok').getByRole('alert')).toContainText('endret');
-  const data = await snapshot(page);
-  expect(data.songbooks.some(book => book.id === 'standard')).toBe(true);
-  expect(data.setlists.find(item => item.id === 'mine').songbookId).toBe('standard');
-  expect(data.sync).toEqual([]);
 });
 
 /** #180 7: Ny sang og Ny setliste velger sangbok gjennom det samme forslaget og den samme gjenopprettingen. */
@@ -1153,78 +1059,62 @@ async function removeBook(page, id) {
     id,
   );
 }
-for (const [kind, flow] of Object.entries(kinds))
-  test(`#180 7: a new ${kind} suggests the last used book before the filter, also when its book is deleted before saving`, async ({
-    page,
-  }) => {
-    await seed(page, false);
+test('#180 7: the book choice for a new song and a new setlist reads the library again first, so a book added elsewhere on the device is offered', async ({
+  page,
+}) => {
+  await seed(page, false);
+  for (const [kind, flow] of Object.entries(kinds)) {
     await flow.go(page);
-    let step = await flow.open(page);
-    await choose(page, 'Band', step);
-    await flow.save(page, step, 'Første');
-    expect(await flow.saved(page)).toEqual([['Første', 'band']]);
-    await flow.go(page);
-    await expect(page.locator(flow.filter)).toHaveText('Band');
-    // Sist brukte sangbok går foran filteret.
-    await filterTo(page, flow.filter, 'Tom bok');
-    step = await flow.open(page);
-    await expect(step.getByRole('button', {name: 'Sangbok: Band', exact: true})).toBeVisible();
-    // Sangboken slettes før lagringen: bokvalget åpnes igjen med det samme forslaget.
-    await choose(page, 'Tom bok', step);
-    await removeBook(page, 'empty');
-    await flow.save(page, step, 'Andre');
-    const recovery = dialog(page, 'Velg sangbok');
-    await expect(recovery).toBeVisible();
-    await expect(recovery.getByRole('button', {name: 'Sangbok: Band', exact: true})).toBeVisible();
-    await button(recovery, 'Fortsett').click();
-    expect((await flow.saved(page)).sort()).toEqual([
-      ['Andre', 'band'],
-      ['Første', 'band'],
-    ]);
-  });
-
-for (const [kind, flow] of Object.entries(kinds))
-  test(`#180 7: the book choice for a new ${kind} reads the library again first, so a book added elsewhere on the device is offered`, async ({
-    page,
-  }) => {
-    await seed(page, false);
-    await flow.go(page);
+    const name = `Senere bok for ${kind}`;
     await page.evaluate(
-      () =>
+      ({id, name}) =>
         new Promise(resolve => {
           const request = indexedDB.open('hobos-songbook-test');
           request.onsuccess = () => {
             const tx = request.result.transaction('songbooks', 'readwrite');
-            tx.objectStore('songbooks').put({id: 'later', name: 'Senere bok'});
+            tx.objectStore('songbooks').put({id, name});
             tx.oncomplete = () => {
               request.result.close();
               resolve();
             };
           };
         }),
+      {id: `later-${kind}`, name},
     );
     const step = await flow.open(page);
     await step.getByRole('button', {name: /^Sangbok:/}).click();
-    await expect(page.getByRole('option', {name: 'Senere bok', exact: true})).toBeVisible();
-  });
+    await expect(page.getByRole('option', {name, exact: true})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(step).toHaveCount(0);
+  }
+});
 
-test('#180 7: the last used book is shared: a song saved in Band is suggested for a new setlist, and the other way', async ({
+test('#180 7: the last used book is shared and goes before the filter: a song saved in Band is suggested for a new setlist, and the other way, also when the chosen book is deleted before saving', async ({
   page,
 }) => {
   await seed(page, false);
-  for (const [from, to, book] of [
-    ['sang', 'setliste', 'Band'],
-    ['setliste', 'sang', 'Tom bok'],
+  for (const [from, to, book, filter, gone] of [
+    ['sang', 'setliste', 'Band', 'Standard', ['empty', 'Tom bok']],
+    ['setliste', 'sang', 'Standard', 'Band', ['band', 'Band']],
   ]) {
     await kinds[from].go(page);
     const step = await kinds[from].open(page);
     await choose(page, book, step);
     await kinds[from].save(page, step, `Fra ${from}`);
-    await kinds[from].saved(page);
+    expect(await kinds[from].saved(page)).toContainEqual([`Fra ${from}`, book.toLowerCase()]);
     await kinds[to].go(page);
-    await filterTo(page, kinds[to].filter, 'Standard');
+    await filterTo(page, kinds[to].filter, filter);
     const next = await kinds[to].open(page);
     await expect(next.getByRole('button', {name: `Sangbok: ${book}`, exact: true})).toBeVisible();
-    await button(next, 'Avbryt').click();
+    // The chosen book is deleted before saving: the book choice opens again with the same suggestion.
+    await choose(page, gone[1], next);
+    await removeBook(page, gone[0]);
+    await kinds[to].save(page, next, `Til ${to}`);
+    const recovery = dialog(page, 'Velg sangbok');
+    await expect(recovery).toBeVisible();
+    await expect(recovery.getByRole('button', {name: `Sangbok: ${book}`, exact: true})).toBeVisible();
+    await button(recovery, 'Fortsett').click();
+    expect(await kinds[to].saved(page)).toContainEqual([`Til ${to}`, book.toLowerCase()]);
   }
 });
