@@ -10,9 +10,10 @@ const clickLength = 0.03,
 
 /**
  * Lydkilden for klikkene. Lyden lages først ved første trykk på play. Lydøkten er «ambient», så
- * enhetens demping og lydløs-bryter gjelder; appen overstyrer dem ikke.
+ * enhetens demping og lydløs-bryter gjelder; appen overstyrer dem ikke. `release` slipper koblingen
+ * til lyden, siden telefonen kan stenge den mens appen er i bakgrunnen; neste play lager en ny.
  */
-function webAudioSound(): ClickSound {
+function webAudioSound(): ClickSound & {release(): void} {
   let context: AudioContext | undefined, click: AudioBuffer | undefined;
   let sources: AudioBufferSourceNode[] = [];
   function ready() {
@@ -52,6 +53,11 @@ function webAudioSound(): ClickSound {
       }
       sources = [];
     },
+    release() {
+      const old = context;
+      context = undefined;
+      void old?.close().catch(() => undefined);
+    },
   };
 }
 
@@ -61,8 +67,9 @@ function webAudioSound(): ClickSound {
  */
 export function createTempoPlayer() {
   let button: {node: HTMLButtonElement; field: HTMLElement; bpm: number} | undefined;
+  const sound = webAudioSound();
   const metronome = createMetronome({
-    sound: webAudioSound(),
+    sound,
     changed: () => reflect(),
   });
   function reflect() {
@@ -73,10 +80,15 @@ export function createTempoPlayer() {
     button.field.replaceChildren(icon(playing ? 'stopp' : 'spill'));
   }
   const stop = () => metronome.stop();
+  // I bakgrunnen kan telefonen stenge lyden uten at appen merker det: appen slipper den selv.
+  const background = () => {
+    stop();
+    sound.release();
+  };
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') stop();
+    if (document.visibilityState === 'hidden') background();
   });
-  addEventListener('pagehide', stop);
+  addEventListener('pagehide', background);
   document.addEventListener('app-layout', () => {
     if (currentPage() !== 'reader') stop();
   });

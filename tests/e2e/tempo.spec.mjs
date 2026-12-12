@@ -581,3 +581,66 @@ test('#216 14: fast taps on Trykk takten do not let the phone zoom', async ({pag
   });
   expect(zoomAllowed).toBe(false);
 });
+
+/** Holder rede på lydkoblingene appen lager, og lar testen stenge dem slik telefonen gjør i bakgrunnen. */
+async function recordAudio(page) {
+  await page.addInitScript(() => {
+    const Original = window.AudioContext;
+    window.__audio = [];
+    window.AudioContext = class extends Original {
+      constructor(...args) {
+        super(...args);
+        window.__audio.push(this);
+      }
+    };
+    // Telefonen stenger koblingen: tiden står stille, og å be den fortsette hjelper ikke.
+    window.__closeAudio = () =>
+      Promise.all(
+        window.__audio.map(context => {
+          context.resume = () => Promise.resolve();
+          return context.state === 'closed' ? undefined : AudioContext.prototype.suspend.call(context);
+        }),
+      );
+  });
+}
+
+test('#227 1: after the app has been in the background, play uses a sound connection that runs', async ({page}) => {
+  await recordAudio(page);
+  await seed(page);
+  const play = page.getByRole('button', {name: 'Spill av tempo, 120 BPM', exact: true}),
+    stop = page.getByRole('button', {name: 'Stopp tempo, 120 BPM', exact: true});
+  await page.locator('#song-list .list-row').filter({hasText: 'Rask'}).locator('.row-choice').click();
+  await play.click();
+  await expect(stop).toBeVisible();
+  await page.evaluate(async () => {
+    Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    await window.__closeAudio();
+    Object.defineProperty(document, 'visibilityState', {value: 'visible', configurable: true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(play).toBeVisible();
+  await play.click();
+  await expect(stop).toBeVisible();
+  const time = () => page.evaluate(() => window.__audio.at(-1).currentTime);
+  const before = await time();
+  await expect.poll(time).toBeGreaterThan(before + 0.2);
+  expect(await page.evaluate(() => window.__audio.at(-1).state)).toBe('running');
+});
+
+test('#227 2: play returns after the 16 clicks also when the sound connection stands still', async ({page}) => {
+  await recordAudio(page);
+  await seed(page);
+  const play = page.getByRole('button', {name: 'Spill av tempo, 120 BPM', exact: true}),
+    stop = page.getByRole('button', {name: 'Stopp tempo, 120 BPM', exact: true});
+  await page.locator('#song-list .list-row').filter({hasText: 'Rask'}).locator('.row-choice').click();
+  await play.click();
+  await stop.click();
+  await page.evaluate(() => window.__closeAudio());
+  await play.click();
+  await expect(stop).toBeVisible();
+  // 16 klikk i 120 BPM tar 7,5 sekunder.
+  await page.waitForTimeout(6500);
+  await expect(stop).toBeVisible();
+  await expect(play).toBeVisible({timeout: 4000});
+});
