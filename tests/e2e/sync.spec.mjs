@@ -9,6 +9,8 @@ import {
   closeSettings,
   savedSongs,
   importListChecked,
+  beginImport,
+  outlastJob,
 } from './song-helpers.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 const url = '/hobos-songbook/test/';
@@ -777,4 +779,111 @@ test('#171 2/19: «Avbryt» in the takeover dialog is followed by a postponed so
   await expect(dialog).toHaveCount(0);
   expect(claims()).toEqual([id]);
   await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
+});
+
+/**
+ * #264: a run that stops while this device holds the lock and waits for a job at Dropbox. The new song's
+ * placement is a job Dropbox does not finish; the run asks about it for about two minutes (#263) and stops.
+ */
+const waitingText = 'Synkroniserer… Venter på Dropbox';
+async function waitingForDropbox(page, context) {
+  const mock = await dropboxMock(context);
+  await page.clock.install();
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await synchronize(page);
+  await expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /);
+  const before = await page.locator('#sync-status').textContent();
+  mock.asyncMove(1_000_000);
+  await beginImport(page);
+  await page
+    .locator('#song-file')
+    .setInputFiles({name: 'en.cho', mimeType: '', buffer: Buffer.from('{t: Første}\nOrd')});
+  await expect.poll(async () => (await savedSongs(page)).length).toBe(1);
+  await syncPage(page);
+  const status = page.locator('#sync-status');
+  await outlastJob(page, async () => (await status.textContent()) === waitingText);
+  const lock = () => JSON.parse(mock.find('/.app/mutation.json').text);
+  expect(lock().owner).not.toBe(null);
+  const library = () => JSON.parse(mock.find('/.app/library.json').text);
+  expect(Object.keys(library().songs)).toHaveLength(0);
+  return {mock, before, lock, library};
+}
+const finishJobs = mock => {
+  for (const job of mock.moveJobs.values()) job.checks = 0;
+};
+
+test('#264: a device that waits for a job at Dropbox shows «Synkroniserer… Venter på Dropbox» with the spinner, runs again after about a minute, and no other run is started by the timer', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(240_000);
+  const {mock, before, lock, library} = await waitingForDropbox(page, context);
+  const status = page.locator('#sync-status'),
+    button = page.locator('#dropbox-sync');
+  await expect(button).toHaveAttribute('data-syncing', '');
+  // Nothing is asked of Dropbox until about a minute has passed.
+  let calls = mock.calls.length;
+  await page.clock.runFor(50_000);
+  expect(mock.calls.length).toBe(calls);
+  await expect(status).toHaveText(waitingText);
+  // Still not finished at Dropbox: the device asks again after about a minute and goes on waiting.
+  await page.clock.runFor(15_000);
+  await expect.poll(() => mock.calls.length).toBeGreaterThan(calls);
+  await outlastJob(
+    page,
+    async () =>
+      (await status.textContent()) === waitingText &&
+      !(await page.evaluate(() => document.querySelector('#header-sync').parentElement.hasAttribute('data-syncing'))),
+  );
+  await expect(button).toHaveAttribute('data-syncing', '');
+  // Dropbox finishes the job: the next run about a minute later completes the work.
+  finishJobs(mock);
+  calls = mock.calls.length;
+  await outlastJob(page, async () => (await status.textContent()) === before);
+  expect(mock.calls.length).toBeGreaterThan(calls);
+  await expect(button).not.toHaveAttribute('data-syncing', /.*/);
+  expect(Object.keys(library().songs)).toHaveLength(1);
+  expect(lock().owner).toBe(null);
+  // No other run is started by a timer.
+  calls = mock.calls.length;
+  await page.clock.runFor(5 * 60_000);
+  expect(mock.calls.length).toBe(calls);
+  await expect(status).toHaveText(before);
+});
+
+test('#264: a device that waits for a job at Dropbox runs again when the app becomes visible', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(240_000);
+  const {mock, before, lock, library} = await waitingForDropbox(page, context);
+  finishJobs(mock);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true});
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', {value: 'visible', configurable: true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(page.locator('#sync-status')).toHaveText(before);
+  expect(Object.keys(library().songs)).toHaveLength(1);
+  expect(lock().owner).toBe(null);
+});
+
+test('#264: without network the waiting status stays until the network is back and the work is finished', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(240_000);
+  const {mock, before, lock, library} = await waitingForDropbox(page, context);
+  const status = page.locator('#sync-status');
+  await context.setOffline(true);
+  finishJobs(mock);
+  await page.clock.runFor(3 * 60_000);
+  await expect(status).toHaveText(waitingText);
+  expect(Object.keys(library().songs)).toHaveLength(0);
+  await context.setOffline(false);
+  await expect(status).toHaveText(before);
+  expect(Object.keys(library().songs)).toHaveLength(1);
+  expect(lock().owner).toBe(null);
 });

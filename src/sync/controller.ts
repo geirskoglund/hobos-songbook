@@ -12,6 +12,7 @@ import {
   failureCodes,
   failureInfo,
   failureText,
+  JobPending,
   PublicationInProgress,
   SyncFailure,
   RetrySync,
@@ -85,6 +86,22 @@ export function syncController(
     syncingPublication = false;
   let activeManual = false,
     activeEpoch = -1;
+  /**
+   * The last run stopped while this device holds the lock and waits for a job at Dropbox (#264). Only then
+   * does a timer start a run, about a minute later, and so does the app becoming visible again.
+   */
+  let waiting = false,
+    retry: ReturnType<typeof setTimeout> | undefined;
+  function awaitDropbox() {
+    if (!waiting || retry) return;
+    retry = setTimeout(() => {
+      retry = undefined;
+      if (!waiting) return;
+      void execute('venter på Dropbox');
+      // A run that could not start, as without network, is tried again a minute later.
+      if (!running) awaitDropbox();
+    }, 60_000);
+  }
   let errorEntry: SyncLog | null = diagnostics.active();
   let state: SyncState | undefined,
     error: FailureInfo | null = errorEntry?.failure ?? null,
@@ -212,6 +229,8 @@ export function syncController(
     const previousFailure = error,
       previousEntry = errorEntry;
     let completed = false,
+      /** The run stopped while Dropbox has not finished a job (#264). */
+      jobPending = false,
       /** Why the run was deferred, for the timing log. */
       deferred: string | undefined,
       /** Another device's lock has stood still: offered over after this Synkroniser only (#171 4). */
@@ -313,6 +332,7 @@ export function syncController(
       channel.postMessage('changed');
     } catch (cause) {
       if (cause instanceof DeferredSync) deferred = cause.message;
+      if (cause instanceof JobPending) jobPending = true;
       if (cause instanceof AbandonedSync) offered(cause.rev);
       else if (cause instanceof DeferredSync) {
         if (wasManual && ticket === epoch && account()?.id === user.id) requestedManual = true;
@@ -336,6 +356,10 @@ export function syncController(
       }
       running = false;
       activeManual = false;
+      // A run that completed or failed ends the waiting, as does a lock this device no longer holds.
+      if (jobPending) waiting = Boolean(state?.mutationHeld);
+      else if (completed || reported.size || !state?.mutationHeld) waiting = false;
+      awaitDropbox();
       // A failure kept from an earlier run does not make this run a failure in the timing log.
       timing.end(
         reported.size ? 'failed' : completed ? 'ok' : 'deferred',
@@ -662,6 +686,7 @@ export function syncController(
   function storageChanged(key: string | null) {
     if (key === `${env.namespace}:dropbox-auth-v1`) {
       epoch++;
+      waiting = false;
       adapter.cancelPending();
       requestedManual = false;
       clearFailure();
@@ -761,6 +786,7 @@ export function syncController(
   /** Disconnecting never shows a message; the saved connection is always removed locally. */
   async function disconnect() {
     epoch++;
+    waiting = false;
     requestedManual = false;
     clearFailure();
     try {
@@ -777,6 +803,7 @@ export function syncController(
     const user = account();
     if (error) return failureText(error);
     if (!user) return '';
+    if (waiting) return 'Synkroniserer… Venter på Dropbox';
     if (running) pieces.push('Synkroniserer…');
     if (pieces.length) return pieces[0];
     return state?.lastManual
@@ -799,6 +826,10 @@ export function syncController(
     localChanged,
     online,
     offline,
+    /** The app or tab became visible: a device that waits for a job at Dropbox runs again (#264). */
+    visible: () => {
+      if (waiting) void execute('app synlig');
+    },
     storageChanged,
     /** `trigger`: what the user finished, for the timing log. */
     resume: (trigger = 'navigering') => {
@@ -821,6 +852,8 @@ export function syncController(
     saveImport,
     deleteImport,
     running: () => running,
+    /** This device waits for a job at Dropbox (#264). */
+    waiting: () => waiting,
     syncing: () => running || syncingPublication,
     connect: async () => {
       try {

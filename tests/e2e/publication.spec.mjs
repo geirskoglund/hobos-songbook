@@ -448,10 +448,12 @@ test('AK39-03: server-reported token expiry revalidates publication before a sec
   expect(mock.find(movedExternally)).toBeTruthy();
 });
 
-test('F61/AK39-03: a publication still in progress keeps the job and leaves ordinary sync status alone', async ({
+test('F61/AK39-03: a publication still in progress keeps the job, and ordinary sync waits for it without a failure (#264)', async ({
   page,
   context,
 }) => {
+  // The clock is moved through about two minutes of questions about the job, more than once (#263).
+  test.setTimeout(180_000);
   const mock = await seed(page, context);
   await page.clock.install();
   await go(page, 'Publisering');
@@ -468,7 +470,8 @@ test('F61/AK39-03: a publication still in progress keeps the job and leaves ordi
   const start = mock.calls.length;
   await action(page, 'Synkroniser').click();
   await expect(status).toHaveText('Synkroniserer…');
-  await outlastJob(page, async () => (await status.textContent()) === 'Ikke synkronisert');
+  // #264: the run stops holding the lock and waiting for the job at Dropbox.
+  await outlastJob(page, async () => (await status.textContent()) === 'Synkroniserer… Venter på Dropbox');
   await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toBeHidden();
   const calls = mock.calls.slice(start);
   expect(calls.filter(call => call.endpoint.endsWith('/check_v2')).map(call => call.args.async_job_id)).toEqual(

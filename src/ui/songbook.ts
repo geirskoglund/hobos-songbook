@@ -158,6 +158,9 @@ export function startSongbook() {
   const files = openFiles(cloud);
   document.addEventListener('library-local-change', cloud.localChanged);
   window.addEventListener('online', cloud.online);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') cloud.visible();
+  });
   window.addEventListener('offline', cloud.offline);
   window.addEventListener('storage', event => cloud.storageChanged(event.key));
   const songPage = startSongPage(storage, library, files, nav);
