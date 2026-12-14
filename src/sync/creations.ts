@@ -65,6 +65,8 @@ export function creationQueue(
     await hooks.check();
     if (receipt) record(job, {...receipt, path: entry.path});
   }
+  // Files whose place this run's move answer confirmed: recovery needs no download of them (#266).
+  const confirmed = new Set<string>();
   const isNew = (job: UploadJob) => job.rev === null && (job.kind === 'content' || job.kind === 'original');
   // The reservation of the file's own kind follows the path (#177).
   const retarget = (job: UploadJob, path: string) => {
@@ -146,6 +148,7 @@ export function creationQueue(
     const c = job.creation;
     if (!c) return null;
     if (c.discarded) return null;
+    if (c.file && confirmed.has(job.key) && pathKey(c.file.path) !== pathKey(c.path)) return c.file;
     await hooks.check();
     const actual = await inspect(c.file?.id ?? c.path);
     await hooks.check();
@@ -233,12 +236,15 @@ export function creationQueue(
           // The answer's content_hash equal to the uploaded file's shows the moved file is that upload (#266).
           if (result.value.hash && result.value.hash === uploaded.hash && uploaded.text === job.text) {
             job.creation.file = {...uploaded, rev: result.value.rev};
+            confirmed.add(job.key);
             continue;
           }
           const current = await inspect(entry.fileId);
           await hooks.check();
-          if (current?.text === job.text && pathKey(current.path) === pathKey(path)) job.creation.file = current;
-          else {
+          if (current?.text === job.text && pathKey(current.path) === pathKey(path)) {
+            job.creation.file = current;
+            confirmed.add(job.key);
+          } else {
             const receipt = {...job.creation.file, ...(current ? {path: current.path} : {})};
             job.value = receipt;
             job.status = 'done';

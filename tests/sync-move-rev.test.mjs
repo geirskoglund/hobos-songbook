@@ -226,3 +226,44 @@ for (const [name, kind] of Object.entries(kinds)) {
       assert.equal(rev(f, kind), fileOf(f, kind).rev);
     });
 }
+
+// #266: blir flyttingen først ferdig i en senere kjøring, bekrefter svaret fra Dropbox filen også i
+// opprydningen etter den avbrutte kjøringen. Mangler bekreftelsen, kontrolleres filen som før.
+for (const [name, kind] of Object.entries(kinds))
+  for (const [what, answer, downloads] of [
+    ['has the uploaded content_hash', reply => reply, 0],
+    ['is without content_hash', hashAnswer(value => delete value.hash), 1],
+  ])
+    test(`#266: a new ${name} whose move finishes in a later run and whose answer ${what} is downloaded ${downloads} time(s)`, async () => {
+      const f = await created(kind);
+      const move = f.files.moveBatch;
+      let held,
+        done = false;
+      f.files.moveBatch = async entries => {
+        held = answer(await move(entries));
+        return {asyncJobId: 'job'};
+      };
+      // The run stops while Dropbox moves the files: a local change comes in.
+      f.files.checkMoveBatch = async () => {
+        if (done) return held;
+        f.change(() => {});
+        return {inProgress: true};
+      };
+      const first = await f.run(false).then(
+        value => value,
+        error => error,
+      );
+      assert.equal(first.pending ?? true, true);
+      assert.ok(f.data.state.placement?.jobId);
+      done = true;
+      f.calls.length = 0;
+      const state = await sync(f);
+      assert.equal(state.failure, undefined);
+      const file = fileOf(f, kind);
+      assert.ok(file.path.startsWith('/Songbooks/A/Private/'), file.path);
+      assert.equal(reads(f, file).length, downloads);
+      const finished = state.pending ? await sync(f) : state;
+      assert.equal(finished.pending, false);
+      assert.equal(rev(f, kind), fileOf(f, kind).rev);
+      assert.equal(library(f)[kind.field][kind.item(f.data).id].path, fileOf(f, kind).path);
+    });
