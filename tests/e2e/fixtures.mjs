@@ -10,6 +10,7 @@ export * from '@playwright/test';
  * as the app's own and a test's seeding of an older version, are not touched.
  */
 function waitForSongStorage() {
+  if (indexedDB.open.waitsForSongStorage) return;
   const open = indexedDB.open.bind(indexedDB);
   indexedDB.open = function (name, ...version) {
     if (version.length || !/^hobos-songbook-(test|production)$/.test(name)) return open(name, ...version);
@@ -32,6 +33,7 @@ function waitForSongStorage() {
     })();
     return pending;
   };
+  indexedDB.open.waitsForSongStorage = true;
 }
 
 /** Points each worker at its own test server, so app version state is never shared. */
@@ -43,4 +45,17 @@ export const test = base.extend({
     await context.addInitScript(waitForSongStorage);
     await use(context);
   },
+  /** Contexts a test makes itself, as for a phone with touch, wait for the song storage too. */
+  browser: [
+    async ({browser}, use) => {
+      const newContext = browser.newContext.bind(browser);
+      browser.newContext = async (...options) => {
+        const context = await newContext(...options);
+        await context.addInitScript(waitForSongStorage);
+        return context;
+      };
+      await use(browser);
+    },
+    {scope: 'worker'},
+  ],
 });
