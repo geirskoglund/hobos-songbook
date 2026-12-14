@@ -1525,6 +1525,8 @@ for (const where of ['sang', 'pause'])
     await seedPlaylist(page);
     await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
     await page.locator(where === 'sang' ? '#setlist-row-i-kari' : '#setlist-row-i-pause').click();
+    // The song opens at the top: scroll only once it is shown.
+    await expect(shown(page)).toHaveText(where === 'sang' ? 'Kari' : 'Pause · 15 min');
     if (where === 'sang') await page.evaluate(() => scrollTo(0, 500));
     const y = await page.evaluate(() => scrollY);
     await request.post('/__test__/update?channel=test');
