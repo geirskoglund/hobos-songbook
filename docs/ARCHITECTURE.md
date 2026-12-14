@@ -69,7 +69,8 @@ localStorage-nøkler, alle med prefikset `<namespace>:`:
 | `display` | Skriftstørrelse, skjema- og dynamikkvisning, tema |
 | `songbook-filter` | Valgt sangbok; tom streng betyr Alle |
 | `sync-diagnostics-v1` | Inntil 20 lokale synkrapporter |
-| Autentiseringsnøkkel | Access- og refresh-token, aldri andre steder |
+
+Dropbox-tilkoblingen, med access- og refresh-token, og ventetiden Dropbox sist ba om ligger i en egen IndexedDB-database, `<namespace>-dropbox`, som også en arbeidstråd når (`src/adapters/dropbox-saved.ts`). Tokens lagres ikke andre steder. Det eldre versjoner lagret i localStorage, flyttes dit ved oppstart. En endring meldes til de andre fanene.
 
 ## Offline og oppdatering
 

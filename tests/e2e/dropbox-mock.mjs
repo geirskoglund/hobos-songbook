@@ -620,3 +620,55 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
     },
   };
 }
+/** What the app has saved of its Dropbox connection, `auth` or `rate`, read from its local database. */
+export function savedValue(page, name) {
+  return page.evaluate(
+    name =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open('hobos-songbook-test-dropbox', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('values');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result,
+            read = db.transaction('values').objectStore('values').get(name);
+          read.onsuccess = () => {
+            db.close();
+            resolve(read.result === undefined ? null : JSON.parse(read.result));
+          };
+          read.onerror = () => reject(read.error);
+        };
+      }),
+    name,
+  );
+}
+/**
+ * Saves a value of the Dropbox connection in the app's local database. With `tell`, the tabs are told, as
+ * when another tab saves it; without, the app sees it the next time it reads the saved value itself.
+ */
+export function saveValue(page, name, value, tell = true) {
+  return page.evaluate(
+    ({name, value, tell}) =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open('hobos-songbook-test-dropbox', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('values');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result,
+            tx = db.transaction('values', 'readwrite');
+          if (value === null) tx.objectStore('values').delete(name);
+          else tx.objectStore('values').put(JSON.stringify(value), name);
+          tx.oncomplete = () => {
+            db.close();
+            if (tell) {
+              const channel = new BroadcastChannel('hobos-songbook-test:dropbox');
+              channel.postMessage(name);
+              channel.close();
+            }
+            resolve();
+          };
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+    {name, value, tell},
+  );
+}

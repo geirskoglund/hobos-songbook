@@ -1,0 +1,146 @@
+/**
+ * Det Dropbox-forbindelsen lagrer på enheten: tilkoblingen (`auth`) og ventetelleren (`rate`). Verdiene
+ * ligger i en egen lokal database som både skjermen og en arbeidstråd når (#281), ikke i localStorage.
+ * Hver del av appen holder siste kjente verdi i minnet; en endring meldes til de andre, som leser den på
+ * nytt.
+ */
+export type SavedName = 'auth' | 'rate';
+const savedNames: SavedName[] = ['auth', 'rate'];
+
+export interface SavedStore {
+  read(name: SavedName): Promise<string | null>;
+  write(name: SavedName, value: string | null): Promise<void>;
+}
+interface SavedChannel {
+  postMessage(message: unknown): void;
+  onmessage: ((event: MessageEvent) => void) | null;
+}
+export type SavedConnection = ReturnType<typeof savedConnection>;
+
+export function savedConnection(
+  store: SavedStore,
+  channel?: SavedChannel,
+  initial: Partial<Record<SavedName, string | null>> = {},
+) {
+  const values: Record<SavedName, string | null> = {auth: initial.auth ?? null, rate: initial.rate ?? null};
+  const listeners: ((name: SavedName) => void)[] = [];
+  let writing = Promise.resolve();
+  /** Lagrer verdien; den gjelder i denne delen av appen straks, og hos de andre når den er lagret. */
+  function set(name: SavedName, value: string | null) {
+    values[name] = value;
+    const done = writing.then(async () => {
+      await store.write(name, value);
+      channel?.postMessage(name);
+    });
+    writing = done.catch(() => {});
+    return done;
+  }
+  /** Leser verdien slik den er lagret nå, også av en annen fane eller arbeidstråd. */
+  async function read(name: SavedName) {
+    await writing;
+    values[name] = await store.read(name);
+    return values[name];
+  }
+  if (channel)
+    channel.onmessage = event => {
+      const name = event.data as SavedName;
+      if (!savedNames.includes(name)) return;
+      void read(name)
+        .catch(() => {})
+        .then(() => {
+          for (const listener of listeners) listener(name);
+        });
+    };
+  return {
+    /** Siste kjente verdi i denne delen av appen. */
+    get: (name: SavedName) => values[name],
+    read,
+    set,
+    /** Kalles når en annen fane eller arbeidstråd har endret en verdi. */
+    changed(listener: (name: SavedName) => void) {
+      listeners.push(listener);
+    },
+  };
+}
+
+const legacyKeys = (namespace: string): Record<SavedName, string> => ({
+  auth: `${namespace}:dropbox-auth-v1`,
+  rate: `${namespace}:dropbox-rate-v1`,
+});
+/**
+ * Flytter det eldre versjoner lagret i localStorage. En verdi som allerede er flyttet, erstattes aldri av
+ * en gammel kopi; den gamle kopien fjernes uansett.
+ */
+export async function moveLegacySaved(
+  store: SavedStore,
+  legacy: Pick<Storage, 'getItem' | 'removeItem'>,
+  namespace: string,
+) {
+  for (const [name, key] of Object.entries(legacyKeys(namespace)) as [SavedName, string][]) {
+    const value = legacy.getItem(key);
+    if (value === null) continue;
+    if ((await store.read(name)) === null) await store.write(name, value);
+    legacy.removeItem(key);
+  }
+}
+
+/** Den lokale databasen for forbindelsen. Tilkoblingen holdes åpen og slippes hvis en ny versjon ber om det. */
+function databaseStore(namespace: string): SavedStore {
+  let opening: Promise<IDBDatabase> | undefined;
+  function database() {
+    opening ??= new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(`${namespace}-dropbox`, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('values');
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          opening = undefined;
+        };
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('Dropbox-lagringen er blokkert.'));
+    }).catch(cause => {
+      opening = undefined;
+      throw cause;
+    });
+    return opening;
+  }
+  function transaction<T>(
+    mode: IDBTransactionMode,
+    work: (values: IDBObjectStore) => IDBRequest | undefined,
+  ): Promise<T> {
+    return database().then(
+      db =>
+        new Promise<T>((resolve, reject) => {
+          const tx = db.transaction('values', mode),
+            request = work(tx.objectStore('values'));
+          tx.oncomplete = () => resolve(request?.result as T);
+          tx.onabort = tx.onerror = () => reject(tx.error);
+        }),
+    );
+  }
+  return {
+    read: name => transaction<string | undefined>('readonly', values => values.get(name)).then(value => value ?? null),
+    write: (name, value) =>
+      transaction('readwrite', values => (value === null ? values.delete(name) : values.put(value, name))),
+  };
+}
+
+/**
+ * Åpner det forbindelsen har lagret, etter å ha flyttet det eldre versjoner lagret i localStorage.
+ * Feiler lagringen, starter appen likevel uten tilkobling.
+ */
+export async function openSavedConnection(namespace: string) {
+  const store = databaseStore(namespace),
+    initial: Partial<Record<SavedName, string | null>> = {};
+  try {
+    if (typeof localStorage !== 'undefined') await moveLegacySaved(store, localStorage, namespace);
+    for (const name of savedNames) initial[name] = await store.read(name);
+  } catch {
+    /* Without its storage the app starts unconnected; saving a connection then reports the failure. */
+  }
+  const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(`${namespace}:dropbox`);
+  return savedConnection(store, channel, initial);
+}

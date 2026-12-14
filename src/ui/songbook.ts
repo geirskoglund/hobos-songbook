@@ -14,6 +14,7 @@ import {
 import {songStorage} from '../storage/songs.ts';
 import {startSetlists} from './setlists.ts';
 import {syncController} from '../sync/controller.ts';
+import type {SavedConnection} from '../adapters/dropbox-saved.ts';
 import {openFiles} from './open-files.ts';
 import {syncPage} from './sync.ts';
 import {startSongbooks} from './songbooks.ts';
@@ -31,7 +32,7 @@ import type {SetlistItem} from '../domain/setlist.ts';
  * Starter appen: setter sammen sidene og synkroniseringen, eier navigasjonen mellom sidene
  * og gjenoppretter visningen etter en oppdatering.
  */
-export function startSongbook() {
+export function startSongbook(saved: SavedConnection) {
   const storage = songStorage(__APP_ENV__.namespace);
   const library = startSongLibrary(storage, {
     cachedPublication: () => cloud.cachedPublication(),
@@ -135,26 +136,30 @@ export function startSongbook() {
   const nav = navigation(page => {
     void navigate(page);
   });
-  const cloud = syncController(storage, {
-    busy: () => files.busy() || importer.importing(),
-    downloaded: library.refresh,
-    notify: updateDropbox,
-    connected: () => {
-      void navigate('sync');
+  const cloud = syncController(
+    storage,
+    {
+      busy: () => files.busy() || importer.importing(),
+      downloaded: library.refresh,
+      notify: updateDropbox,
+      connected: () => {
+        void navigate('sync');
+      },
+      accessLost: () => {
+        if (currentPage() === 'publication' || currentPage() === 'songbooks') void navigate('sync');
+      },
+      sharing: async consent => {
+        // An empty book ID is consent asked by an import's connection test.
+        if (!consent.bookId) {
+          await navigate('sync');
+          return;
+        }
+        await navigate('songbooks');
+        await bookManager.copyShare(consent.bookId, consent.authorized);
+      },
     },
-    accessLost: () => {
-      if (currentPage() === 'publication' || currentPage() === 'songbooks') void navigate('sync');
-    },
-    sharing: async consent => {
-      // An empty book ID is consent asked by an import's connection test.
-      if (!consent.bookId) {
-        await navigate('sync');
-        return;
-      }
-      await navigate('songbooks');
-      await bookManager.copyShare(consent.bookId, consent.authorized);
-    },
-  });
+    saved,
+  );
   const files = openFiles(cloud);
   document.addEventListener('library-local-change', cloud.localChanged);
   window.addEventListener('online', cloud.online);
@@ -162,7 +167,6 @@ export function startSongbook() {
     if (document.visibilityState === 'visible') cloud.visible();
   });
   window.addEventListener('offline', cloud.offline);
-  window.addEventListener('storage', event => cloud.storageChanged(event.key));
   const songPage = startSongPage(storage, library, files, nav);
   // Setlistesiden før sangsiden: en sang som vises fra setlisten, åpnes over den.
   files.page(setlists.file);

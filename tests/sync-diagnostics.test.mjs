@@ -1,3 +1,4 @@
+import {storageSaved} from './saved-fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {dropboxAdapter, DropboxError, dropboxConfig} from '../src/adapters/dropbox.ts';
@@ -51,6 +52,7 @@ test('a download by ID accepts optional response paths when the metadata index a
   browser(async () => {
     const adapter = dropboxAdapter(
       env,
+      storageSaved(env),
       async () =>
         new Response('text', {headers: {'Dropbox-API-Result': JSON.stringify({id: 'id:file', rev: 'current'})}}),
     );
@@ -62,7 +64,7 @@ test('a download by ID accepts optional response paths when the metadata index a
 test('a sidecar already deleted by another device is a normal delete_v2 result', () =>
   browser(async () => {
     let body;
-    const adapter = dropboxAdapter(env, async (_url, options) => {
+    const adapter = dropboxAdapter(env, storageSaved(env), async (_url, options) => {
       body = JSON.parse(options.body);
       return Response.json({error_summary: 'path_lookup/not_found/'}, {status: 409});
     });
@@ -71,7 +73,7 @@ test('a sidecar already deleted by another device is a normal delete_v2 result',
   }));
 test('optional path_display falls back to path_lower and preserves the documented folder name', () =>
   browser(async () => {
-    const adapter = dropboxAdapter(env, async () =>
+    const adapter = dropboxAdapter(env, storageSaved(env), async () =>
       Response.json({'.tag': 'folder', id: 'id:book', path_lower: '/songbooks/mixed name', name: 'Mixed Name'}),
     );
     assert.deepEqual(await adapter.files.locateFolder('id:book'), {id: 'id:book', path: '/songbooks/Mixed Name'});
@@ -85,7 +87,7 @@ test('Dropbox CreateFolderResult has untagged FolderMetadata; repeat uses tagged
     let created = false,
       creates = 0;
     const meta = {id: 'id:folder', name: 'Songbooks', path_display: '/Songbooks', path_lower: '/songbooks'};
-    const adapter = dropboxAdapter(env, async url => {
+    const adapter = dropboxAdapter(env, storageSaved(env), async url => {
       if (url.endsWith('/get_metadata'))
         return created
           ? Response.json({'.tag': 'folder', ...meta})
@@ -101,14 +103,14 @@ test('Dropbox CreateFolderResult has untagged FolderMetadata; repeat uses tagged
   }));
 test('a genuine file collision and malformed creation response remain real failures', () =>
   browser(async () => {
-    const occupied = dropboxAdapter(env, async () =>
+    const occupied = dropboxAdapter(env, storageSaved(env), async () =>
       Response.json({'.tag': 'file', id: 'id:file', path_display: '/Songbooks'}),
     );
     await assert.rejects(
       occupied.files.folder('/Songbooks'),
       e => e.info.code === failureCodes.folderOccupied && !e.info.action,
     );
-    const malformed = dropboxAdapter(env, async url =>
+    const malformed = dropboxAdapter(env, storageSaved(env), async url =>
       url.endsWith('/get_metadata')
         ? Response.json({error_summary: 'path/not_found/'}, {status: 409})
         : Response.json({metadata: {name: 'Songbooks'}}),
@@ -122,7 +124,7 @@ test('browsers without AbortSignal.timeout can still perform normal Dropbox call
     AbortSignal.timeout = undefined;
     globalThis.setTimeout = fn => timer(fn, 1);
     try {
-      const adapter = dropboxAdapter(env, async (_url, options) => {
+      const adapter = dropboxAdapter(env, storageSaved(env), async (_url, options) => {
         assert.ok(options.signal instanceof AbortSignal);
         return Response.json({'.tag': 'folder', id: 'id:folder', path_display: '/Songbooks'});
       });
@@ -134,7 +136,7 @@ test('browsers without AbortSignal.timeout can still perform normal Dropbox call
   }));
 test('optional display paths are not treated as malformed successful create/upload/revision responses', () =>
   browser(async () => {
-    const adapter = dropboxAdapter(env, async url => {
+    const adapter = dropboxAdapter(env, storageSaved(env), async url => {
       if (url.endsWith('/get_metadata')) return Response.json({error_summary: 'path/not_found/'}, {status: 409});
       if (url.endsWith('/create_folder_v2'))
         return Response.json({metadata: {id: 'id:folder', name: 'Songbooks', path_display: null}});
@@ -150,7 +152,7 @@ test('optional display paths are not treated as malformed successful create/uplo
 test('only a folder creation name race is recovered; unrelated 409 keeps its actual classification', () =>
   browser(async () => {
     let reads = 0;
-    const adapter = dropboxAdapter(env, async url => {
+    const adapter = dropboxAdapter(env, storageSaved(env), async url => {
       if (url.endsWith('/get_metadata'))
         return ++reads === 1
           ? Response.json({error_summary: 'path/not_found/'}, {status: 409})
@@ -158,7 +160,7 @@ test('only a folder creation name race is recovered; unrelated 409 keeps its act
       return Response.json({error_summary: 'path/conflict/folder/'}, {status: 409});
     });
     assert.equal((await adapter.files.folder('/Songbooks')).id, 'id:race');
-    const other = dropboxAdapter(env, async url =>
+    const other = dropboxAdapter(env, storageSaved(env), async url =>
       Response.json(
         {error_summary: url.endsWith('/get_metadata') ? 'path/not_found/' : 'path/no_write_permission/'},
         {status: 409},
@@ -174,6 +176,7 @@ test('late 401 after account change cannot erase the newly connected account', (
     let valid = true;
     const adapter = dropboxAdapter(
       env,
+      storageSaved(env),
       async () => {
         values.set(
           `${env.namespace}:dropbox-auth-v1`,
@@ -215,7 +218,7 @@ test('declining valid OAuth consent is a normal cancellation', () =>
     globalThis.history = {replaceState() {}};
     try {
       let sent = 0;
-      const adapter = dropboxAdapter(env, async () => {
+      const adapter = dropboxAdapter(env, storageSaved(env), async () => {
         sent++;
         throw Error('unexpected network');
       });
@@ -231,10 +234,14 @@ test('a malformed refresh request is distinct from an expired grant and does not
       credentials = JSON.parse(values.get(key));
     credentials.expires = 0;
     values.set(key, JSON.stringify(credentials));
-    const rejected = dropboxAdapter(env, async () => Response.json({error: 'invalid_request'}, {status: 400}));
+    const rejected = dropboxAdapter(env, storageSaved(env), async () =>
+      Response.json({error: 'invalid_request'}, {status: 400}),
+    );
     await assert.rejects(rejected.files.read('/.app/library.json'), e => e.info.code === failureCodes.request);
     assert.ok(values.has(key));
-    const expired = dropboxAdapter(env, async () => Response.json({error: 'invalid_grant'}, {status: 400}));
+    const expired = dropboxAdapter(env, storageSaved(env), async () =>
+      Response.json({error: 'invalid_grant'}, {status: 400}),
+    );
     await assert.rejects(expired.files.read('/.app/library.json'), e => e.info.code === failureCodes.authentication);
     assert.equal(values.has(key), false);
   }));
@@ -444,6 +451,7 @@ test('batch diagnostics retain only resource category, count and transport class
     const events = [],
       adapter = dropboxAdapter(
         env,
+        storageSaved(env),
         async () => {
           throw new TypeError('PRIVATE_PATH PRIVATE_ID');
         },
@@ -490,7 +498,7 @@ test('disconnect renews an expired access token before revoking, and offline sti
     const oldSession = globalThis.sessionStorage;
     globalThis.sessionStorage = {removeItem() {}};
     const calls = [];
-    const adapter = dropboxAdapter(env, async (url, init) => {
+    const adapter = dropboxAdapter(env, storageSaved(env), async (url, init) => {
       calls.push({url, bearer: init.headers?.Authorization, grant: init.body?.get?.('grant_type')});
       if (url.endsWith('/oauth2/token'))
         return new Response(JSON.stringify({access_token: 'RENEWED', expires_in: 14400}));
@@ -506,7 +514,7 @@ test('disconnect renews an expired access token before revoking, and offline sti
     );
     assert.equal(values.has(key), false);
     values.set(key, JSON.stringify(saved));
-    const offline = dropboxAdapter(env, async () => {
+    const offline = dropboxAdapter(env, storageSaved(env), async () => {
       throw new TypeError('Failed to fetch');
     });
     await assert.rejects(offline.disconnect());

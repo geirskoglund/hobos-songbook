@@ -1,6 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {test, expect} from './fixtures.mjs';
-import {dropboxMock} from './dropbox-mock.mjs';
+import {dropboxMock, saveValue} from './dropbox-mock.mjs';
 import {goSongs, importAndOpenSong, importListChecked, openMenu} from './song-helpers.mjs';
 
 const url = '/hobos-songbook/test/';
@@ -122,20 +122,15 @@ test('#196: imported and published songs and setlists are marked on their rows, 
   // 8: connected again in another tab, the published content is marked again here, without reload.
   const other = await context.newPage();
   await other.goto(url);
-  await other.evaluate(() =>
-    localStorage.setItem(
-      'hobos-songbook-test:dropbox-auth-v1',
-      JSON.stringify({
-        version: 1,
-        accountId: 'dbid:fixture',
-        name: 'Fixture',
-        email: 'fixture@example.invalid',
-        accessToken: 'fixture-access',
-        refreshToken: 'fixture-refresh',
-        expires: Date.now() + 3600000,
-      }),
-    ),
-  );
+  await saveValue(other, 'auth', {
+    version: 1,
+    accountId: 'dbid:fixture',
+    name: 'Fixture',
+    email: 'fixture@example.invalid',
+    accessToken: 'fixture-access',
+    refreshToken: 'fixture-refresh',
+    expires: Date.now() + 3600000,
+  });
   await other.close();
   await marked(page, 'setlist-list', 'Øving', 'status-delt', 'Publisert');
   await goSongs(page);

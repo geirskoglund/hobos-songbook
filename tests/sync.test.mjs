@@ -1,3 +1,4 @@
+import {storageSaved} from './saved-fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {direction, mergeManifest, hash, parsePersonal} from '../src/sync/model.ts';
@@ -278,7 +279,7 @@ test('AK37-01: single-use callback, exact environment, granted scopes, refresh, 
     },
   };
   const {dropboxAdapter, requiredScopes} = await import('../src/adapters/dropbox.ts');
-  const adapter = dropboxAdapter(env, async (url, options) => {
+  const adapter = dropboxAdapter(env, storageSaved(env), async (url, options) => {
     requests.push({url, options});
     if (url.endsWith('/oauth2/token'))
       return new Response(
@@ -334,7 +335,10 @@ test('AK37-01: single-use callback, exact environment, granted scopes, refresh, 
     assert.equal(revoked, true);
     assert.equal(values.size, 0);
     assert.equal(
-      dropboxAdapter({...env, channel: 'production', namespace: 'hobos-songbook-production'}).account(),
+      dropboxAdapter(
+        {...env, channel: 'production', namespace: 'hobos-songbook-production'},
+        storageSaved({...env, channel: 'production', namespace: 'hobos-songbook-production'}),
+      ).account(),
       null,
     );
   } finally {
@@ -430,21 +434,25 @@ test('AK37-08: real adapter checks all listing pages and keeps a folder with lat
     configurable: true,
     value: {locks: {request: async (_key, run) => run()}},
   });
-  const adapter = dropboxAdapter({channel: 'test', namespace: 'hobos-songbook-test'}, async (url, options) => {
-    const body = JSON.parse(options.body ?? 'null');
-    calls.push(url);
-    if (url.endsWith('/get_metadata'))
-      return Response.json({'.tag': 'folder', id: 'id:folder', path_display: '/Songbooks/Bok'});
-    if (url.endsWith('/list_folder')) return Response.json({entries: [], has_more: true, cursor: 'page2'});
-    if (url.endsWith('/list_folder/continue')) {
-      assert.equal(body.cursor, 'page2');
-      return Response.json({
-        entries: [{'.tag': 'file', id: 'id:unknown', path_display: '/Songbooks/Bok/ukjent.pdf'}],
-        has_more: false,
-      });
-    }
-    throw Error('Unexpected delete or endpoint');
-  });
+  const adapter = dropboxAdapter(
+    {channel: 'test', namespace: 'hobos-songbook-test'},
+    storageSaved({channel: 'test', namespace: 'hobos-songbook-test'}),
+    async (url, options) => {
+      const body = JSON.parse(options.body ?? 'null');
+      calls.push(url);
+      if (url.endsWith('/get_metadata'))
+        return Response.json({'.tag': 'folder', id: 'id:folder', path_display: '/Songbooks/Bok'});
+      if (url.endsWith('/list_folder')) return Response.json({entries: [], has_more: true, cursor: 'page2'});
+      if (url.endsWith('/list_folder/continue')) {
+        assert.equal(body.cursor, 'page2');
+        return Response.json({
+          entries: [{'.tag': 'file', id: 'id:unknown', path_display: '/Songbooks/Bok/ukjent.pdf'}],
+          has_more: false,
+        });
+      }
+      throw Error('Unexpected delete or endpoint');
+    },
+  );
   try {
     assert.equal(await adapter.files.removeEmpty('/Songbooks/Bok'), false);
     assert.ok(calls.some(url => url.endsWith('/list_folder/continue')));
@@ -536,6 +544,7 @@ test('AK37-01/05/07: adapter awaits the account/session guard again after acquir
   });
   const adapter = dropboxAdapter(
     {channel: 'test', namespace: 'hobos-songbook-test'},
+    storageSaved({channel: 'test', namespace: 'hobos-songbook-test'}),
     async () => {
       sent++;
       return Response.json({});

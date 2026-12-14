@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures.mjs';
-import {dropboxMock} from './dropbox-mock.mjs';
+import {dropboxMock, savedValue} from './dropbox-mock.mjs';
 import {openMenu, importAndOpenSong, goSongs, savedSongs, importListChecked} from './song-helpers.mjs';
 import {stubClipboard, copiedText} from './clipboard-stub.mjs';
 test.use({serviceWorkers: 'block'});
@@ -174,9 +174,7 @@ test('persistent 429 produces a bounded error with safe rate details; elapsed co
   expect(calls.filter(call => call.endpoint.endsWith('/list_folder/continue'))).toHaveLength(3);
   expect(releases).toHaveLength(1);
   const [{time, revision}] = releases;
-  const until = await page.evaluate(
-    () => JSON.parse(localStorage.getItem('hobos-songbook-test:dropbox-rate-v1')).until,
-  );
+  const {until} = await savedValue(page, 'rate');
   expect(time).toBeGreaterThanOrEqual(until);
   const afterLastAttempt = calls.slice(
     calls.findLastIndex(call => call.endpoint.endsWith('/list_folder/continue')) + 1,

@@ -1,3 +1,4 @@
+import type {SavedConnection} from './dropbox-saved.ts';
 import {
   BatchRateRejected,
   DeferredSync,
@@ -71,13 +72,12 @@ type RecoverAuthentication = (response: Response, guard: () => Promise<void>) =>
 
 /** Request-scoped recovery, never a scheduled/background synchronization. */
 export function dropboxRate(
-  namespace: string,
+  saved: SavedConnection,
   account: () => string | null,
   before: () => void | Promise<void>,
   observe: (event: ApiEvent) => void,
 ) {
-  const key = `${namespace}:dropbox-rate-v1`,
-    wakeSlots = new Set<() => void>();
+  const wakeSlots = new Set<() => void>();
   let lease = 0,
     writeLimit = 4,
     writes = 0,
@@ -96,7 +96,7 @@ export function dropboxRate(
   }
   function cooldown(id: string | null) {
     try {
-      const value = JSON.parse(localStorage.getItem(key) ?? 'null');
+      const value = JSON.parse(saved.get('rate') ?? 'null');
       if (
         value?.version === 1 &&
         value.accountId === id &&
@@ -116,11 +116,8 @@ export function dropboxRate(
     const previous = cooldown(id),
       until = Math.max(previous?.until ?? 0, Date.now() + (rate.retryAfterMs ?? 1000));
     memory = {version: 1, accountId: id, until, reason: rate.limitReason ?? 'unknown', status, stage};
-    try {
-      localStorage.setItem(key, JSON.stringify(memory));
-    } catch {
-      /* Cooldown cannot depend on writable browser storage. */
-    }
+    // Cooldown cannot depend on writable storage.
+    saved.set('rate', JSON.stringify(memory)).catch(() => {});
   }
   const limitError = (rate: RateInfo, status: 200 | 429 = 429, stage = 'dropbox.request') =>
     status === 200

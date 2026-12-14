@@ -1,3 +1,4 @@
+import {storageSaved} from './saved-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {importFolder, importName, notDropboxAddress} from '../src/domain/shared-import.ts';
@@ -80,12 +81,16 @@ function withAdapter(handler) {
   for (const [key, value] of Object.entries(globals))
     Object.defineProperty(globalThis, key, {value, configurable: true, writable: true});
   const calls = [];
-  const adapter = dropboxAdapter({namespace, channel: 'test'}, async (url, request) => {
-    const route = new URL(url).pathname.replace('/2/', ''),
-      args = JSON.parse(request.body);
-    calls.push({route, args});
-    return handler(route, args);
-  });
+  const adapter = dropboxAdapter(
+    {namespace, channel: 'test'},
+    storageSaved({namespace, channel: 'test'}),
+    async (url, request) => {
+      const route = new URL(url).pathname.replace('/2/', ''),
+        args = JSON.parse(request.body);
+      calls.push({route, args});
+      return handler(route, args);
+    },
+  );
   return {
     adapter,
     calls,

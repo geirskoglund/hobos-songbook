@@ -1,3 +1,4 @@
+import {storageSaved} from './saved-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dropboxAdapter, dropboxConfig, requiredScopes, sharingScopes} from '../src/adapters/dropbox.ts';
@@ -77,18 +78,22 @@ test('AK39-05: use direct folder IDs, ignore other folders and recheck a concurr
   try {
     let lookedUp = 0;
     const calls = [];
-    const adapter = dropboxAdapter({namespace, channel: 'test'}, async (url, request) => {
-      const path = new URL(url).pathname,
-        args = JSON.parse(request.body);
-      calls.push(path);
-      assert.equal(args.path, folder.id);
-      if (path.endsWith('/list_shared_links')) {
-        assert.equal(args.direct_only, true);
-        return result({has_more: false, links: ++lookedUp === 1 ? [link({id: 'id:parent-folder'})] : [link()]});
-      }
-      assert.deepEqual(args.settings, {audience: {'.tag': 'public'}, access: {'.tag': 'viewer'}});
-      return result({error_summary: 'shared_link_already_exists/extra_context'}, 409);
-    });
+    const adapter = dropboxAdapter(
+      {namespace, channel: 'test'},
+      storageSaved({namespace, channel: 'test'}),
+      async (url, request) => {
+        const path = new URL(url).pathname,
+          args = JSON.parse(request.body);
+        calls.push(path);
+        assert.equal(args.path, folder.id);
+        if (path.endsWith('/list_shared_links')) {
+          assert.equal(args.direct_only, true);
+          return result({has_more: false, links: ++lookedUp === 1 ? [link({id: 'id:parent-folder'})] : [link()]});
+        }
+        assert.deepEqual(args.settings, {audience: {'.tag': 'public'}, access: {'.tag': 'viewer'}});
+        return result({error_summary: 'shared_link_already_exists/extra_context'}, 409);
+      },
+    );
     assert.equal(await adapter.sharedLink(folder), link().url);
     assert.deepEqual(calls, [
       '/2/sharing/list_shared_links',
@@ -105,20 +110,24 @@ test('AK39-05: effective restricted audience, edit links and scope errors never 
   try {
     f.saved.set(authKey, JSON.stringify({...f.original, scopes: [...requiredScopes, ...sharingScopes]}));
     let mode = 'policy';
-    const adapter = dropboxAdapter({namespace, channel: 'test'}, async url => {
-      if (mode === 'scope') return result({error: {'.tag': 'missing_scope', required_scope: 'sharing.read'}}, 401);
-      if (mode === 'network') throw new TypeError('unreachable');
-      if (url.endsWith('/list_shared_links'))
-        return result({
-          has_more: false,
-          links: [
-            link({link_permissions: {effective_audience: {'.tag': 'public'}, link_access_level: {'.tag': 'editor'}}}),
-          ],
-        });
-      return result(
-        link({link_permissions: {effective_audience: {'.tag': 'team'}, link_access_level: {'.tag': 'viewer'}}}),
-      );
-    });
+    const adapter = dropboxAdapter(
+      {namespace, channel: 'test'},
+      storageSaved({namespace, channel: 'test'}),
+      async url => {
+        if (mode === 'scope') return result({error: {'.tag': 'missing_scope', required_scope: 'sharing.read'}}, 401);
+        if (mode === 'network') throw new TypeError('unreachable');
+        if (url.endsWith('/list_shared_links'))
+          return result({
+            has_more: false,
+            links: [
+              link({link_permissions: {effective_audience: {'.tag': 'public'}, link_access_level: {'.tag': 'editor'}}}),
+            ],
+          });
+        return result(
+          link({link_permissions: {effective_audience: {'.tag': 'team'}, link_access_level: {'.tag': 'viewer'}}}),
+        );
+      },
+    );
     await assert.rejects(adapter.sharedLink(folder), error => error.info.stage === 'dropbox.sharing-policy');
     assert.equal(adapter.sharingAllowed(), true);
     mode = 'network';
@@ -139,12 +148,16 @@ test('AK39-05: a link with the same folder ID and an archived path fails closed 
     const archived = link({path_lower: '/deleted/standard/shared'}),
       calls = [];
     let exists = true;
-    const adapter = dropboxAdapter({namespace, channel: 'test'}, async url => {
-      const route = new URL(url).pathname;
-      calls.push(route);
-      if (route.endsWith('/list_shared_links')) return result({has_more: false, links: exists ? [archived] : []});
-      return result(archived);
-    });
+    const adapter = dropboxAdapter(
+      {namespace, channel: 'test'},
+      storageSaved({namespace, channel: 'test'}),
+      async url => {
+        const route = new URL(url).pathname;
+        calls.push(route);
+        if (route.endsWith('/list_shared_links')) return result({has_more: false, links: exists ? [archived] : []});
+        return result(archived);
+      },
+    );
     const wrongTarget = error =>
       error.info.stage === 'dropbox.sharing-target' && error.info.code === failureCodes.changed;
     await assert.rejects(adapter.sharedLink(folder), wrongTarget);
@@ -184,13 +197,18 @@ test('AK39-05: reuse or create a legacy public folder link and distinguish unver
     });
     let mode = 'reuse',
       creates = 0;
-    const adapter = dropboxAdapter({namespace, channel: 'test'}, async url => {
-      if (url.endsWith('/list_shared_links')) return result({has_more: false, links: mode === 'reuse' ? [older] : []});
-      creates++;
-      if (mode === 'create') return result(older);
-      if (mode === 'denied') return result({error_summary: 'settings_error/'}, 409);
-      return result(link({link_permissions: {effective_audience: {'.tag': 'public'}}}));
-    });
+    const adapter = dropboxAdapter(
+      {namespace, channel: 'test'},
+      storageSaved({namespace, channel: 'test'}),
+      async url => {
+        if (url.endsWith('/list_shared_links'))
+          return result({has_more: false, links: mode === 'reuse' ? [older] : []});
+        creates++;
+        if (mode === 'create') return result(older);
+        if (mode === 'denied') return result({error_summary: 'settings_error/'}, 409);
+        return result(link({link_permissions: {effective_audience: {'.tag': 'public'}}}));
+      },
+    );
     assert.equal(await adapter.sharedLink(folder), older.url);
     assert.equal(creates, 0);
     mode = 'create';
@@ -208,16 +226,19 @@ test('AK39-05: reuse or create a legacy public folder link and distinguish unver
 test('F19: a new connection asks for file and sharing access in one consent', async () => {
   const f = setup();
   try {
-    const adapter = dropboxAdapter({namespace, channel: 'test'}, async url =>
-      url.endsWith('/oauth2/token')
-        ? result({
-            access_token: 'new-access',
-            refresh_token: 'new-refresh',
-            expires_in: 3600,
-            account_id: 'same',
-            scope: [...requiredScopes, ...sharingScopes].join(' '),
-          })
-        : result({account_id: 'same', name: {display_name: 'Test'}, email: 'test@example.invalid'}),
+    const adapter = dropboxAdapter(
+      {namespace, channel: 'test'},
+      storageSaved({namespace, channel: 'test'}),
+      async url =>
+        url.endsWith('/oauth2/token')
+          ? result({
+              access_token: 'new-access',
+              refresh_token: 'new-refresh',
+              expires_in: 3600,
+              account_id: 'same',
+              scope: [...requiredScopes, ...sharingScopes].join(' '),
+            })
+          : result({account_id: 'same', name: {display_name: 'Test'}, email: 'test@example.invalid'}),
     );
     f.saved.delete(authKey);
     await adapter.connect();
@@ -234,16 +255,19 @@ test('AK39-05: additional scopes require explicit PKCE consent and keep the exis
   const f = setup();
   try {
     let accountId = 'other';
-    const adapter = dropboxAdapter({namespace, channel: 'test'}, async url =>
-      url.endsWith('/oauth2/token')
-        ? result({
-            access_token: 'new-access',
-            refresh_token: 'new-refresh',
-            expires_in: 3600,
-            account_id: accountId,
-            scope: [...requiredScopes, ...sharingScopes].join(' '),
-          })
-        : result({account_id: accountId, name: {display_name: 'Test'}, email: 'test@example.invalid'}),
+    const adapter = dropboxAdapter(
+      {namespace, channel: 'test'},
+      storageSaved({namespace, channel: 'test'}),
+      async url =>
+        url.endsWith('/oauth2/token')
+          ? result({
+              access_token: 'new-access',
+              refresh_token: 'new-refresh',
+              expires_in: 3600,
+              account_id: accountId,
+              scope: [...requiredScopes, ...sharingScopes].join(' '),
+            })
+          : result({account_id: accountId, name: {display_name: 'Test'}, email: 'test@example.invalid'}),
     );
     assert.equal(adapter.sharingAllowed(), false);
     await adapter.connect('standard');
