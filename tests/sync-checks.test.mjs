@@ -229,3 +229,17 @@ test('#269: the local storage is opened once while it is held and let go when th
   assert.equal(memory.count.opens, 5);
   assert.equal(memory.count.open, 0);
 });
+
+test('#269: a use that got the held storage just as the run ended, still reads it', async () => {
+  const memory = memoryDatabase(),
+    connection = sharedConnection(memory.open),
+    storage = syncStorage(connection.database, connection.done);
+  let reading;
+  await connection.hold(async () => {
+    await storage.status();
+    // Another part of the app reads the storage while the run ends.
+    reading = storage.status();
+  });
+  await assert.doesNotReject(reading);
+  assert.equal(memory.count.open, 0, 'closed after the last use');
+});
