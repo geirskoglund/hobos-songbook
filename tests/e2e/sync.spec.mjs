@@ -441,9 +441,8 @@ test('AK37-01: local songs remain usable without the browser capability used to 
  * leaves them), and the book is named «Band B» here. The automatic run after the rename here shows no
  * dialog and no failure.
  */
-async function twoBookNames(page, context, {clock = false} = {}) {
+async function twoBookNames(page, context) {
   const mock = await dropboxMock(context);
-  if (clock) await page.clock.install();
   await page.goto(url);
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
   await syncPage(page);
@@ -572,10 +571,7 @@ function abandonedUpload(mock, bookPath = '/Songbooks/Standard') {
   return {id, stagePath, target, staged, claims};
 }
 
-const takeoverText =
-  'En annen enhet startet en synkronisering som ikke ble fullført. Ta over hvis den enheten ikke kommer tilbake.';
-
-test('#171 18/19: Synkroniser waits for a stalled device without a dialog, then offers «Avbryt» and «Ta over» after 3 minutes, and «Ta over» finishes', async ({
+test('#171 18 / #265: a device waits for a stalled device’s lock without a dialog, looks again by itself after 3 minutes, and takes over and finishes without a dialog', async ({
   page,
   context,
 }) => {
@@ -595,59 +591,36 @@ test('#171 18/19: Synkroniser waits for a stalled device without a dialog, then 
   );
   await importAndOpenSong(page, 'to.cho', '{t: Andre}\nOrd');
   await goSongs(page);
-  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
   await syncPage(page);
   // #171 18: less than 3 minutes: Synkroniser waits without a dialog and without a failure.
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   await page.locator('#dropbox-sync').click();
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
   await page.clock.fastForward(2 * 60_000);
-  await page.locator('#dropbox-sync').click();
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(dialog).toHaveCount(0);
-  // #171 19: after 3 minutes Synkroniser offers to take over.
-  await page.clock.fastForward(60_000);
-  await page.locator('#dropbox-sync').click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(takeoverText);
-  await expect(dialog.getByRole('heading', {name: 'Synkroniseringskonflikt'})).toBeFocused();
-  await expect(dialog.locator('.dialog-footer button')).toHaveText(['Avbryt', 'Ta over']);
-  await expect(dialog.getByRole('button')).toHaveCount(2);
-  await expect(dialog.getByRole('button', {name: 'Ta over', exact: true})).toHaveClass('primary');
-  // Avbryt changes nothing; an automatic synchronisation shows no dialog.
-  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
   expect(lock().owner).toBe('00000000-0000-4000-8000-0000000000aa');
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  expect(Object.keys(library().songs)).toHaveLength(1);
+  // #265: after 3 minutes the device looks again by itself, takes over and finishes, without a dialog.
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => Object.keys(library().songs).length).toBe(2);
+  await expect.poll(() => lock().owner).toBe(null);
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(dialog).toHaveCount(0);
-  // #260: the timing log tells why the automatic run waited.
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        JSON.parse(localStorage.getItem('hobos-songbook-test:sync-timing-v1') ?? '[]').some(
-          run =>
-            run.trigger === 'nett tilbake' &&
-            run.outcome === 'deferred' &&
-            run.reason === 'En annen enhet startet en synkronisering som ikke ble fullført.',
-        ),
-      ),
-    )
-    .toBe(true);
-  await page.locator('#dropbox-sync').click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(takeoverText);
-  await dialog.getByRole('button', {name: 'Ta over', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
   await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
   await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
-  expect(lock().owner).toBe(null);
-  expect(Object.keys(library().songs)).toHaveLength(2);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // #260: the timing log tells why the run waited and what started the one that took over.
+  const runs = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('hobos-songbook-test:sync-timing-v1') ?? '[]'),
+  );
+  expect(
+    runs.some(run => run.outcome === 'deferred' && run.reason === 'En annen enhet har et uferdig mutasjonsløp.'),
+  ).toBe(true);
+  expect(runs.some(run => run.trigger === 'ser på låsen igjen' && run.outcome === 'ok')).toBe(true);
 });
 
-test('#171 18/19/23: Synkroniser waits for another device’s unfinished first upload without a dialog, then offers «Avbryt» and «Ta over» after 3 minutes, and «Ta over» places the song and finishes', async ({
+test('#171 18/23 / #265: Synkroniser waits for another device’s unfinished first upload without a dialog, and after 3 minutes places the song and finishes without a dialog', async ({
   page,
   context,
 }) => {
@@ -661,124 +634,29 @@ test('#171 18/19/23: Synkroniser waits for another device’s unfinished first u
   await expect.poll(() => JSON.parse(mock.find('/.app/mutation.json').text).owner).toBe(null);
   // Another device uploaded a new song to staging, released the lock when the move failed, and never came back.
   const {id, stagePath, target, staged, claims} = abandonedUpload(mock);
-  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
   await syncPage(page);
   // #171 18: less than 3 minutes: Synkroniser waits without a dialog and without a failure.
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   await page.locator('#dropbox-sync').click();
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
   await page.clock.fastForward(2 * 60_000);
   await page.locator('#dropbox-sync').click();
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(dialog).toHaveCount(0);
-  // #171 19: after 3 minutes Synkroniser offers to take over, with the same dialog as for a stalled lock.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(claims()).toEqual([id]);
+  // #265: after 3 minutes Synkroniser places the song where the claim says and finishes, without a dialog.
   await page.clock.fastForward(60_000);
   await page.locator('#dropbox-sync').click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(takeoverText);
-  await expect(dialog.locator('.dialog-footer button')).toHaveText(['Avbryt', 'Ta over']);
-  await expect(dialog.getByRole('button')).toHaveCount(2);
-  // Avbryt changes nothing; an automatic synchronisation shows no dialog.
-  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
-  expect(claims()).toEqual([id]);
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(dialog).toHaveCount(0);
-  // #171 23: «Ta over» places the song where the claim says, and the synchronisation finishes.
-  await page.locator('#dropbox-sync').click();
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', {name: 'Ta over', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
   await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
   await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(claims()).toEqual([]);
   expect(mock.find(stagePath)).toBeFalsy();
   expect(mock.find(target)?.id).toBe(staged.id);
   expect(Object.values(library().songs).filter(link => link.fileId === staged.id)).toHaveLength(1);
-});
-
-test('#171 19: a Synkroniser that finishes everything else and offers another device’s first upload over clears an earlier failure and refreshes the import list', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context, {sharing: true});
-  mock.shareForeign('https://www.dropbox.com/scl/fo/kilde/Bandet?rlkey=a', {files: {'/Alfa.cho': '{t: Alfa}\nOrd'}});
-  await page.clock.install();
-  await page.goto(url);
-  await importAndOpenSong(page, 'en.cho', '{t: Første}\nOrd');
-  await goSongs(page);
-  const library = () => JSON.parse(mock.find('/.app/library.json')?.text ?? '{"songs":{}}');
-  await expect.poll(() => Object.keys(library().songs).length).toBe(1);
-  await expect.poll(() => JSON.parse(mock.find('/.app/mutation.json').text).owner).toBe(null);
-  const {id, claims} = abandonedUpload(mock);
-  const dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
-  await syncPage(page);
-  // Synkroniser notes the other device's unfinished first upload, without a dialog.
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await page.locator('#dropbox-sync').click();
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(dialog).toHaveCount(0);
-  const status = await page.locator('#sync-status').textContent();
-  // A Synkroniser fails on the network.
-  mock.fault('/list_folder/continue', 0);
-  await page.locator('#dropbox-sync').click();
-  await expect(page.locator('#sync-status')).toContainText('Synkronisering feilet (Feilkode SYNC-002)');
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  // Another device registers an import meanwhile.
-  mock.put(
-    '/.app/imports.json',
-    JSON.stringify({
-      version: 1,
-      imports: {
-        bandet: {
-          name: 'Bandet',
-          folder: 'https://www.dropbox.com/scl/fo/kilde/Bandet?rlkey=a',
-          songbookId: 'standard',
-        },
-      },
-    }),
-  );
-  // After 3 minutes the next Synkroniser goes well and offers to take over.
-  await page.clock.fastForward(3 * 60_000);
-  await page.locator('#dropbox-sync').click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(takeoverText);
-  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  // The run is finished apart from the offer: the earlier failure is gone, the status is as after the
-  // Synkroniser before 3 minutes, and the import list is refreshed.
-  await expect(page.locator('#sync-status')).toHaveText(status);
-  await expect(page.locator('#import-list .row-title')).toHaveText(['Bandet']);
-  expect(claims()).toEqual([id]);
-});
-
-test('#171 2/19: «Avbryt» in the takeover dialog is followed by a postponed songbook name question', async ({
-  page,
-  context,
-}) => {
-  const {mock, dialog} = await twoBookNames(page, context, {clock: true});
-  const {id, claims} = abandonedUpload(mock, '/Songbooks/Band A');
-  // An automatic run notes the other device's unfinished first upload, without a dialog.
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  await expect(dialog).toHaveCount(0);
-  await page.clock.fastForward(3 * 60_000);
-  await page.locator('#dropbox-sync').click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(takeoverText);
-  await dialog.getByRole('button', {name: 'Avbryt', exact: true}).click();
-  // The postponed question is asked as at every Synkroniser.
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(bookNameText);
-  await expect(dialog.locator('.dialog-footer button')).toHaveText(['Lokal versjon', 'Dropbox']);
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  expect(claims()).toEqual([id]);
-  await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
 });
 
 /**

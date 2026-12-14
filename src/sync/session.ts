@@ -50,8 +50,6 @@ export class SyncSession {
   confirmedLinks: Partial<Record<FileKind['field'], Record<string, FileLink>>> = {};
   publicationMoves: Set<string> | undefined;
   claims: UploadClaim[] = [];
-  /** Other devices' first uploads have stood unchanged for 3 minutes: Synkroniser offers them over (#171 4). */
-  abandonedUploads: string | undefined;
   /** Shared-folder listings already received in this run, so a probe is not listed twice. */
   importListings = new Map<string, SharedListing>();
   /** The imports that answer for the files in their import folders in this run (#183). */

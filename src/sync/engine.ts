@@ -23,9 +23,7 @@ export function syncEngine(
   // The lock is renewed only while an operation runs; one that ends holding it leaves it as it is (#171 4).
   const renewing = <T>(operation: Promise<T>) => operation.finally(() => s.fence?.stop());
   return {
-    /** `takeover`: the revision of another device's lock the user chose to take over (#171 4). */
-    run: (manual: boolean, resolution?: Resolution, takeover?: string) =>
-      renewing(run(s, manual, resolution, takeover)),
+    run: (manual: boolean, resolution?: Resolution) => renewing(run(s, manual, resolution)),
     refreshPublication: () => renewing(refreshPublication(s)),
     executePublication: (choices: PublicationChoice[], retryConflicts?: boolean, confirmedMoves?: Set<string>) =>
       renewing(executePublication(s, choices, retryConflicts, confirmedMoves)),

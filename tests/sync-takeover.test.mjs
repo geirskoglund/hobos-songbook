@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {fixture, song} from './sync-fixture.mjs';
 import {syncEngine} from '../src/sync/engine.ts';
 import {parseUploadIndex} from '../src/sync/bridge.ts';
-import {DeferredSync, RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
+import {DeferredSync, ForeignLock, RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {libraryPath, mutationPath, uploadIndexPath} from '../src/core/paths.ts';
 
 // #171 4: en enhet som ikke kommer tilbake. En synkronisering som pågår, fornyer låsen omtrent hvert
-// minutt; står en annen enhets lås uendret i 3 minutter, tilbyr Synkroniser å ta over. Likt for sang og
-// setliste, gjennom samme synkløp. Klokken er styrt: ingen ekte venting.
+// minutt; står en annen enhets lås uendret i 3 minutter, tar enheten over og fullfører uten dialog (#265).
+// Likt for sang og setliste, gjennom samme synkløp. Klokken er styrt: ingen ekte venting.
 
 const minute = 60_000;
 const other = '00000000-0000-4000-8000-0000000000aa';
@@ -48,10 +48,10 @@ const kinds = {
 
 const engine = (device, files) => syncEngine(device.storage, files, 'account', {valid: () => true, changed() {}});
 /** One Synkroniser, as the app runs it: a run that must plan again is run again, at most twice more. */
-async function sync(device, files, {manual = true, takeover} = {}) {
+async function sync(device, files, {manual = true} = {}) {
   for (let attempt = 0; ; attempt++)
     try {
-      return await engine(device, files).run(manual, undefined, takeover);
+      return await engine(device, files).run(manual);
     } catch (error) {
       if (!(error instanceof RetrySync) || attempt === 2) throw error;
     }
@@ -67,21 +67,28 @@ const settle = async (n = 20) => {
 const lock = cloud => JSON.parse(cloud.entries.get(mutationPath).text);
 const library = cloud => JSON.parse(cloud.entries.get(libraryPath).text);
 const claims = cloud => Object.values(JSON.parse(cloud.entries.get(uploadIndexPath)?.text ?? '{"entries":{}}').entries);
-/** The other device's lock is to be offered over: a deferral that names the lock's revision. */
-const offered = error => error instanceof DeferredSync && typeof error.rev === 'string';
-/** A Synkroniser that waits for the other device: a deferral, no dialog, no failure. */
-async function waits(device, cloud) {
-  const {error} = await outcome(sync(device, cloud.files));
-  assert.ok(error instanceof DeferredSync, String(error));
-  assert.ok(!(error instanceof RetrySync));
-  assert.equal(offered(error), false, 'no takeover offered');
+/**
+ * A run that waits for another device's lock: a deferral without a failure, that tells when the device
+ * looks again by itself (#265). `files`: the device's files, when not the cloud's own.
+ */
+async function waits(device, cloud, {manual = true, files = cloud.files} = {}) {
+  const {error} = await outcome(sync(device, files, {manual}));
+  assert.ok(error instanceof ForeignLock, String(error));
   assert.equal(device.data.state.failure, undefined);
+  assert.notEqual(lock(cloud).owner, device.data.state.mutationOwner);
+  return error;
 }
-async function offer(device, cloud) {
-  const {error} = await outcome(sync(device, cloud.files));
-  assert.ok(offered(error), String(error));
-  assert.equal(device.data.state.failure, undefined);
-  return error.rev;
+/** The device's files, whose first read of the lock gives `entry`: the lock as the device read it before it changed. */
+function seenBefore(files, entry) {
+  let first = true;
+  return {
+    ...files,
+    async read(path) {
+      if (path !== mutationPath || !first) return files.read(path);
+      first = false;
+      return structuredClone(entry);
+    },
+  };
 }
 
 /** Device A with the Standard and Band books synchronised, and device B joined to it. A's Dropbox is the cloud. */
@@ -242,26 +249,27 @@ async function abandonedLock(cloud) {
 }
 
 for (const [name, kind] of Object.entries(kinds)) {
-  test(`#171 18/19: Synkroniser with a new ${name} waits without a dialog for 3 minutes, then offers the takeover, and «Ta over» finishes`, async t => {
+  test(`#171 18 / #265: a run with a new ${name} waits for another device's lock for 3 minutes by its own clock, looks again by itself then, and takes over and finishes without a dialog, also in an automatic run`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices();
     await abandonedLock(a);
     b.change(d => kind.add(d, 'b2'));
-    await waits(b, a);
-    t.mock.timers.tick(3 * minute - 1);
-    await waits(b, a);
+    // The device looks again when the lock has stood unchanged for 3 minutes since it first saw it.
+    assert.equal((await waits(b, a)).after, 3 * minute);
+    t.mock.timers.tick(minute);
+    assert.equal((await waits(b, a, {manual: false})).after, 2 * minute);
+    t.mock.timers.tick(2 * minute - 1);
+    assert.equal((await waits(b, a)).after, 1);
+    assert.equal(lock(a).owner, other);
     t.mock.timers.tick(1);
-    const rev = await offer(b, a);
-    assert.equal(rev, a.entries.get(mutationPath).rev);
-    // An automatic run waits too; the dialog is the controller's, at Synkroniser only.
-    const state = await sync(b, a.files, {takeover: rev});
+    const state = await sync(b, a.files, {manual: false});
     assert.equal(state.failure, undefined);
     assert.equal(state.pending, false);
     assert.equal(lock(a).owner, null);
     once(a, kind, 'b2', [b]);
   });
 
-  test(`#171 20: a run with a ${name} that lasts more than 3 minutes renews the lock and is never offered over`, async t => {
+  test(`#171 20: a run with a ${name} that lasts more than 3 minutes renews the lock and is never taken over`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices();
     const w = wrap(a.files),
@@ -287,7 +295,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     once(a, kind, 'b2', [a, b]);
   });
 
-  test(`#171 21: when the device with a ${name} renews before «Ta over», the takeover does not happen and no dialog follows`, async t => {
+  test(`#171 21 / #265: when the device with a ${name} renews after the other device read its lock that had stood for 3 minutes, the takeover does not happen, without a failure`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices();
     const w = wrap(a.files),
@@ -299,16 +307,16 @@ for (const [name, kind] of Object.entries(kinds)) {
     await waits(b, a);
     t.mock.timers.tick(3 * minute);
     await settle();
-    const rev = await offer(b, a);
-    // A was only away: its renewal goes through before B answers, and its run goes on.
+    // B reads the lock as it has stood; A was only away, and its renewal goes through before B's takeover.
+    const seen = structuredClone(a.entries.get(mutationPath));
     const busy = w.hold('moveBatch');
     await w.wake();
     await busy.reaching;
-    assert.notEqual(a.entries.get(mutationPath).rev, rev);
-    const {error} = await outcome(sync(b, a.files, {takeover: rev}));
-    assert.ok(error instanceof DeferredSync && !offered(error) && !(error instanceof RetrySync), String(error));
-    assert.equal(b.data.state.failure, undefined);
-    await waits(b, a);
+    assert.notEqual(a.entries.get(mutationPath).rev, seen.rev);
+    assert.equal((await waits(b, a, {files: seenBefore(a.files, seen)})).after, 3 * minute);
+    assert.equal(lock(a).owner, a.data.state.mutationOwner);
+    // The renewed lock is new to B: it waits another 3 minutes.
+    assert.equal((await waits(b, a)).after, 3 * minute);
     busy.release();
     const {value, error: failed} = await running;
     assert.equal(failed, undefined);
@@ -319,7 +327,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     once(a, kind, 'b2', [a, b]);
   });
 
-  test(`#171 21: two devices with a ${name} that take over at the same time: only one succeeds, the other gets no dialog and no failure`, async t => {
+  test(`#171 21: two devices with a ${name} that take over at the same time: only one succeeds, the other waits without a failure`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices();
     const c = fixture();
@@ -334,18 +342,10 @@ for (const [name, kind] of Object.entries(kinds)) {
     await waits(b, a);
     await waits(c, a);
     t.mock.timers.tick(3 * minute);
-    const rev = await offer(b, a);
-    assert.equal(await offer(c, a), rev);
     // C read the lock before B's takeover reached Dropbox.
     const stale = structuredClone(a.entries.get(mutationPath));
-    await sync(b, a.files, {takeover: rev});
-    const late = {
-      ...a.files,
-      read: async path => (path === mutationPath ? structuredClone(stale) : a.files.read(path)),
-    };
-    const {error} = await outcome(sync(c, late, {takeover: rev}));
-    assert.ok(error instanceof DeferredSync && !offered(error) && !(error instanceof RetrySync), String(error));
-    assert.equal(c.data.state.failure, undefined);
+    assert.equal((await sync(b, a.files)).pending, false);
+    assert.equal((await waits(c, a, {files: seenBefore(a.files, stale)})).after, 3 * minute);
     assert.notEqual(lock(a).owner, other);
     const state = await sync(c, a.files);
     assert.equal(state.failure, undefined);
@@ -371,8 +371,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     await waits(b, a);
     t.mock.timers.tick(3 * minute);
     await settle();
-    const rev = await offer(b, a);
-    const taken = await sync(b, a.files, {takeover: rev});
+    const taken = await sync(b, a.files);
     // #171 23: the abandoned first upload no longer keeps B waiting: it is placed and taken in.
     assert.equal(taken.failure, undefined);
     assert.equal(taken.pending, false);
@@ -420,7 +419,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     await waits(b, a);
     t.mock.timers.tick(3 * minute);
     await settle();
-    const taken = await sync(b, a.files, {takeover: await offer(b, a)});
+    const taken = await sync(b, a.files);
     assert.equal(taken.failure, undefined);
     assert.equal(taken.pending, false);
     assert.deepEqual(claims(a), []);
@@ -444,7 +443,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     await waits(b, a);
     t.mock.timers.tick(3 * minute);
     await settle();
-    const taken = await sync(b, a.files, {takeover: await offer(b, a)});
+    const taken = await sync(b, a.files);
     assert.equal(taken.failure, undefined);
     // The move A sent before it went away reaches Dropbox after the takeover.
     await w.wake();
@@ -484,7 +483,7 @@ for (const [name, kind] of Object.entries(kinds)) {
           if (fired) t.mock.timers.tick(3 * minute);
           else t.mock.timers.setTime(Date.now() + 3 * minute);
           await settle();
-          const taken = await sync(b, a.files, {takeover: await offer(b, a)});
+          const taken = await sync(b, a.files);
           assert.equal(taken.failure, undefined);
           assert.equal(taken.pending, false);
           // A wakes, and the answer to its renewal comes after the answers to what it does next.
@@ -506,7 +505,7 @@ for (const [name, kind] of Object.entries(kinds)) {
           assert.equal(lock(a).owner, null);
         });
 
-  test(`#171 4: a renewal under way when a run with a moved ${name} ends holding the lock writes nothing more, and another device is offered the takeover`, async t => {
+  test(`#171 4: a renewal under way when a run with a moved ${name} ends holding the lock writes nothing more, and the device's next Synkroniser is not stopped as taken over`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices(d => kind.add(d, 'm1'));
     let reached,
@@ -552,11 +551,9 @@ for (const [name, kind] of Object.entries(kinds)) {
     // No renewal is scheduled or written once the run has ended.
     assert.equal(lockWrites, 2);
     assert.equal(a.entries.get(mutationPath).rev, rev);
-    // Another device sees the lock stand still and is offered the takeover.
+    // Another device sees the lock.
     b.change(d => kind.add(d, 'b2'));
-    await waits(b, a);
-    t.mock.timers.tick(3 * minute);
-    assert.equal(await offer(b, a), rev);
+    assert.equal((await waits(b, a)).after, 3 * minute);
     // The device's next Synkroniser is not stopped as taken over, and at most two finish the move.
     for (let i = 0; i < 2; i++) assert.equal((await sync(a, a.files)).failure, undefined);
     assert.equal(a.data.state.pending, false);
@@ -572,7 +569,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     [' with a claim without an owner, as older code wrote it,', {ownerless: true}],
     [' whose move Dropbox made before the answer was lost', {sent: true}],
   ])
-    test(`#171 18/19/23: a first upload of a ${name}${variant} that failed after the lock was released waits without a dialog for 3 minutes, then «Ta over» finishes, and the device that comes back has it once`, async t => {
+    test(`#171 18/23 / #265: a first upload of a ${name}${variant} that failed after the lock was released waits for 3 minutes, then Synkroniser takes it over and finishes without a dialog, and the device that comes back has it once`, async t => {
       t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
       const {a, b} = await devices();
       await failedFirstUpload(a, kind, 'a2', how);
@@ -581,10 +578,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       t.mock.timers.tick(3 * minute - 1);
       await unfinished(b, a);
       t.mock.timers.tick(1);
-      // An automatic run offers nothing; the dialog is the controller's, at Synkroniser only.
-      await unfinished(b, a, {manual: false});
-      const rev = await offer(b, a);
-      const taken = await sync(b, a.files, {takeover: rev});
+      const taken = await sync(b, a.files);
       // #171 23: the abandoned first upload no longer keeps B waiting: it is placed and taken in.
       assert.equal(taken.failure, undefined);
       assert.equal(taken.pending, false);
@@ -597,50 +591,18 @@ for (const [name, kind] of Object.entries(kinds)) {
       once(a, kind, 'b2', [a, b]);
     });
 
-  test(`#171 19: a Synkroniser that offers a failed first upload of a ${name} over has finished everything else and says so; one that offers a stalled lock over has not`, async t => {
+  test(`#171 21: when the device with a failed first upload of a ${name} comes back before the other device takes it over, the takeover does not happen`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices();
     await failedFirstUpload(a, kind, 'a2');
     b.change(d => kind.add(d, 'b2'));
     await unfinished(b, a);
     t.mock.timers.tick(3 * minute);
-    const {error} = await outcome(sync(b, a.files));
-    assert.ok(offered(error), String(error));
-    // The run went through: it is reported as finished, with the state it ended in.
-    assert.ok(error.finished, 'finished');
-    assert.equal(error.finished.failure, undefined);
-    assert.equal(error.finished.pending, true);
-    once(a, kind, 'b2', [b]);
-    assert.equal(lock(a).owner, null);
-    // A stalled lock defers the run itself: nothing is finished.
-    const c = fixture();
-    c.change(d => {
-      d.songs = [];
-      d.personal = [];
-    });
-    await sync(c, a.files);
-    await abandonedLock(a);
-    c.change(d => kind.add(d, 'c2'));
-    await waits(c, a);
-    t.mock.timers.tick(3 * minute);
-    const stalled = await outcome(sync(c, a.files));
-    assert.ok(offered(stalled.error), String(stalled.error));
-    assert.equal(stalled.error.finished, undefined);
-  });
-
-  test(`#171 21: when the device with a failed first upload of a ${name} comes back before «Ta over», the takeover does not happen and no dialog follows`, async t => {
-    t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
-    const {a, b} = await devices();
-    await failedFirstUpload(a, kind, 'a2');
-    b.change(d => kind.add(d, 'b2'));
-    await unfinished(b, a);
-    t.mock.timers.tick(3 * minute);
-    const rev = await offer(b, a);
-    // A was only away: it places its first upload before B answers.
+    // A was only away: it places its first upload before B's next run.
     const back = await sync(a, a.files);
     assert.equal(back.failure, undefined);
     assert.equal(back.pending, false);
-    const state = await sync(b, a.files, {takeover: rev});
+    const state = await sync(b, a.files);
     assert.equal(state.failure, undefined);
     assert.equal(state.pending, false);
     await sync(a, a.files);
@@ -649,7 +611,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     assert.equal(a.data.state.conflicts.length, 0);
   });
 
-  test(`#171 21: two devices that take over a failed first upload of a ${name} at the same time: only one places it, the other gets no dialog and no failure`, async t => {
+  test(`#171 21: two devices that take over a failed first upload of a ${name}: only one places it, the other has no failure`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices();
     const c = fixture();
@@ -664,10 +626,8 @@ for (const [name, kind] of Object.entries(kinds)) {
     await unfinished(b, a);
     await unfinished(c, a);
     t.mock.timers.tick(3 * minute);
-    const rev = await offer(b, a);
-    assert.equal(await offer(c, a), rev);
-    assert.equal((await sync(b, a.files, {takeover: rev})).pending, false);
-    const state = await sync(c, a.files, {takeover: rev});
+    assert.equal((await sync(b, a.files)).pending, false);
+    const state = await sync(c, a.files);
     assert.equal(state.failure, undefined);
     assert.equal(state.pending, false);
     await sync(b, a.files);
@@ -770,7 +730,8 @@ test('#171 4: a lock file that is replaced is never taken over', async t => {
   b.change(d => kinds.song.add(d, 'b2'));
   a.entries.delete(mutationPath);
   await a.files.write(mutationPath, JSON.stringify({version: 1, owner: other, libraryRev: null}), null);
-  const {error} = await outcome(sync(b, a.files, {takeover: a.entries.get(mutationPath).rev}));
+  t.mock.timers.tick(3 * minute);
+  const {error} = await outcome(sync(b, a.files));
   assert.ok(error instanceof SyncFailure && error.info.code === failureCodes.manifest, String(error));
   assert.equal(lock(a).owner, other);
 });
@@ -859,7 +820,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     ['a first upload that failed after the lock was released', 'uploads'],
   ])
     for (const sent of [false, true])
-      test(`#171 2/19/23: «Ta over» of ${situation}, with a ${name}, whose placement the network breaks${sent ? ' after Dropbox made the move' : ''}, is finished by the next Synkroniser, and the device that comes back has it once`, async t => {
+      test(`#171 2/23 / #265: a takeover of ${situation}, with a ${name}, whose placement the network breaks${sent ? ' after Dropbox made the move' : ''}, is finished by the next Synkroniser, and the device that comes back has it once`, async t => {
         t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
         const {a, b} = await devices();
         let w, running;
@@ -876,7 +837,6 @@ for (const [name, kind] of Object.entries(kinds)) {
         else await waits(b, a);
         t.mock.timers.tick(3 * minute);
         await settle();
-        const rev = await offer(b, a);
         let broken = true;
         const flaky = {
           ...a.files,
@@ -887,7 +847,7 @@ for (const [name, kind] of Object.entries(kinds)) {
             throw networkFailure();
           },
         };
-        const {error} = await outcome(sync(b, flaky, {takeover: rev}));
+        const {error} = await outcome(sync(b, flaky));
         assert.ok(error instanceof SyncFailure && error.info.code === failureCodes.network, String(error));
         // The next Synkroniser finishes the takeover, without a dialog and without a failure.
         const state = await sync(b, a.files);
@@ -919,7 +879,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       await waits(b, a);
       t.mock.timers.tick(3 * minute);
       await settle();
-      const taken = await sync(b, a.files, {takeover: await offer(b, a)});
+      const taken = await sync(b, a.files);
       assert.equal(taken.failure, undefined);
       assert.equal(taken.pending, false);
       await w.wake();
@@ -938,7 +898,7 @@ for (const [name, kind] of Object.entries(kinds)) {
     });
 }
 
-/** Before «Ta over»: the device's new item waits, by `how`, for a device that is gone. */
+/** Before the takeover: the device's new item waits, by `how`, for a device that is gone, for 3 minutes. */
 async function abandon(t, a, b, kind, how) {
   let w, running;
   if (how === 'uploads') await failedFirstUpload(a, kind, 'a2');
@@ -955,7 +915,6 @@ async function abandon(t, a, b, kind, how) {
   t.mock.timers.tick(3 * minute);
   await settle();
   return {
-    rev: await offer(b, a),
     async wake() {
       if (!w) return;
       await w.wake();
@@ -970,7 +929,7 @@ const takeovers = [
 
 for (const [name, kind] of Object.entries(kinds)) {
   for (const [situation, how] of takeovers)
-    test(`#171 2/3/23: «Ta over» of ${situation}, with a ${name} that Dropbox refuses to place, keeps the claim: the run stops with a failure, and the next Synkroniser places the ${name}`, async t => {
+    test(`#171 2/3/23 / #265: a takeover of ${situation}, with a ${name} that Dropbox refuses to place, keeps the claim: the run stops with a failure, and the next Synkroniser places the ${name}`, async t => {
       t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
       const {a, b} = await devices();
       const gone = await abandon(t, a, b, kind, how);
@@ -991,7 +950,7 @@ for (const [name, kind] of Object.entries(kinds)) {
           };
         },
       };
-      const {error} = await outcome(sync(b, throttled, {takeover: gone.rev}));
+      const {error} = await outcome(sync(b, throttled));
       assert.ok(refused > 0, 'placement tried');
       assert.ok(error instanceof SyncFailure && error.info.code === failureCodes.throttled, String(error));
       // Nothing is lost: the claim and the staged file are still there.
@@ -1016,7 +975,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
       const {a, b} = await devices();
       const gone = await abandon(t, a, b, kind, how);
-      const taken = await sync(b, a.files, {takeover: gone.rev});
+      const taken = await sync(b, a.files);
       assert.equal(taken.failure, undefined);
       assert.equal(taken.pending, false);
       await gone.wake();
@@ -1039,7 +998,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       assert.deepEqual(claims(a), []);
     });
 
-  /** Device A goes away in a run with a new item, holding the lock, and B is offered the takeover. */
+  /** Device A goes away in a run with a new item, holding the lock, and B's lock has stood for 3 minutes; `seen` is the lock B read. */
   async function killed(t) {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices();
@@ -1053,20 +1012,18 @@ for (const [name, kind] of Object.entries(kinds)) {
     await waits(b, a);
     t.mock.timers.tick(3 * minute);
     await settle();
-    return {a, b, rev: await offer(b, a)};
+    return {a, b, seen: structuredClone(a.entries.get(mutationPath))};
   }
 
-  test(`#171 21: a device opened again with its own lock and a new ${name} writes the lock before anything else, so a «Ta over» from an older observation does not happen and no dialog follows`, async t => {
-    const {a, b, rev} = await killed(t);
+  test(`#171 21 / #265: a device opened again with its own lock and a new ${name} writes the lock before anything else, so a takeover from an older observation does not happen`, async t => {
+    const {a, b, seen} = await killed(t);
     const again = wrap(a.files),
       busy = again.hold('commitBatch');
     const running = outcome(engine(a, again.files).run(true));
     await busy.reaching;
     assert.equal(lock(a).owner, a.data.state.mutationOwner);
-    assert.notEqual(a.entries.get(mutationPath).rev, rev);
-    const {error} = await outcome(sync(b, a.files, {takeover: rev}));
-    assert.ok(error instanceof DeferredSync && !offered(error) && !(error instanceof RetrySync), String(error));
-    assert.equal(b.data.state.failure, undefined);
+    assert.notEqual(a.entries.get(mutationPath).rev, seen.rev);
+    await waits(b, a, {files: seenBefore(a.files, seen)});
     assert.equal(lock(a).owner, a.data.state.mutationOwner);
     busy.release();
     const {value, error: failed} = await running;
@@ -1077,11 +1034,11 @@ for (const [name, kind] of Object.entries(kinds)) {
     once(a, kind, 'b2', [a, b]);
   });
 
-  test(`#171 22: a device opened again with its own lock and a new ${name}, whose lock write loses to a «Ta over», is taken over and changes nothing in Dropbox`, async t => {
-    const {a, b, rev} = await killed(t);
+  test(`#171 22 / #265: a device opened again with its own lock and a new ${name}, whose lock write loses to the other device's takeover, is taken over and changes nothing in Dropbox`, async t => {
+    const {a, b} = await killed(t);
     // The device read its own lock before the takeover reached Dropbox.
     const stale = structuredClone(a.entries.get(mutationPath));
-    assert.equal((await sync(b, a.files, {takeover: rev})).failure, undefined);
+    assert.equal((await sync(b, a.files)).failure, undefined);
     let first = true;
     const again = wrap({
       ...a.files,
@@ -1092,7 +1049,7 @@ for (const [name, kind] of Object.entries(kinds)) {
       },
     });
     const {error} = await outcome(engine(a, again.files).run(true));
-    assert.ok(error instanceof DeferredSync && !offered(error) && !(error instanceof RetrySync), String(error));
+    assert.ok(error instanceof DeferredSync && !(error instanceof RetrySync), String(error));
     assert.equal(a.data.state.failure, undefined);
     assert.deepEqual(again.changesAfterRenewalFailed(), []);
     assert.deepEqual(
@@ -1125,7 +1082,7 @@ const inDeleted = (cloud, kind, id) =>
       kind.holds(entry.text, id),
   );
 for (const [name, kind] of Object.entries(kinds)) {
-  // «Ta over» places the abandoned first upload where the content of its songbook goes when the device that
+  // The takeover places the abandoned first upload where the content of its songbook goes when the device that
   // takes over has deleted that songbook with a target: in the target, as the content of a deleted songbook
   // goes, never in the folder that is archived (#171 4).
   for (const [variant, abandon] of [
@@ -1141,8 +1098,7 @@ for (const [name, kind] of Object.entries(kinds)) {
         await waits(b, a);
         t.mock.timers.tick(3 * minute);
         await settle();
-        const rev = await offer(b, a);
-        return {rev, back: async () => (await w.wake(), await running)};
+        return {back: async () => (await w.wake(), await running)};
       },
     ],
     [
@@ -1151,17 +1107,16 @@ for (const [name, kind] of Object.entries(kinds)) {
         await failedFirstUpload(a, kind, 'a2', {book: 'band'});
         await unfinished(b, a);
         t.mock.timers.tick(3 * minute);
-        const rev = await offer(b, a);
         deleteBand(b);
-        return {rev, back: async () => {}};
+        return {back: async () => {}};
       },
     ],
   ])
-    test(`#171 2/3/23: «Ta over» of a first upload of a ${name} in Band ${variant}, on a device that has deleted Band with Standard as its target, puts the ${name} in Standard once, on both devices`, async t => {
+    test(`#171 2/3/23 / #265: a takeover of a first upload of a ${name} in Band ${variant}, on a device that has deleted Band with Standard as its target, puts the ${name} in Standard once, on both devices`, async t => {
       t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
       const {a, b} = await devices();
-      const {rev, back} = await abandon(a, b, t);
-      const taken = await sync(b, a.files, {takeover: rev});
+      const {back} = await abandon(a, b, t);
+      const taken = await sync(b, a.files);
       assert.equal(taken.failure, undefined);
       assert.equal(taken.pending, false);
       assert.deepEqual(claims(a), []);
@@ -1179,10 +1134,10 @@ for (const [name, kind] of Object.entries(kinds)) {
         );
     });
 
-  // Without a takeover, as before #171: a device that failed its first upload into Band, deleted with
+  // Before 3 minutes, without a takeover, as before #171: a device that failed its first upload into Band, deleted with
   // Standard as its target by another device, puts the file in Band when it comes back, and the deletion
   // archives it. Unchanged on purpose.
-  test(`#171 4: without «Ta over», a failed first upload of a ${name} into Band that another device deletes ends in the archived Band, as before`, async t => {
+  test(`#171 4: before 3 minutes, a failed first upload of a ${name} into Band that another device deletes ends in the archived Band, as before`, async t => {
     t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1_000_000});
     const {a, b} = await devices();
     await failedFirstUpload(a, kind, 'a2', {book: 'band'});
