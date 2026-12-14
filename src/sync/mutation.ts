@@ -8,6 +8,8 @@ type Lock = {version: 1; owner: string | null; libraryRev: string | null; renewa
 const renewInterval = 60_000;
 /** Another device's lock unchanged this long, by this device's own clock, means its owner is gone. */
 const abandonedAfter = 3 * 60_000;
+/** A newer local change on the device stopped the run. */
+const localChange = (error: unknown) => error instanceof DeferredSync && error.reason === 'changed';
 function parse(text: string): Lock {
   try {
     const value = JSON.parse(text);
@@ -40,7 +42,13 @@ function parse(text: string): Lock {
 export function mutationFence(
   files: RemoteFiles,
   state: SyncState,
-  hooks: {check(): Promise<void>; save(): Promise<void>; interrupt(error: unknown): void},
+  hooks: {
+    check(): Promise<void>;
+    save(): Promise<void>;
+    interrupt(error: unknown): void;
+    /** Records the release on the device also when a newer local change keeps the run from saving (#263). */
+    released?(): Promise<void>;
+  },
 ) {
   let held = false,
     revision: string | undefined,
@@ -273,7 +281,12 @@ export function mutationFence(
     if (!held) return;
     // The exact revision is the ownership proof, including when an older release
     // response was lost. A fresh acquire always precedes any subsequent write.
-    await hooks.check();
+    // A newer local change concerns no file in Dropbox: the lock is released all the same (#263).
+    try {
+      await hooks.check();
+    } catch (error) {
+      if (!localChange(error)) throw error;
+    }
     const libraryRev = state.library?.rev ?? null,
       text = JSON.stringify({version: 1, owner: null, libraryRev});
     let result;
@@ -289,7 +302,13 @@ export function mutationFence(
     state.mutationPending = false;
     delete state.mutationHeld;
     if (result?.id === state.mutationFileId && result.rev) state.mutationRelease = {rev: result.rev, libraryRev};
-    await hooks.save();
+    try {
+      await hooks.save();
+    } catch (error) {
+      // The run still stops for the newer local change, as it would have.
+      if (localChange(error) && hooks.released) await hooks.released();
+      throw error;
+    }
   }
   return {acquire, fresh, release, stop, uploads};
 }

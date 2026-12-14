@@ -24,6 +24,7 @@ import {
   type RemoteFiles,
 } from '../core/sync-model.ts';
 import type {NamespaceJob, SyncState} from './state.ts';
+import {awaitJob, jobDelays} from './job-wait.ts';
 
 type Hooks = {
   check(): Promise<void>;
@@ -825,16 +826,13 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
           ? files.checkDeleteBatch
           : files.checkCreateFoldersBatch;
     if (!check) throw bad(job.kind, 'Batchstatus mangler.');
-    for (const delay of [0, 250, 750, 1500, 3000]) {
+    // About two minutes of the active run, with growing intervals (#263).
+    for (const delay of jobDelays) {
       if (!job.jobId) {
         if (await launch(job, false, plannedNow, revalidations)) return;
         continue;
       }
-      for (let left = delay; left > 0; left -= 100) {
-        await hooks.check();
-        await new Promise(resolve => setTimeout(resolve, Math.min(100, left)));
-      }
-      await hooks.check();
+      await awaitJob(delay, hooks.check);
       let reply: MoveReply;
       try {
         reply = await check(job.jobId, job.attempt);

@@ -288,6 +288,39 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
       };
     });
   }
+  /**
+   * The lock this device held is released in Dropbox (#263). A newer local edit must not keep the device
+   * believing it still holds it: the next run would take the lock as taken over and discard its own
+   * unfinished first uploads. Nothing else in the state is acknowledged here.
+   */
+  async function releaseReceipt(accountId: string, owner: string, release: SyncState['mutationRelease']) {
+    const db = await database();
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('sync', 'readwrite'),
+        store = tx.objectStore('sync'),
+        get = store.get(syncStateKey(accountId));
+      get.onsuccess = () => {
+        const state: SyncState | undefined = get.result;
+        if (state?.accountId === accountId && state.mutationOwner === owner) {
+          const next: SyncState = {...state, mutationPending: false};
+          delete next.mutationHeld;
+          if (release) next.mutationRelease = release;
+          else delete next.mutationRelease;
+          store.put(next);
+        }
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = tx.onerror = () => {
+        db.close();
+        reject(
+          new SyncFailure({code: failureCodes.storage, stage: 'sync.storage'}, 'Kunne ikke lagre at låsen er frigitt.'),
+        );
+      };
+    });
+  }
   /** The account's last read import list (/.app/imports.json), shown while offline. */
   async function imports(accountId: string): Promise<ImportsRecord | undefined> {
     const db = await database();
@@ -330,6 +363,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
     recoverSessions,
     transport,
     placementReceipt,
+    releaseReceipt,
     imports,
     saveImports,
   };

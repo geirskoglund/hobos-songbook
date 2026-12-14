@@ -6,6 +6,7 @@ import {hash} from '../src/sync/model.ts';
 import {emptyJournal} from '../src/core/sync-model.ts';
 import {newSyncState} from '../src/sync/state.ts';
 import {syncEngine} from '../src/sync/engine.ts';
+import {jobDelays} from '../src/sync/job-wait.ts';
 
 async function retry(f) {
   for (let n = 0; n < 5; n++)
@@ -129,7 +130,8 @@ test('names: a destination collision during the move preserves staged data and r
   assert.notEqual(manifest(f).songs.one.fileId, foreign.id);
 });
 
-test('names: async placement stores its job ID, stops without a timer and resumes the same server job', async () => {
+test('names: async placement stores its job ID, stops without a timer and resumes the same server job', async t => {
+  t.mock.timers.enable({apis: ['setTimeout', 'Date']});
   const f = fixture(),
     move = f.files.moveBatch;
   let plan,
@@ -149,13 +151,21 @@ test('names: async placement stores its job ID, stops without a timer and resume
     checks++;
     return complete ? move(plan) : {inProgress: true};
   };
-  await assert.rejects(f.run(), error => error.reason === 'connection');
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  let ended = false;
+  const running = assert.rejects(f.run(), error => error.reason === 'connection').finally(() => (ended = true));
+  while (!ended) {
+    await turn();
+    t.mock.timers.tick(100);
+  }
+  await running;
   assert.equal(f.data.state.placement.jobId, 'move-job');
   assert.equal(f.data.state.lastManual, undefined);
   assert.equal(launches, 1);
-  assert.ok(checks >= 1 && checks <= 6);
+  assert.equal(checks, jobDelays.length);
   const stopped = checks;
-  await new Promise(resolve => setTimeout(resolve, 20));
+  t.mock.timers.tick(10 * 60_000);
+  for (let i = 0; i < 20; i++) await turn();
   assert.equal(checks, stopped, 'no checks after the allowed run has returned');
   complete = true;
   await retry(f);
