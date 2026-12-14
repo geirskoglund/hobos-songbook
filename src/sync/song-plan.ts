@@ -104,10 +104,9 @@ export async function prepareFile(
   // Synkroniser takes the linked file in as the file of an item here that has none yet, also while
   // the item waits in a conflict (#147).
   const reservations = kind.reservations(s.state);
-  if (manual && content && local && !reservations[link.id]) {
+  // It is saved with the group's next save (#268).
+  if (manual && content && local && !reservations[link.id])
     reservations[link.id] = kind.plan.reserve({...link, path: content.path, fileId: content.id});
-    await s.save();
-  }
   const context: PlanContext = {link, local, content, read: read || null, basis, layers: []};
   context.layers = kind.plan.layers(s, context);
   const shows = (conflict: FileDecision['conflict']) => kind.plan.shows(conflict, context);
@@ -196,8 +195,8 @@ export async function finishFile(s: SyncSession, kind: FileKind, plan: FilePlan)
     );
   link.path = content.path;
   link.fileId = content.id;
+  // It is saved with the group's next save, before the files that follow are sent (#268).
   kind.reservations(s.state)[link.id] = kind.plan.reserve(link);
-  await s.save();
   const finished: FilePlan = {...plan, content, intents: []};
   return {...finished, ...(await kind.plan.finish?.(s, finished))} as FilePlan & {intents: UploadIntent[]};
 }
