@@ -244,7 +244,7 @@ export function uploadQueue(
         results.set(job.key, result);
         if ('value' in result) {
           if (job.creation) {
-            await creations.accept(job, result.value);
+            creations.accept(job, result.value);
             results.delete(job.key);
           } else {
             if (job.fileId && job.fileId !== result.value.id)

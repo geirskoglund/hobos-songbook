@@ -154,7 +154,7 @@ export function creationQueue(
   }
   // The staged file is the job's text when their fingerprints are the same (#267).
   const ready = (job: UploadJob) => Boolean(job.hash && job.creation?.file?.hash === job.hash);
-  async function accept(job: UploadJob, value: FileValue) {
+  function accept(job: UploadJob, value: FileValue) {
     const c = job.creation;
     if (!c) return;
     if (c.file && c.file.id !== value.id)
@@ -168,8 +168,8 @@ export function creationQueue(
         {code: failureCodes.response, stage: 'dropbox.upload'},
         'Mellomlagringen bekreftet et annet innhold.',
       );
+    // The queue saves the group's receipts at once, before anything is placed (#268).
     c.file = receiptOf(value, job.hash);
-    await hooks.save();
   }
   async function recover(job: UploadJob): Promise<FileReceipt | null> {
     const c = job.creation;

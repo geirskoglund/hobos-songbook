@@ -558,6 +558,7 @@ async function mergeLibrary(s: SyncSession, remote: Manifest, base: Manifest, pu
  * alle filtyper (#177). Filnavnet er filtypens; køen gir et tatt navn ` (2)`.
  */
 async function reservePaths(s: SyncSession, merged: Manifest) {
+  let reserved = false;
   for (const kind of fileKinds)
     for (const item of kind.items(s.snapshot).filter(kind.own)) {
       const entry = kind.links(merged)[item.id];
@@ -566,8 +567,10 @@ async function reservePaths(s: SyncSession, merged: Manifest) {
       entry.path =
         reservations[item.id]?.path || `${merged.books[item.songbookId].path}/Private/${kind.filename(item)}`;
       reservations[item.id] = kind.plan.reserve({...entry});
-      await s.save();
+      reserved = true;
     }
+  // All the paths are saved at once, before Dropbox is contacted (#268).
+  if (reserved) await s.save();
 }
 
 /** Feil som stopper hele kjøringen. Andre feil gjelder bare den ene sangen. */
@@ -885,6 +888,8 @@ async function finishFiles(
     }
   });
   const finalResults = await batch.send(finishing.flatMap(plan => plan.intents));
+  // The files of the group are saved at once, with the songbooks once at Synkroniser (#268).
+  const changes: Record<string, unknown[]> = {};
   for (const plan of finishing) {
     const {link, local} = plan;
     if (batch.failed(kind.field, link.id) || plan.intents.some(intent => !finalResults.has(intent.key))) continue;
@@ -895,21 +900,23 @@ async function finishFiles(
     }
     for (const key of kind.decisions(link.id)) delete s.state.decisions[key];
     if (plan.apply)
-      await s.save({
-        ...(manual
-          ? {
-              books: Object.values(s.state.folders)
-                .filter(b => !b.deleted)
-                .map(({id, name}) => ({id, name})),
-            }
-          : {}),
-        [kind.field]: [item],
-        ...kind.plan.saved?.(plan),
-      });
-    else await s.save();
+      for (const [field, values] of Object.entries({[kind.field]: [item], ...kind.plan.saved?.(plan)}))
+        (changes[field] ??= []).push(...(values as unknown[]));
     if (!plan.waitingRemote) ready[link.id] = link;
     else batch.complete = false;
   }
+  if (!finishing.length) return;
+  const applied = Boolean(changes[kind.field]?.length);
+  await s.save({
+    ...(manual && applied
+      ? {
+          books: Object.values(s.state.folders)
+            .filter(b => !b.deleted)
+            .map(({id, name}) => ({id, name})),
+        }
+      : {}),
+    ...changes,
+  } as Parameters<SyncSession['save']>[0]);
 }
 
 /**
