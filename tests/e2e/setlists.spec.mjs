@@ -11,6 +11,7 @@ import {
   tool,
   fillValue,
   beginCreate,
+  outlastJob,
 } from './song-helpers.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 const url = '/hobos-songbook/test/';
@@ -2687,8 +2688,10 @@ test('#185: a publication Dropbox has not confirmed shows the message in Setlist
   context,
 }) => {
   const mock = await publishedSetlist(page, context);
+  await page.clock.install();
   const shared = '/Songbooks/Standard/Shared/Øving.setlist';
   const status = page.locator('#setlists-status');
+  const failed = async () => (await status.textContent()) === 'Publisering feilet. Prøv senere.';
   // Publiser again finishes it.
   mock.asyncMove(100);
   const release = mock.hold('/move_batch_v2');
@@ -2699,9 +2702,7 @@ test('#185: a publication Dropbox has not confirmed shows the message in Setlist
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeDisabled();
   await page.keyboard.press('Escape');
   release();
-  await expect(status).toHaveText('Publisering feilet. Prøv senere.', {
-    timeout: 12000,
-  });
+  await outlastJob(page, failed);
   // The block is released when the publication ends, also when it failed.
   await menu(page);
   await expect(page.getByRole('menuitem', {name: 'Publiser', exact: true})).toBeEnabled();
@@ -2719,7 +2720,7 @@ test('#185: a publication Dropbox has not confirmed shows the message in Setlist
   mock.asyncMove(100);
   await menu(page);
   await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
-  await expect(status).toHaveText('Publisering feilet. Prøv senere.', {timeout: 12000});
+  await outlastJob(page, failed);
   finishMoveJobs(mock);
   await syncNow(page);
   await expect.poll(() => Boolean(mock.find(shared))).toBe(true);

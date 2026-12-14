@@ -270,6 +270,13 @@ export function fixture() {
           reply: structuredClone(job.reply),
         };
     },
+    async releaseReceipt(_account, owner, release) {
+      if (data.state.mutationOwner !== owner) return;
+      data.state = {...data.state, mutationPending: false};
+      delete data.state.mutationHeld;
+      if (release) data.state.mutationRelease = structuredClone(release);
+      else delete data.state.mutationRelease;
+    },
     async snapshot() {
       return structuredClone(data);
     },

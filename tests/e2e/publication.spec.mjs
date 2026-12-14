@@ -1,7 +1,8 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {test, expect} from './fixtures.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
-import {goSongs, importAndOpenSong, openMenu, savedSongs, importListChecked} from './song-helpers.mjs';
+import {goSongs, importAndOpenSong, openMenu, outlastJob, savedSongs, importListChecked} from './song-helpers.mjs';
+import {jobDelays} from '../../src/sync/job-wait.ts';
 
 const url = '/hobos-songbook/test/';
 test.beforeEach(async ({request}) => {
@@ -452,11 +453,13 @@ test('F61/AK39-03: a publication still in progress keeps the job and leaves ordi
   context,
 }) => {
   const mock = await seed(page, context);
+  await page.clock.install();
   await go(page, 'Publisering');
   await action(page, 'Velg alle').click();
   mock.asyncMove(100);
   await action(page, 'Utfør').click();
-  await expect(page.getByText(/2 gjenstår\. Dropbox har ennå ikke bekreftet/)).toBeVisible({timeout: 12000});
+  const unconfirmed = page.getByText(/2 gjenstår\. Dropbox har ennå ikke bekreftet/);
+  await outlastJob(page, () => unconfirmed.isVisible());
   expect(mock.moveJobs.size).toBe(1);
   const [jobId] = mock.moveJobs.keys();
   await go(page, 'Synkronisering');
@@ -465,11 +468,11 @@ test('F61/AK39-03: a publication still in progress keeps the job and leaves ordi
   const start = mock.calls.length;
   await action(page, 'Synkroniser').click();
   await expect(status).toHaveText('Synkroniserer…');
-  await expect(status).toHaveText('Ikke synkronisert', {timeout: 12000});
+  await outlastJob(page, async () => (await status.textContent()) === 'Ikke synkronisert');
   await expect(page.getByRole('button', {name: 'Kopier feillogg', exact: true})).toBeHidden();
   const calls = mock.calls.slice(start);
   expect(calls.filter(call => call.endpoint.endsWith('/check_v2')).map(call => call.args.async_job_id)).toEqual(
-    Array(5).fill(jobId),
+    Array(jobDelays.length).fill(jobId),
   );
   expect(calls.filter(call => call.endpoint.endsWith('/move_batch_v2'))).toHaveLength(0);
   expect(JSON.parse(mock.find('/.app/mutation.json').text).owner).toBeTruthy();

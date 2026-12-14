@@ -168,3 +168,14 @@ export async function beginCreate(page) {
     .getByRole('button', {name: 'Fortsett', exact: true})
     .click();
 }
+/**
+ * A job Dropbox does not finish: the app asks about it for about two minutes before it gives up (#263).
+ * Moves the clock installed with `page.clock.install()` on until `done` holds.
+ */
+export async function outlastJob(page, done) {
+  for (let i = 0; i < 3000; i++) {
+    if (await done()) return;
+    await page.clock.runFor(100);
+  }
+  throw Error('The app still waits for the Dropbox job.');
+}
