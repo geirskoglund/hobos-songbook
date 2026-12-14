@@ -217,7 +217,7 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
       }
     }
     return {
-      /** With `timing`, the button copies the test address's timing log instead of an error report. */
+      /** With `timing`, the button copies the timing log instead of an error report. */
       render(message: string, enabled: boolean, timing = false) {
         const label = timing ? 'Kopier synklogg' : 'Kopier feillogg';
         source = timing ? controller.timingText : controller.reportText;

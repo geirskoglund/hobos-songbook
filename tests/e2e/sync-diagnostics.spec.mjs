@@ -87,6 +87,53 @@ test('only the copy icon acts on an error; exact message and private-data-free t
   expect(log).toMatch(/manuell ok: \d+ ms, \d+ kall, venter på Dropbox \d+ ms, utenom kall \d+ ms/);
   expect(log).toContain('[synk]');
   expect(log).toContain('files/list_folder');
+  expect(log).toContain('  Startet av: Synkroniser\n');
+  for (const forbidden of ['Songbooks', 'library.json', '.cho']) expect(log).not.toContain(forbidden);
+  expect(mock.calls.length).toBe(uploads);
+});
+test('production keeps the same timing log, with what started each run and why it was deferred', async ({
+  page,
+  context,
+}) => {
+  await stubClipboard(page);
+  const mock = await dropboxMock(context, {connected: false});
+  await context.addInitScript(() => {
+    const name = 'hobos-songbook-production:dropbox-auth-v1';
+    if (localStorage.getItem(name)) return;
+    localStorage.setItem(
+      name,
+      JSON.stringify({
+        version: 1,
+        accountId: 'dbid:fixture',
+        name: 'Prøvebruker',
+        email: 'bruker@eksempel.no',
+        accessToken: 'fixture-access',
+        refreshToken: 'fixture-refresh',
+        expires: Date.now() + 3600000,
+      }),
+    );
+  });
+  await page.goto('/hobos-songbook/app/');
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await syncPage(page);
+  await expect(page.locator('#dropbox-sync')).toBeEnabled();
+  await page.locator('#dropbox-sync').click();
+  await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
+  const timing = page.getByRole('button', {name: 'Kopier synklogg', exact: true});
+  await expect(timing).toBeVisible();
+  // Network back starts an automatic run, which has nothing to send.
+  await context.setOffline(true);
+  await context.setOffline(false);
+  const uploads = mock.calls.length;
+  await expect
+    .poll(async () => {
+      await timing.click();
+      return copiedText(page);
+    })
+    .toContain('  Startet av: nett tilbake\n  Utsatt: Ingen lokale endringer å sende.');
+  const log = await copiedText(page);
+  expect(log).toMatch(/^Synklogg Hobo's Songbook [0-9a-f]{7}\n/);
+  expect(log).toContain('  Startet av: Synkroniser\n');
   for (const forbidden of ['Songbooks', 'library.json', '.cho']) expect(log).not.toContain(forbidden);
   expect(mock.calls.length).toBe(uploads);
 });
