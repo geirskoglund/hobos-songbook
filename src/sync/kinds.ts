@@ -1,6 +1,6 @@
 import type {SyncSnapshot} from './store.ts';
 import type {Conflict, Manifest, SetlistDecision, SongDecision, SyncState} from './state.ts';
-import type {FileValue, SongLink, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
+import type {FileReceipt, FileValue, SongLink, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
 import type {SyncSession} from './session.ts';
 import {fileLocation, ownSong, songLocation, type Choice} from './model.ts';
 import {setlistFilename, songFilename} from './filenames.ts';
@@ -83,9 +83,10 @@ export interface PlanHooks {
   store(state: SyncState, plan: FilePlan, results: Map<string, UploadResult>, item: FileItem): boolean;
   /**
    * Grunnlaget etter en bekreftet opplasting av innholdet (trinn 16), også en opplasting køen
-   * gjenoppretter etter et tapt svar: filens rev og det opplastede innholdet.
+   * gjenoppretter etter et tapt svar: filens rev og det opplastede innholdet. Jobben har fortsatt
+   * teksten; den fjernes først når opplastingen er ferdig (#267).
    */
-  uploaded(state: SyncState, job: UploadJob, value: FileValue): void;
+  uploaded(state: SyncState, job: UploadJob, value: FileReceipt): void;
   /** Det sanger lagrer sammen med elementet: persondata. */
   saved?(plan: FilePlan): Parameters<SyncSession['save']>[0];
   /** Elementet er som grunnlaget sier, og det bare sanger har, er på plass. */

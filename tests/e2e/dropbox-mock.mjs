@@ -23,7 +23,18 @@ export async function dropboxMock(context, {connected = true, pageSize = 2000, b
   const foreign = new Map();
   // A foreign link with `files` lists them like Dropbox: folder by folder, with continuable cursors.
   const sharedCursors = new Map();
-  const contentHash = text => createHash('sha256').update(text).digest('hex');
+  // Dropbox' content_hash: SHA-256 of each 4 MiB block, then SHA-256 of the block hashes in order.
+  const contentHash = text => {
+    const bytes = Buffer.from(text, 'utf8'),
+      blocks = [];
+    for (let start = 0; start < bytes.length; start += 4 * 1024 * 1024)
+      blocks.push(
+        createHash('sha256')
+          .update(bytes.subarray(start, start + 4 * 1024 * 1024))
+          .digest(),
+      );
+    return createHash('sha256').update(Buffer.concat(blocks)).digest('hex');
+  };
   function sharedChildren(shared, path) {
     const result = new Map();
     for (const file of shared.files.values()) {

@@ -8,16 +8,17 @@ import {
   type FailureInfo,
 } from '../core/failure.ts';
 import {numberedPath} from './filenames.ts';
+import {contentHash} from './model.ts';
 import {metadataView, pathKey} from './remote.ts';
 import {stagingFolder, stagingPath} from '../core/paths.ts';
 import type {
+  FileReceipt,
   FileValue,
   MoveReply,
   MoveResult,
   RemoteEntry,
   RemoteFiles,
   UploadJob,
-  UploadResult,
   DeleteEntry,
 } from '../core/sync-model.ts';
 import type {SyncState, UploadClaim} from './state.ts';
@@ -30,6 +31,15 @@ import {awaitJob, jobDelays} from './job-wait.ts';
  */
 const adoptKey = (operationId: string) => `adopt:${operationId}`;
 export const adoptedKey = (key: string) => key.startsWith(adoptKey(''));
+/** A placed file's receipt, or why Dropbox refused the placement. */
+type PlaceResult = {value: FileReceipt} | {failure: FailureInfo};
+/** The fingerprint Dropbox gives the file, or the one of its text when the answer has none (#267). */
+export const fingerprint = async (value: FileValue) => value.hash ?? (await contentHash(value.text));
+/** What is kept of a file Dropbox confirmed: ID, rev, path and fingerprint, never its text (#267). */
+export function receiptOf(value: FileReceipt, hash?: string): FileReceipt {
+  const fingerprint = value.hash ?? hash;
+  return {id: value.id, rev: value.rev, path: value.path, ...(fingerprint ? {hash: fingerprint} : {})};
+}
 /** New user-visible files commit first to an app-owned, never-reused path.
  * A readable destination and matching bytes alone cannot prove ownership. */
 export function creationQueue(
@@ -38,7 +48,7 @@ export function creationQueue(
   hooks: {
     check(): Promise<void>;
     save(): Promise<void>;
-    record(job: UploadJob, value: FileValue): void;
+    record(job: UploadJob, value: FileReceipt): void;
     beforePlace(jobs: UploadJob[]): Promise<void>;
     receipt?(job: NonNullable<SyncState['placement']>): Promise<void>;
   },
@@ -46,9 +56,17 @@ export function creationQueue(
   const jobs = (state.uploads ??= {});
   const inspect = (path: string) => (files.inspectFile ?? files.read)(path);
   const adopted = (job: UploadJob) => adoptedKey(job.key);
-  const record = (job: UploadJob, value: FileValue) => {
+  const record = (job: UploadJob, value: FileReceipt) => {
     if (!adopted(job)) hooks.record(job, value);
   };
+  /** The upload is finished: its receipt is kept, its text is not (#267). A finished upload stays as it is. */
+  function finish(job: UploadJob, value: FileReceipt) {
+    if (job.status === 'done') return;
+    job.value = receiptOf(value, job.hash);
+    job.status = 'done';
+    record(job, value);
+    delete job.text;
+  }
   async function metadata(): Promise<(path: string) => Promise<RemoteEntry | null>> {
     await hooks.check();
     if (files.metadataSnapshot) {
@@ -127,12 +145,15 @@ export function creationQueue(
     job.creation.folderId ??= (await files.folder(parent)).id;
     await hooks.check();
   }
-  function request(job: UploadJob): UploadJob {
-    const c = job.creation;
-    if (!c) return job;
-    return {...job, path: c.path, rev: c.file?.rev ?? null, ...(c.file ? {fileId: c.file.id} : {})};
+  /** What is sent for a job that is not finished, and so has its text. */
+  function request(job: UploadJob): UploadJob & {text: string} {
+    const c = job.creation,
+      sent = {...job, text: job.text!};
+    if (!c) return sent;
+    return {...sent, path: c.path, rev: c.file?.rev ?? null, ...(c.file ? {fileId: c.file.id} : {})};
   }
-  const ready = (job: UploadJob) => Boolean(job.creation?.file?.text === job.text);
+  // The staged file is the job's text when their fingerprints are the same (#267).
+  const ready = (job: UploadJob) => Boolean(job.hash && job.creation?.file?.hash === job.hash);
   async function accept(job: UploadJob, value: FileValue) {
     const c = job.creation;
     if (!c) return;
@@ -141,10 +162,16 @@ export function creationQueue(
         {code: failureCodes.response, stage: 'dropbox.upload'},
         'Mellomlagringen bekreftet feil filidentitet.',
       );
-    c.file = value;
+    // A staged file with another fingerprint than the job's text would never be placed (#267).
+    if (value.hash && value.hash !== job.hash)
+      throw new SyncFailure(
+        {code: failureCodes.response, stage: 'dropbox.upload'},
+        'Mellomlagringen bekreftet et annet innhold.',
+      );
+    c.file = receiptOf(value, job.hash);
     await hooks.save();
   }
-  async function recover(job: UploadJob): Promise<FileValue | null> {
+  async function recover(job: UploadJob): Promise<FileReceipt | null> {
     const c = job.creation;
     if (!c) return null;
     if (c.discarded) return null;
@@ -161,18 +188,19 @@ export function creationQueue(
         );
       return null;
     }
+    const actualHash = await fingerprint(actual);
     if (!c.file) {
-      if (actual.text !== job.text)
+      if (actualHash !== job.hash)
         throw new SyncFailure({code: failureCodes.changed, stage: 'sync.file'}, 'Mellomlagringen har ukjent innhold.');
-      c.file = actual;
+      c.file = receiptOf(actual, actualHash);
       await hooks.save();
     }
     if (actual.id !== c.file.id)
       throw new SyncFailure({code: failureCodes.response, stage: 'sync.file'}, 'Mellomlagringen har feil identitet.');
     if (pathKey(actual.path) === pathKey(c.path)) {
-      if (actual.text !== job.text && actual.text !== c.file.text)
+      if (actualHash !== job.hash && actualHash !== c.file.hash)
         throw new SyncFailure({code: failureCodes.changed, stage: 'sync.file'}, 'Mellomlagringen er endret.');
-      c.file = actual;
+      c.file = receiptOf(actual, actualHash);
       await hooks.save();
       return null;
     }
@@ -226,32 +254,28 @@ export function creationQueue(
         job.creation.file = {...job.creation.file!, path};
         retarget(job, path);
         if (pathKey(path) !== pathKey(entry.to)) {
-          job.value = job.creation.file;
-          job.status = 'done';
-          record(job, job.creation.file);
+          finish(job, job.creation.file);
           changed = true;
         }
-        const uploaded = job.creation.file;
+        const uploaded = job.creation.file,
+          upload = Boolean(job.hash && uploaded.hash === job.hash);
         if (result.value.rev && result.value.rev !== uploaded.rev) {
           // The answer's content_hash equal to the uploaded file's shows the moved file is that upload (#266).
-          if (result.value.hash && result.value.hash === uploaded.hash && uploaded.text === job.text) {
+          if (result.value.hash && result.value.hash === uploaded.hash && upload) {
             job.creation.file = {...uploaded, rev: result.value.rev};
             confirmed.add(job.key);
             continue;
           }
           const current = await inspect(entry.fileId);
           await hooks.check();
-          if (current?.text === job.text && pathKey(current.path) === pathKey(path)) {
-            job.creation.file = current;
+          if (current && (await fingerprint(current)) === job.hash && pathKey(current.path) === pathKey(path)) {
+            job.creation.file = receiptOf(current, job.hash);
             confirmed.add(job.key);
           } else {
-            const receipt = {...job.creation.file, ...(current ? {path: current.path} : {})};
-            job.value = receipt;
-            job.status = 'done';
-            record(job, receipt);
+            finish(job, {...job.creation.file, ...(current ? {path: current.path} : {})});
             changed = true;
           }
-        } else if (result.value.rev && uploaded.text === job.text)
+        } else if (result.value.rev && upload)
           // An unchanged rev shows the same: the moved file is that upload (#266).
           confirmed.add(job.key);
       } else if (result.collision) job.creation.collision = true;
@@ -261,9 +285,7 @@ export function creationQueue(
           job.creation.file = receipt;
           retarget(job, receipt.path);
           if (pathKey(receipt.path) !== pathKey(entry.to)) {
-            job.value = receipt;
-            job.status = 'done';
-            record(job, receipt);
+            finish(job, receipt);
             changed = true;
           }
         } else job.creation.failure = result.failure;
@@ -359,8 +381,8 @@ export function creationQueue(
     }
     return results;
   }
-  async function place(group: UploadJob[]): Promise<Map<string, UploadResult>> {
-    const results = new Map<string, UploadResult>();
+  async function place(group: UploadJob[]): Promise<Map<string, PlaceResult>> {
+    const results = new Map<string, PlaceResult>();
     await resume();
     for (let attempt = 0; attempt < 3; attempt++) {
       const pending = group.filter(
@@ -409,9 +431,7 @@ export function creationQueue(
     await prepare(old);
     const result = (await place([old])).get(old.key);
     if (result && 'value' in result) {
-      old.value = result.value;
-      old.status = 'done';
-      record(old, result.value);
+      finish(old, result.value);
       await hooks.save();
     }
     throw new RetrySync();
@@ -501,14 +521,16 @@ export function creationQueue(
         settled.push(claim.stagePath);
         continue;
       }
-      const path = `${parent.path}/${claim.target.split('/').at(-1)}`;
+      const path = `${parent.path}/${claim.target.split('/').at(-1)}`,
+        hash = await fingerprint(staged);
+      // Another device's file is placed, not uploaded: its job keeps the receipt, not the text (#267).
       const job: UploadJob = (jobs[adoptKey(claim.operationId)] = {
         key: adoptKey(claim.operationId),
         field: claim.field,
         kind: claim.role,
         songId: claim.song.id,
         path,
-        text: staged.text,
+        hash,
         rev: null,
         status: 'planned',
         link: claim.song,
@@ -516,7 +538,7 @@ export function creationQueue(
           path: claim.stagePath,
           basePath: path,
           number: 1,
-          file: staged,
+          file: receiptOf(staged, hash),
           folderId: parent.id,
           book: {...claim.book, path: root!.path},
         },
@@ -526,7 +548,7 @@ export function creationQueue(
     }
     for (const job of group) if (job.creation?.collision) choose(job, true);
     await hooks.save();
-    const results = group.length ? await place(group) : new Map<string, UploadResult>();
+    const results = group.length ? await place(group) : new Map<string, PlaceResult>();
     let failure: FailureInfo | undefined;
     for (const job of group) {
       const result = results.get(job.key);
@@ -578,5 +600,6 @@ export function creationQueue(
     sweep,
     isNew,
     adopt,
+    finish,
   };
 }

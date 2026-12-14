@@ -232,7 +232,7 @@ export const setlistPlan: PlanHooks = {
   },
   // The base is the uploaded file, in the songbook the base, the confirmed link or the upload's link names.
   uploaded(state, job, value) {
-    const file = readFile(job.text),
+    const file = readFile(job.text!),
       songbookId =
         state.setlistBases?.[job.songId]?.content?.songbookId ??
         state.manifest.setlists?.[job.songId]?.songbookId ??
