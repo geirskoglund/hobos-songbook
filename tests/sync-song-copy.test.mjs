@@ -78,9 +78,8 @@ test('#202 7: with Dropbox connected the copy is uploaded to Private in the targ
     f.data.setlists[0].items.map(item => item.songId),
     ['one'],
   );
-  // The original came from en.txt and has its copy in Originals; the copy has no source file and gets none.
-  assert.ok([...f.entries.values()].some(entry => /^\/Songbooks\/Standard\/Originals\/en\.txt$/i.test(entry.path)));
-  assert.ok(![...f.entries.values()].some(entry => /^\/Songbooks\/Band\/Originals\/./i.test(entry.path)));
+  // #262: neither the original from en.txt nor the copy gets a copy in Originals.
+  assert.ok(![...f.entries.values()].some(entry => /\/Originals(\/|$)/i.test(entry.path)));
 });
 
 test('#202 7: a file with the same name in the target folder is never overwritten; the new file gets a number', async () => {

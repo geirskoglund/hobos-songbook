@@ -405,14 +405,12 @@ export function creationQueue(
     throw new RetrySync();
   }
   /** Forkaster de uferdige første opplastingene for elementene `songIds` av filtypen `field` (#177). */
-  async function discardMany(field: UploadJob['field'], songIds: string[], role?: 'original') {
+  async function discardMany(field: UploadJob['field'], songIds: string[]) {
     const allowed = new Set(songIds),
       blocked = new Set<string>(),
       deletions: DeleteEntry[] = [],
       observed = new Map<string, RemoteEntry>();
-    const group = Object.values(jobs).filter(
-      job => job.field === field && allowed.has(job.songId) && job.creation && (!role || job.kind === role),
-    );
+    const group = Object.values(jobs).filter(job => job.field === field && allowed.has(job.songId) && job.creation);
     if (!group.some(job => !job.creation!.discarded)) return new Set(songIds);
     const inspectMeta = await metadata();
     for (const job of group) {
@@ -461,9 +459,6 @@ export function creationQueue(
     }
     await hooks.save();
     return new Set(songIds.filter(id => !blocked.has(id)));
-  }
-  async function discard(field: UploadJob['field'], songId: string, role?: 'original') {
-    return (await discardMany(field, [songId], role)).has(songId);
   }
   /**
    * Places the first uploads of a device whose lock this device took over (#171 4). A file still in
@@ -567,7 +562,6 @@ export function creationQueue(
     resume,
     place,
     replace,
-    discard,
     discardMany,
     sweep,
     isNew,

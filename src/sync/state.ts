@@ -218,7 +218,6 @@ export interface SyncState {
   folders: Record<string, BookLink>;
   remote?: RemoteIndex;
   library?: {rev: string; id: string; value: Manifest};
-  originals?: Record<string, boolean>;
   uploads?: Record<string, UploadJob>;
   placement?: PlacementJob;
   namespaceJob?: NamespaceJob;

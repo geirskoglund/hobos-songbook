@@ -47,8 +47,10 @@ function stale(snapshot) {
 
 test('archive: a whole historical folder moves once, preserving Originals and unknown remaining files', async () => {
   const f = await setup(),
-    before = manifest(f),
-    original = f.entries.get('/songbooks/archive.a/originals/song.txt');
+    before = manifest(f);
+  // An Originals copy as an earlier version left it (#262).
+  await f.files.folder('/Songbooks/Archive.A/Originals');
+  const original = await f.files.write('/Songbooks/Archive.A/Originals/Song.txt', 'Kilde', null);
   await f.files.folder('/Songbooks/Archive.A/Shared/Unknown');
   const unknown = await f.files.write('/Songbooks/Archive.A/Shared/Unknown/source.bin', 'unknown bytes', null);
   const start = f.calls.length;

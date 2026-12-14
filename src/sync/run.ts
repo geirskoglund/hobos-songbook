@@ -79,7 +79,7 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  *    (discover) og reserver nye stier (mergeLibrary). Innhold i en sangbok slettet uten gjeldende
  *    målbok venter i én post per sangbok (awaitChoices).
  * 4. Synkroniser hver fil i biblioteket med planen og lagringen alle filtyper har (syncFiles): innhold,
- *    for sanger også persondata og originaler, og flytting til sangboken koblingen peker på, i én
+ *    for sanger også persondata, og flytting til sangboken koblingen peker på, i én
  *    flyttejobb for alle filtyper (#178). Manuelt hentes koblede filer enheten ikke har, med fil-ID-en
  *    i koblingen (#176). En ny fil, av alle filtyper, skrives først til mellomlageret og plasseres
  *    derfra (#177).
@@ -868,7 +868,7 @@ async function moveFiles(
 }
 
 /**
- * Lagrer filen og det sanger laster opp etterpå (persondata og originaler), lagrer nytt grunnlag og
+ * Lagrer filen og det sanger laster opp etterpå (persondata), lagrer nytt grunnlag og
  * tar valgt versjon inn lokalt, med sangbøkene ved Synkroniser: bokvalget følger koblingen.
  */
 async function finishFiles(

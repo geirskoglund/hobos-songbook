@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {importFiles, songFilename} from '../src/domain/import.ts';
 import {createSong, importable, importSong} from '../src/domain/song.ts';
-import {originalFilename} from '../src/sync/filenames.ts';
 
 // Prøvefilene er laget med Microsoft Word av tests/fixtures/documents/lag-prøvefiler.ps1.
 // Filene som slutter på .word.odt, er lagret av Word som OpenDocument-tekst, ikke av LibreOffice.
@@ -91,7 +90,6 @@ for (const format of formats) {
   test(`#191/#192 ${format}: the song file is named .cho, and no copy goes to Originals`, () => {
     const imported = song(`tittel.${format}`);
     assert.equal(songFilename(imported), `tittel${stem(format)}.cho`);
-    assert.equal(originalFilename(imported), null);
     assert.equal(imported.source, undefined);
     assert.equal(imported.title, 'Nordlys');
   });
@@ -290,7 +288,6 @@ test('#193 pdf: one column whose last lines have chords far to the right is not 
 test('#193 pdf: the song file is named .cho, and no copy goes to Originals', async () => {
   const imported = await pdf('en-spalte.pdf');
   assert.equal(songFilename(imported), 'en-spalte.cho');
-  assert.equal(originalFilename(imported), null);
   assert.equal(imported.source, undefined);
   assert.equal(imported.title, 'Nordlys');
 });

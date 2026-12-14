@@ -6,6 +6,7 @@ import {emptyManifest, newSyncState} from '../src/sync/state.ts';
 import {syncEngine} from '../src/sync/engine.ts';
 import {pkceChallenge, dropboxConfig} from '../src/adapters/dropbox.ts';
 import {fixture, song} from './sync-fixture.mjs';
+import {RetrySync} from '../src/core/failure.ts';
 
 test('AK37-01: official clients and RFC7636 S256 vector', async () => {
   assert.equal(
@@ -56,9 +57,8 @@ test('AK37-02/03: empty cloud, BOM/CRLF text, personal sidecar, repeat and new d
   const manifest = JSON.parse((await f.files.read('/.app/library.json')).text),
     link = manifest.songs.one;
   assert.equal((await f.files.read(link.path)).text, f.data.songs[0].original);
-  const originals = await f.files.list('/Songbooks/Standard/Originals');
-  assert.equal(originals.length, 1);
-  assert.equal(originals[0].text, f.data.songs[0].original);
+  // #262: an imported text file gives only its .cho file, with no copy in Originals.
+  assert.equal([...f.entries.values()].filter(e => /\/Originals(\/|$)/i.test(e.path)).length, 0);
   const person = parsePersonal((await f.files.read('/.app/songs/one.json')).text, 'one');
   assert.equal(person.data.capo, 2);
   assert.equal(person.original.hash, await hash(f.data.songs[0].original));
@@ -146,9 +146,15 @@ test('AK37-07: paused or stale generation cannot apply an incoming response', as
   await assert.rejects(f.run(), /pauset/);
   assert.deepEqual(f.data.songs, before);
 });
+/** An Originals copy as an earlier version left it (#262). */
+async function earlierCopy(f) {
+  await f.files.folder('/Songbooks/Standard/Originals');
+  return f.files.write('/Songbooks/Standard/Originals/en.txt', 'Kilde', null);
+}
 test('AK37-08: rename and deletion preserve unknown Originals and book tombstone', async () => {
   const f = fixture();
   await f.run();
+  await earlierCopy(f);
   f.change(d => (d.songbooks[0].name = 'Endret navn'));
   await f.run();
   assert.equal((await f.files.read('/.app/library.json')).text.includes('Endret navn'), true);
@@ -371,6 +377,7 @@ test('AK37-09: two devices upload independent books/songs in both orders without
 test('AK37-08/09: reused name gets a new folder while the historical remnant remains archived', async () => {
   const f = fixture();
   await f.run();
+  await earlierCopy(f);
   const old = f.data.state.manifest.books.standard.folderId;
   f.change(d => {
     d.songbooks.push({id: 'target', name: 'Mål'});
@@ -451,6 +458,7 @@ test('AK37-08: real adapter checks all listing pages and keeps a folder with lat
 test('AK37-08: manual sync follows a folder rename with the same book and folder identities', async () => {
   const f = fixture();
   await f.run();
+  await earlierCopy(f);
   const book = f.data.state.manifest.books.standard;
   await f.files.move(book.folderId, '/Songbooks/Nytt navn');
   // An automatic run leaves the rename for manual sync, without a failure.
@@ -578,9 +586,9 @@ test('AK37-08: a new empty Dropbox folder becomes exactly one book only on manua
   assert.ok(book);
   await f.run();
   assert.equal(f.data.songbooks.filter(b => b.name === book.name).length, 1);
-  assert.equal((await f.files.list('/Songbooks/Tom fra Dropbox')).length, 5);
+  assert.equal((await f.files.list('/Songbooks/Tom fra Dropbox')).length, 4);
 });
-test('the first connection makes the book folder Standard with Private, Shared, Import and Originals as folders', async () => {
+test('the first connection makes the book folder Standard with Private, Shared and Import as folders, and no Originals (#262)', async () => {
   const f = fixture();
   const state = await f.run(true);
   assert.equal(state.failure, undefined);
@@ -590,9 +598,9 @@ test('the first connection makes the book folder Standard with Private, Shared, 
     '/Songbooks/Standard/Private',
     '/Songbooks/Standard/Shared',
     '/Songbooks/Standard/Import',
-    '/Songbooks/Standard/Originals',
   ])
     assert.equal(f.entries.get(path.toLowerCase())?.folder, true, path);
+  assert.equal(f.entries.has('/songbooks/standard/originals'), false);
   assert.equal(f.data.state.pending, false);
 });
 test('#163: a new songbook gets the Deleted folder beside the other areas', async () => {
@@ -619,6 +627,7 @@ test('#163: an existing songbook gets the Deleted folder on the next run that ha
 test('AK37-08: interrupted case rename resumes its recorded operation instead of adopting the temporary name', async () => {
   const f = fixture();
   await f.run();
+  await earlierCopy(f);
   f.change(d => (d.songbooks[0].name = 'sTANDARD'));
   const move = f.files.move;
   let first = true;
@@ -716,4 +725,62 @@ test('#215: personal tempo changed on both devices is a personal conflict, chose
   await f.run(true, {conflict: f.data.state.conflicts[0], choice: 'dropbox'});
   assert.equal(f.data.state.conflicts.length, 0);
   assert.equal(f.data.personal[0].tempo, 90);
+});
+test('#262: an existing Originals folder and copy stay untouched, and a song that has a copy syncs as before', async () => {
+  const f = fixture();
+  await f.run();
+  // As an earlier version left it: the copy in Originals, named in the library.
+  const copy = await earlierCopy(f),
+    library = await f.files.read('/.app/library.json'),
+    manifest = JSON.parse(library.text);
+  manifest.songs.one.originalFile = {fileId: copy.id, path: copy.path};
+  await f.files.write('/.app/library.json', JSON.stringify(manifest), library.rev);
+  await f.run();
+  f.change(d => (d.songs[0].original += '\nNy linje'));
+  await f.run();
+  const after = JSON.parse((await f.files.read('/.app/library.json')).text);
+  assert.equal((await f.files.read(after.songs.one.path)).text, f.data.songs[0].original);
+  assert.deepEqual(after.songs.one.originalFile, {fileId: copy.id, path: copy.path});
+  const kept = await f.files.read('/Songbooks/Standard/Originals/en.txt');
+  assert.deepEqual([kept.id, kept.rev, kept.text], [copy.id, copy.rev, 'Kilde']);
+  assert.equal([...f.entries.values()].filter(e => /\/Originals\//i.test(e.path)).length, 1);
+  assert.equal(f.data.state.pending, false);
+});
+test('#262: an Originals copy an earlier version had begun to upload is finished as before, and nothing is left waiting', async () => {
+  const f = fixture();
+  await f.run();
+  // As an earlier version left an interrupted run: the copy written to the staging folder, not yet placed.
+  const id = crypto.randomUUID(),
+    staged = await f.files.write(`/.app/uploads/${id}.cho`, 'Kilde', null),
+    target = '/Songbooks/Standard/Originals/en.txt';
+  f.change(d => {
+    d.state.uploads ??= {};
+    d.state.uploads['original:one'] = {
+      key: 'original:one',
+      field: 'songs',
+      songId: 'one',
+      kind: 'original',
+      path: target,
+      text: 'Kilde',
+      rev: null,
+      status: 'planned',
+      link: {...d.state.manifest.songs.one},
+      creation: {path: staged.path, basePath: target, number: 1, file: {...staged, text: 'Kilde'}},
+    };
+  });
+  for (let n = 0; n < 4; n++)
+    try {
+      await f.run();
+      break;
+    } catch (error) {
+      if (!(error instanceof RetrySync) || n === 3) throw error;
+    }
+  await f.run();
+  assert.equal(f.data.state.pending, false);
+  assert.deepEqual(f.data.state.uploads, {});
+  const placed = await f.files.read(target);
+  assert.equal(placed.id, staged.id);
+  assert.equal(placed.text, 'Kilde');
+  assert.equal(JSON.parse((await f.files.read('/.app/library.json')).text).songs.one.originalFile.fileId, staged.id);
+  assert.equal([...f.entries.values()].filter(e => e.path.startsWith('/.app/uploads/') && !e.folder).length, 0);
 });

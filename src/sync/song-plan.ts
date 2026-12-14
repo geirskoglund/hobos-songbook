@@ -16,7 +16,6 @@ import {failureCodes, SyncFailure, RetrySync} from '../core/failure.ts';
 import {pathKey} from './remote.ts';
 import {checkSize, SkippedFile, textBytes} from '../core/limits.ts';
 import type {FileDecision, FileKind, FileLink, FilePlan, PlanContext, PlanHooks} from './kinds.ts';
-import {originalFilename} from './filenames.ts';
 import type {SyncSession} from './session.ts';
 import {personalOf} from './local-work.ts';
 import {bookPath, personalPath} from '../core/paths.ts';
@@ -341,8 +340,7 @@ export const songPlan: PlanHooks = {
       base.personal.original.rev === base.contentRev &&
       song.original === base.original &&
       same(personalOf(s.snapshot, song.id), base.personal.data) &&
-      same(song.origin, songLink.origin) &&
-      !(originalFilename(song) && !songLink.originalFile && !s.state.originals?.[song.id])
+      same(song.origin, songLink.origin)
     );
   },
   rev: (base: SongBase) => base.contentRev,
@@ -363,9 +361,9 @@ type SongPlan = FilePlan & {
   person: Person | null;
 };
 type Finished = Awaited<ReturnType<typeof finishContent>>;
-/** Sangens persondata og original etter at filen er lagret (F1 c). */
+/** Sangens persondata etter at filen er lagret (F1 c). */
 async function finishContent(s: SyncSession, plan: SongPlan) {
-  const {link, chosenSong, chosenPersonal, contentChoice, personChoice, person, local} = plan;
+  const {link, chosenSong, chosenPersonal, contentChoice, personChoice, person} = plan;
   const content = plan.content!,
     basis = plan.basis as SongBase | undefined;
   const referenceRev = contentChoice === 'remote' ? basis!.contentRev : content.rev;
@@ -390,60 +388,20 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
       ...(person?.value ? {fileId: person.value.id} : {}),
       base: {original: chosenSong.original, personal: nextPerson},
     });
-  const sourceName = local && originalFilename(local);
-  if (link.originalFile) {
-    (s.state.originals ??= {})[link.id] = true;
-    await s.uploads.discardOriginal(link.id);
-  }
-  if (
-    local &&
-    sourceName &&
-    !link.originalFile &&
-    !s.state.originals?.[link.id] &&
-    !s.uploads.originalPending(link.id)
-  ) {
-    // Old generated copies are identified from their deterministic metadata
-    // name; adopting their ID does not rename or rewrite the user's file.
-    const stem =
-      local.origin.filename
-        .replace(/\.[^.]+$/, '')
-        .replace(/[\\/<>:"|?*\u0000-\u001f]/g, '_')
-        .slice(0, 100) || 'Sang';
-    const oldLeaf = `${stem}--${await hash(link.id)}.${local.origin.filename.split('.').at(-1)}`;
-    const legacy = Object.values(s.state.remote?.entries ?? {}).filter(
-      entry =>
-        !entry.folder &&
-        /\/Originals\//i.test(entry.path) &&
-        pathKey(entry.path.split('/').at(-1)!) === pathKey(oldLeaf),
-    );
-    if (legacy.length === 1 && legacy[0].id) {
-      link.originalFile = {fileId: legacy[0].id, path: legacy[0].path};
-      s.state.reservations[link.id] = {...link};
-      (s.state.originals ??= {})[link.id] = true;
-    }
-  }
-  if (
-    local &&
-    sourceName &&
-    !link.originalFile &&
-    !s.state.originals?.[link.id] &&
-    !s.uploads.originalPending(link.id)
-  ) {
-    const prefix = `${s.state.folders[link.songbookId].path}/Originals/`,
-      prior = s.state.uploads?.[`original:${link.id}`]?.path;
-    const path = prior && pathKey(prior).startsWith(pathKey(prefix)) ? prior : prefix + sourceName;
+  // A copy in Originals an earlier version had written to the staging folder is placed as it was planned (#262).
+  const begun = s.state.uploads?.[`original:${link.id}`];
+  if (begun?.creation && begun.status !== 'done')
     intents.push({
-      key: `original:${link.id}`,
+      key: begun.key,
       field: 'songs',
       songId: link.id,
       kind: 'original',
-      path,
-      text: local.source ?? local.original,
+      path: begun.path,
+      text: begun.text,
       rev: null,
-      link: {...link},
+      link: begun.link ?? {...link},
       base: {original: chosenSong.original, personal: nextPerson},
     });
-  }
   for (const intent of intents) checkSize(textBytes(intent.text));
   return {referenceRev, nextPerson, savedPerson, intents};
 }

@@ -213,11 +213,11 @@ test('#190: a text file without a title tag gets the filename as title on the fi
   assert.equal(withTitle('{subtitle: Under}\n{tt: x}\n', 'fil.cho'), '{title: fil}\n{subtitle: Under}\n{tt: x}\n');
 });
 
-test('#190: an imported song gets the title tag, and the unchanged file text is kept for Originals', () => {
+test('#190, #262: an imported song gets the title tag, and no unchanged copy of the file text is kept', () => {
   const plain = createSong('Vise.txt', encode('﻿Ord\r\n'), 'band');
   assert.equal(plain.original, '﻿{title: Vise}\r\nOrd\r\n');
   assert.equal(plain.title, 'Vise');
-  assert.equal(plain.source, '﻿Ord\r\n');
+  assert.equal('source' in plain, false);
   const titled = createSong('Vise.txt', encode('{t: Vise}\nOrd'), 'band');
   assert.equal(titled.original, '{t: Vise}\nOrd');
   assert.equal('source' in titled, false);

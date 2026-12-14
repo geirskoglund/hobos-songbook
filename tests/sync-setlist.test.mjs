@@ -4173,11 +4173,11 @@ test('#177 11: a new song another device linked first, with the setlist with the
     return write(path, ...rest);
   };
   await assert.rejects(syncOn(b, a, false));
-  a.files.write = write;
-  // B's new setlist with the same ID stops after the write to the staging folder.
+  // B's new setlist with the same ID stops after the write to the staging folder, still without the library.
   b.change(d => d.setlists.push({...setlist('mine'), items: [{id: 'i2', type: 'pause', minutes: 15}]}));
   stopBeforePlacing(a);
   await syncOn(b, a, false).catch(() => {});
+  a.files.write = write;
   const stagedSetlist = stagedOf(a, 'setlists');
   assert.ok(stagedSetlist);
   // Another device links the song file first, with an ID of its own.

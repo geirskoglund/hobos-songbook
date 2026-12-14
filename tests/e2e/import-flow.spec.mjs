@@ -65,7 +65,8 @@ for (const width of [320, 768, 1440])
     expect((await journal(page)).sessions).toEqual({});
     await expect.poll(() => Object.keys(manifest(mock).songs).length).toBe(1);
     expect(mock.find(`/Songbooks/${name}/Private/første.cho`).text).toBe(text);
-    expect(mock.find(`/Songbooks/${name}/Originals/første.txt`).text).toBe(text);
+    // #262: no copy in Originals, and the new songbook has no Originals folder.
+    expect(mock.find(`/Songbooks/${name}/Originals`)).toBeFalsy();
     await page.locator('#add-song').click();
     await page.getByRole('menuitem', {name: 'Importer', exact: true}).click();
     await expect(step.getByRole('button', {name: 'Sangbok: ' + name, exact: true})).toBeVisible();
@@ -235,7 +236,7 @@ test('#190: several files are imported in order with one dialog per problem, and
   );
   await expect.poll(() => Object.keys(manifest(mock).songs).length).toBe(4);
   expect(mock.find('/Songbooks/Standard/Private/Uten tittel.cho').text).toBe('\uFEFF{title: Uten tittel}\r\nOrd\r\n');
-  expect(mock.find('/Songbooks/Standard/Originals/Uten tittel.txt').text).toBe('\uFEFFOrd\r\n');
+  expect([...mock.entries.values()].filter(entry => /\/Originals(\/|$)/i.test(entry.path_display ?? ''))).toEqual([]);
   expect(mock.find('/Songbooks/Standard/Private/Kopi (2).cho').text).toBe('{t: Kopi}\nOrd');
 });
 
