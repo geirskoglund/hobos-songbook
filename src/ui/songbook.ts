@@ -182,7 +182,8 @@ export function startSongbook() {
   const headerSync = byId('header-sync'),
     headerSyncStatus = byId('header-sync-status');
   headerSync.append(icon('synkroniser'));
-  const environment = headerSync.parentElement!.querySelector('.environment')!;
+  // #253: bare testappen har miljømerke.
+  const environment = headerSync.parentElement!.querySelector('.environment');
   let filterAccount = cloud.account()?.id;
   /**
    * #196: egne sanger og setlister i Shared, slik enheten har publiseringen lagret. Uten
@@ -218,7 +219,7 @@ export function startSongbook() {
     publication.accountChanged(id);
     cloudPage.render();
     headerSync.parentElement!.toggleAttribute('data-syncing', syncing);
-    environment.setAttribute('aria-hidden', String(syncing));
+    environment?.setAttribute('aria-hidden', String(syncing));
     const syncText = syncing ? 'Synkroniserer…' : '';
     if (syncText !== headerSyncStatus.textContent) headerSyncStatus.textContent = syncText;
     if (!id && currentPage() === 'publication') void navigate('library');
