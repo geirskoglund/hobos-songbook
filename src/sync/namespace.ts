@@ -1,5 +1,6 @@
 import {
   DeferredSync,
+  JobPending,
   SubmittedBatchInterruption,
   RetrySync,
   SyncFailure,
@@ -866,7 +867,7 @@ export function namespaceQueue(files: RemoteFiles, state: SyncState, hooks: Hook
       if (await apply(job, reply, false, plannedNow)) return;
     }
     if (publicationJob(job)) throw new PublicationInProgress();
-    throw new DeferredSync('connection', 'Dropbox-jobben er ikke ferdig.');
+    throw new JobPending('connection', 'Dropbox-jobben er ikke ferdig.');
   }
   async function execute(kind: NamespaceJob['kind'], entries: NamespaceJob['entries']) {
     await recover();

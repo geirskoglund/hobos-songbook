@@ -238,7 +238,7 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
     disconnected.hidden = Boolean(account);
     connected.hidden = !account;
     identity.textContent = account ? `${account.name} · ${account.email}` : '';
-    sync.toggleAttribute('data-syncing', controller.running());
+    sync.toggleAttribute('data-syncing', controller.running() || controller.waiting());
     // A finished Synkroniser may have read imports registered on another device.
     if (wasRunning && !controller.running()) void refreshImports();
     wasRunning = controller.running();

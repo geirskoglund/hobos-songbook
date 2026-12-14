@@ -1,5 +1,6 @@
 import {
   DeferredSync,
+  JobPending,
   RetrySync,
   SyncFailure,
   BatchStatusUnconfirmed,
@@ -325,7 +326,7 @@ export function creationQueue(
       reply = await checkStatus(pending.jobId);
       if (await receive(reply)) return;
     }
-    throw new DeferredSync('connection', 'Flytting pågår hos Dropbox.');
+    throw new JobPending('connection', 'Flytting pågår hos Dropbox.');
   }
   async function serial(entries: NonNullable<SyncState['placement']>['entries']): Promise<MoveResult[]> {
     const results: MoveResult[] = [];

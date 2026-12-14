@@ -85,8 +85,13 @@ export class DeferredSync extends Error {
     this.reason = reason;
   }
 }
+/**
+ * The run asked about a job already ordered from Dropbox for about two minutes, and Dropbox has not finished
+ * it. The device keeps the lock and runs again by itself (#264).
+ */
+export class JobPending extends DeferredSync {}
 /** Dropbox is still processing a publication that already has a job ID. */
-export class PublicationInProgress extends DeferredSync {
+export class PublicationInProgress extends JobPending {
   constructor() {
     super('remote', 'Dropbox-jobben er ikke ferdig.');
   }
