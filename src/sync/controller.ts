@@ -184,8 +184,11 @@ export function syncController(
     } else state = undefined;
     notify();
   }
-  /** `takeover`: the revision of another device's lock the user chose to take over (#171 4). */
-  async function execute(manual = false, resolution?: Resolution, takeover?: string) {
+  /**
+   * `trigger`: what started the run, in the timing log's words (#260).
+   * `takeover`: the revision of another device's lock the user chose to take over (#171 4).
+   */
+  async function execute(trigger: string, manual = false, resolution?: Resolution, takeover?: string) {
     if (manual && navigator.onLine === false) {
       notify();
       return;
@@ -209,6 +212,8 @@ export function syncController(
     const previousFailure = error,
       previousEntry = errorEntry;
     let completed = false,
+      /** Why the run was deferred, for the timing log. */
+      deferred: string | undefined,
       /** Another device's lock has stood still: offered over after this Synkroniser only (#171 4). */
       abandoned: string | undefined;
     // The dialog is shown only when the user pressed Synkroniser, never for an automatic run.
@@ -227,7 +232,7 @@ export function syncController(
     error = null;
     events.length = 0;
     for (const operation of Object.keys(operationTotals)) delete operationTotals[operation];
-    timing.begin(wasManual);
+    timing.begin(wasManual, trigger);
     notify();
     const reported = new Set<unknown>();
     const failed = (cause: unknown) => {
@@ -248,7 +253,10 @@ export function syncController(
         timing.phase('gjenoppretting');
         const latest = await syncStore.status();
         recoveryRequired = Boolean(latest.journal.recoveryRequired);
-        if (recoveryRequired && !wasManual) return;
+        if (recoveryRequired && !wasManual) {
+          deferred = 'Lagrede endringer etter avbrudd venter på Synkroniser.';
+          return;
+        }
         requestEpoch = ticket;
         requestAccount = user.id;
         requestManual = wasManual;
@@ -267,6 +275,7 @@ export function syncController(
               },
             }).run(wasManual, resolution, takeover);
             completed = !idle;
+            if (idle) deferred = 'Ingen lokale endringer å sende.';
             break;
           } catch (cause) {
             // A run that went through and offers other devices' first uploads over is finished (#171 4).
@@ -303,6 +312,7 @@ export function syncController(
       }
       channel.postMessage('changed');
     } catch (cause) {
+      if (cause instanceof DeferredSync) deferred = cause.message;
       if (cause instanceof AbandonedSync) offered(cause.rev);
       else if (cause instanceof DeferredSync) {
         if (wasManual && ticket === epoch && account()?.id === user.id) requestedManual = true;
@@ -326,7 +336,11 @@ export function syncController(
       }
       running = false;
       activeManual = false;
-      timing.end(error ? 'failed' : completed ? 'ok' : 'deferred');
+      // A failure kept from an earlier run does not make this run a failure in the timing log.
+      timing.end(
+        reported.size ? 'failed' : completed ? 'ok' : 'deferred',
+        reported.size || completed ? undefined : deferred,
+      );
       notify();
       uploadLog(user.id, ticket, wasManual);
     }
@@ -348,7 +362,7 @@ export function syncController(
       changedDuringRun = false;
       if (handedOn && resolution) immediate = true;
       queueMicrotask(() => {
-        void execute();
+        void execute('lokal endring under forrige kjøring');
       });
     }
     // «Ta over» runs Synkroniser again, which asks the postponed questions; «Avbryt» goes on to them here.
@@ -380,14 +394,14 @@ export function syncController(
       );
       if (choice) {
         popup = false;
-        await execute(manualIntent, {conflict, choice} as Resolution);
+        await execute('valg i konfliktdialogen', manualIntent, {conflict, choice} as Resolution);
       }
       // Closing defers the conflict until a later explicit Synkroniser action.
     } finally {
       popup = false;
       notify();
       // execute() clears the flag only when a run actually starts; a busy Dropbox action retries afterwards.
-      if (changedDuringPopup && !paused && !hooks.busy()) void execute();
+      if (changedDuringPopup && !paused && !hooks.busy()) void execute('lokal endring under dialog');
     }
   }
   /**
@@ -401,16 +415,16 @@ export function syncController(
       const taken = await offerTakeover();
       popup = false;
       if (!taken || paused || hooks.busy()) return false;
-      await execute(true, undefined, rev);
+      await execute('Ta over', true, undefined, rev);
       return true;
     } finally {
       popup = false;
       notify();
-      if (changedDuringPopup && !paused && !hooks.busy()) void execute();
+      if (changedDuringPopup && !paused && !hooks.busy()) void execute('lokal endring under dialog');
     }
   }
-  async function manual() {
-    await execute(true);
+  async function manual(trigger = 'Synkroniser') {
+    await execute(trigger, true);
   }
   async function withDropbox<T>(
     work: (engine: ReturnType<typeof syncEngine>, canRetry: boolean) => Promise<T>,
@@ -468,7 +482,7 @@ export function syncController(
       await refresh().catch(() => {});
       if (requestedManual || changedDuringRun || (changedDuringPopup && !popup))
         queueMicrotask(() => {
-          void execute();
+          void execute('etter Dropbox-handling');
         });
     }
   }
@@ -627,7 +641,7 @@ export function syncController(
     }
     await syncStore.saveImports(user.id, saved);
     channel.postMessage('changed');
-    if (content) void manual();
+    if (content) void manual('sletting av import');
   }
   function localChanged() {
     adapter.cancelPending();
@@ -636,10 +650,10 @@ export function syncController(
     notify();
     // A change during the conflict check or dialog is synchronized when it closes.
     if (popup) changedDuringPopup = true;
-    else void execute();
+    else void execute('lokal endring');
   }
   function online() {
-    void execute();
+    void execute('nett tilbake');
   }
   function offline() {
     adapter.cancelPending();
@@ -656,7 +670,7 @@ export function syncController(
   }
   channel.onmessage = event => {
     void refresh();
-    if (event.data === 'session-ended' && requestedManual) void execute();
+    if (event.data === 'session-ended' && requestedManual) void execute('sang lukket i annen fane');
   };
   async function recover(restoredSongId: string | null = null) {
     const locks = await navigator.locks.query();
@@ -699,7 +713,7 @@ export function syncController(
       await refresh();
       if (first === true) {
         hooks.connected();
-        await execute(true);
+        await execute('tilkobling til Dropbox', true);
       } else {
         if (first) {
           if (first.failure)
@@ -707,7 +721,7 @@ export function syncController(
           await hooks.sharing(first);
           if (first.failure) return;
         }
-        await execute();
+        await execute('oppstart');
       }
     } catch (cause) {
       started = true;
@@ -741,7 +755,7 @@ export function syncController(
     channel.postMessage('session-ended');
     // Defers until navigation has actually completed and the existing leave guard has released.
     queueMicrotask(() => {
-      void execute();
+      void execute('sang lukket');
     });
   }
   /** Disconnecting never shows a message; the saved connection is always removed locally. */
@@ -773,9 +787,9 @@ export function syncController(
     const entry = errorEntry && (diagnostics.entry(errorEntry.id) ?? errorEntry);
     return error && entry ? `${failureText(error)}\n\n${diagnostics.text(entry)}` : null;
   }
-  /** Test address only: the timing of recent runs, also after a successful sync. */
+  /** The timing of recent runs, also after a successful sync. */
   function timingText() {
-    return timing.enabled && timing.has() ? timing.text() : null;
+    return timing.has() ? timing.text() : null;
   }
   return {
     start,
@@ -786,8 +800,9 @@ export function syncController(
     online,
     offline,
     storageChanged,
-    resume: () => {
-      if (localPending || requestedManual || immediate) void execute();
+    /** `trigger`: what the user finished, for the timing log. */
+    resume: (trigger = 'navigering') => {
+      if (localPending || requestedManual || immediate) void execute(trigger);
     },
     manual,
     disconnect,

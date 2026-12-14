@@ -167,7 +167,7 @@ export function startSongbook() {
   const importer = startSongImport(storage, library, {
     create: id => void songPage.create(id),
     imported: () => navigate('library'),
-    resume: () => cloud.resume(),
+    resume: () => cloud.resume('import'),
   });
   byId('header-actions').append(library.filterButton, setlists.filterButton, setlists.modeButton, songPage.editButton);
   byId('back').replaceChildren(icon('tilbake'));

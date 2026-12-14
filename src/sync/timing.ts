@@ -2,9 +2,10 @@ import type {AppEnvironment} from '../environment.ts';
 import type {ApiEvent} from '../core/sync-model.ts';
 
 /**
- * Temporary timing log for the test address: where a sync run spends its time.
- * It holds operation names, the kind of file, statuses and milliseconds only,
- * never paths or content, and it is never uploaded, so measuring adds no Dropbox calls.
+ * Timing log: where a sync run spends its time, what started it and why it was deferred.
+ * It holds operation names, the kind of file, statuses, milliseconds and the app's own fixed
+ * wording only, never song names, paths or content, and it is never uploaded, so measuring adds
+ * no Dropbox calls.
  */
 interface Step {
   at: number;
@@ -27,6 +28,10 @@ interface TimingRun {
   started: string;
   manual: boolean;
   outcome: 'ok' | 'failed' | 'deferred';
+  /** What started the run, such as Synkroniser or a local change. Missing in runs saved before #260. */
+  trigger?: string;
+  /** Why a deferred run stopped. */
+  reason?: string;
   totalMs: number;
   steps: Step[];
 }
@@ -34,17 +39,14 @@ const runLimit = 10,
   stepLimit = 300;
 
 export function syncTiming(env: AppEnvironment, now: () => number = () => performance.now()) {
-  const enabled = env.channel === 'test',
-    key = `${env.namespace}:sync-timing-v1`;
+  const key = `${env.namespace}:sync-timing-v1`;
   let runs: TimingRun[] = [],
     current: {start: number; run: TimingRun; marks: Map<string, number>} | null = null;
-  if (enabled) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) ?? '[]');
-      if (Array.isArray(saved)) runs = saved.slice(-runLimit);
-    } catch {
-      /* A missing timing log is not an error. */
-    }
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? '[]');
+    if (Array.isArray(saved)) runs = saved.slice(-runLimit);
+  } catch {
+    /* A missing timing log is not an error. */
   }
   const save = () => {
     try {
@@ -57,13 +59,11 @@ export function syncTiming(env: AppEnvironment, now: () => number = () => perfor
     if (current && current.run.steps.length < stepLimit) current.run.steps.push(step);
   };
   return {
-    enabled,
-    begin(manual: boolean) {
-      if (!enabled) return;
+    begin(manual: boolean, trigger: string) {
       current = {
         start: now(),
         marks: new Map(),
-        run: {started: new Date().toISOString(), manual, outcome: 'ok', totalMs: 0, steps: []},
+        run: {started: new Date().toISOString(), manual, trigger, outcome: 'ok', totalMs: 0, steps: []},
       };
     },
     /** A Dropbox call; the adapter reports it when the reply has arrived. */
@@ -89,10 +89,11 @@ export function syncTiming(env: AppEnvironment, now: () => number = () => perfor
         push({at: Math.round(begun), ms: Math.round(at - begun), name: `[${name}]`});
       }
     },
-    end(outcome: TimingRun['outcome']) {
+    end(outcome: TimingRun['outcome'], reason?: string) {
       if (!current) return;
       const run = current.run;
       run.outcome = outcome;
+      if (reason) run.reason = reason;
       run.totalMs = Math.round(now() - current.start);
       run.steps.sort((a, b) => a.at - b.at);
       current = null;
@@ -135,6 +136,8 @@ function timingText(run: TimingRun) {
   return [
     `${run.started} ${run.manual ? 'manuell' : 'automatisk'} ${run.outcome}: ${run.totalMs} ms, ` +
       `${calls.length} kall, venter på Dropbox ${callMs} ms, utenom kall ${Math.max(0, run.totalMs - callMs)} ms`,
+    ...(run.trigger ? [`  Startet av: ${run.trigger}`] : []),
+    ...(run.reason ? [`  Utsatt: ${run.reason}`] : []),
     ...[...totals].map(([name, total]) => `  ${name}: ${total.count} kall, ${total.ms} ms`),
     '  Tidslinje (start ms, varighet ms):',
     ...run.steps.map(

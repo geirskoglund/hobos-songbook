@@ -17,22 +17,50 @@ function withStorage(run) {
   }
 }
 
-test('the timing log runs only on the test address', () =>
+test('production keeps the timing log as the test address does', () =>
   withStorage(values => {
     const timing = syncTiming(environment('production', 'a'.repeat(40)), () => 0);
-    timing.begin(true);
+    timing.begin(true, 'Synkroniser');
     timing.request({operation: 'files/download', status: 200, durationMs: 5});
     timing.end('ok');
-    assert.equal(timing.enabled, false);
-    assert.equal(timing.has(), false);
-    assert.equal(values.size, 0);
+    assert.equal(timing.has(), true);
+    assert.deepEqual([...values.keys()], ['hobos-songbook-production:sync-timing-v1']);
+    assert.match(timing.text(), /^Synklogg Hobo's Songbook aaaaaaa\n/);
+    assert.match(timing.text(), /manuell ok: \d+ ms, 1 kall/);
+  }));
+
+test('each run shows what started it and why it was deferred', () =>
+  withStorage(() => {
+    const timing = syncTiming(environment('production', 'd'.repeat(40)), () => 0);
+    timing.begin(false, 'lokal endring');
+    timing.end('deferred', 'Flytting pågår hos Dropbox.');
+    timing.begin(true, 'Synkroniser');
+    timing.end('ok');
+    const [, deferred, done] = timing.text().split('\n\n');
+    assert.match(
+      deferred,
+      /^.* automatisk deferred: .*\n {2}Startet av: lokal endring\n {2}Utsatt: Flytting pågår hos Dropbox\.\n/,
+    );
+    assert.match(done, /\n {2}Startet av: Synkroniser\n/);
+    assert.doesNotMatch(done, /Utsatt:/);
+  }));
+
+test('runs saved before the start was logged still show', () =>
+  withStorage(values => {
+    values.set(
+      'hobos-songbook-test:sync-timing-v1',
+      JSON.stringify([{started: '2026-12-01T10:00:00.000Z', manual: true, outcome: 'ok', totalMs: 5, steps: []}]),
+    );
+    const text = syncTiming(environment('test', 'e'.repeat(40)), () => 0).text();
+    assert.match(text, /manuell ok: 5 ms/);
+    assert.doesNotMatch(text, /Startet av|undefined/);
   }));
 
 test('a successful run shows calls, phases and time outside calls; overlapping calls count once', () =>
   withStorage(() => {
     let clock = 0;
     const timing = syncTiming(environment('test', 'b'.repeat(40), '115'), () => clock);
-    timing.begin(true);
+    timing.begin(true, 'Synkroniser');
     timing.phase('venter');
     clock = 100;
     timing.phase('venter');
@@ -59,7 +87,7 @@ test('the log keeps the last ten runs across reloads', () =>
     const env = environment('test', 'c'.repeat(40));
     const first = syncTiming(env, () => 0);
     for (let run = 0; run < 12; run++) {
-      first.begin(run % 2 === 0);
+      first.begin(run % 2 === 0, 'oppstart');
       first.end(run === 11 ? 'failed' : 'ok');
     }
     const reloaded = syncTiming(env, () => 0);
