@@ -228,7 +228,13 @@ export function creationQueue(
           record(job, job.creation.file);
           changed = true;
         }
-        if (result.value.rev && result.value.rev !== job.creation.file.rev) {
+        const uploaded = job.creation.file;
+        if (result.value.rev && result.value.rev !== uploaded.rev) {
+          // The answer's content_hash equal to the uploaded file's shows the moved file is that upload (#266).
+          if (result.value.hash && result.value.hash === uploaded.hash && uploaded.text === job.text) {
+            job.creation.file = {...uploaded, rev: result.value.rev};
+            continue;
+          }
           const current = await inspect(entry.fileId);
           await hooks.check();
           if (current?.text === job.text && pathKey(current.path) === pathKey(path)) job.creation.file = current;
