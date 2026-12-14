@@ -251,7 +251,9 @@ export function creationQueue(
             record(job, receipt);
             changed = true;
           }
-        }
+        } else if (result.value.rev && uploaded.text === job.text)
+          // An unchanged rev shows the same: the moved file is that upload (#266).
+          confirmed.add(job.key);
       } else if (result.collision) job.creation.collision = true;
       else if (result.missing) {
         const receipt = await recover(job);

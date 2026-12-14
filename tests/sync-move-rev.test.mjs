@@ -227,12 +227,23 @@ for (const [name, kind] of Object.entries(kinds)) {
     });
 }
 
+/** Dropbox keeps the rev of each moved file, in Dropbox and in the answer. */
+const keepRev = (reply, f, before) => ({
+  ...reply,
+  entries: reply.entries.map(result => {
+    if (!('value' in result) || result.value.folder) return result;
+    const entry = [...f.entries.values()].find(item => item.id === result.value.id);
+    entry.rev = before.get(entry.id);
+    return {value: {...result.value, rev: entry.rev}};
+  }),
+});
 // #266: blir flyttingen først ferdig i en senere kjøring, bekrefter svaret fra Dropbox filen også i
 // opprydningen etter den avbrutte kjøringen. Mangler bekreftelsen, kontrolleres filen som før.
 for (const [name, kind] of Object.entries(kinds))
   for (const [what, answer, downloads] of [
     ['has the uploaded content_hash', reply => reply, 0],
     ['is without content_hash', hashAnswer(value => delete value.hash), 1],
+    ['keeps the rev', keepRev, 0],
   ])
     test(`#266: a new ${name} whose move finishes in a later run and whose answer ${what} is downloaded ${downloads} time(s)`, async () => {
       const f = await created(kind);
@@ -240,7 +251,8 @@ for (const [name, kind] of Object.entries(kinds))
       let held,
         done = false;
       f.files.moveBatch = async entries => {
-        held = answer(await move(entries));
+        const before = new Map([...f.entries.values()].map(entry => [entry.id, entry.rev]));
+        held = answer(await move(entries), f, before);
         return {asyncJobId: 'job'};
       };
       // The run stops while Dropbox moves the files: a local change comes in.
