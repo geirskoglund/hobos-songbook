@@ -452,6 +452,8 @@ test('F61/AK39-03: a publication still in progress keeps the job, and ordinary s
   page,
   context,
 }) => {
+  // The clock is moved through about two minutes of questions about the job, more than once (#263).
+  test.setTimeout(180_000);
   const mock = await seed(page, context);
   await page.clock.install();
   await go(page, 'Publisering');

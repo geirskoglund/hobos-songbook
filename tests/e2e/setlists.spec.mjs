@@ -2687,6 +2687,8 @@ test('#185: a publication Dropbox has not confirmed shows the message in Setlist
   page,
   context,
 }) => {
+  // The clock is moved through about two minutes of questions about the job, more than once (#263).
+  test.setTimeout(180_000);
   const mock = await publishedSetlist(page, context);
   await page.clock.install();
   const shared = '/Songbooks/Standard/Shared/Øving.setlist';
