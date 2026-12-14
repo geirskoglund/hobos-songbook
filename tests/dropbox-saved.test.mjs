@@ -170,3 +170,16 @@ test('the cooldown Dropbox asked for is kept in the saved connection', async () 
   );
   await assert.rejects(later.send('files/upload', async () => new Response('ok')));
 });
+
+test('a read that began before a set never brings the old value back (#281)', async () => {
+  const shared = store(new Map([['auth', 'old']])),
+    saved = savedConnection(shared, undefined, {auth: 'old'});
+  let answer;
+  shared.read = () => new Promise(resolve => (answer = () => resolve('old')));
+  const reading = saved.read('auth');
+  await new Promise(resolve => setTimeout(resolve));
+  await saved.set('auth', null);
+  answer();
+  assert.equal(await reading, null);
+  assert.equal(saved.get('auth'), null);
+});

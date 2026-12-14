@@ -24,10 +24,12 @@ export function savedConnection(
 ) {
   const values: Record<SavedName, string | null> = {auth: initial.auth ?? null, rate: initial.rate ?? null};
   const listeners: ((name: SavedName) => void)[] = [];
+  const setCount: Record<SavedName, number> = {auth: 0, rate: 0};
   let writing = Promise.resolve();
   /** Lagrer verdien; den gjelder i denne delen av appen straks, og hos de andre når den er lagret. */
   function set(name: SavedName, value: string | null) {
     values[name] = value;
+    setCount[name]++;
     const done = writing.then(async () => {
       await store.write(name, value);
       channel?.postMessage(name);
@@ -37,8 +39,11 @@ export function savedConnection(
   }
   /** Leser verdien slik den er lagret nå, også av en annen fane eller arbeidstråd. */
   async function read(name: SavedName) {
+    const before = setCount[name];
     await writing;
-    values[name] = await store.read(name);
+    const stored = await store.read(name);
+    // En verdi satt her mens lesingen pågikk, er nyere enn det lesingen fant.
+    if (setCount[name] === before) values[name] = stored;
     return values[name];
   }
   if (channel)
