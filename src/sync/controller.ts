@@ -7,11 +7,11 @@ import {offeredConflict, type Conflict, type Resolution, type SyncState} from '.
 import type {PublicationChoice, PublicationResult} from './model.ts';
 import {choicesField, publicationError, publicationView} from './publication.ts';
 import {
-  AbandonedSync,
   DeferredSync,
   failureCodes,
   failureInfo,
   failureText,
+  ForeignLock,
   JobPending,
   PublicationInProgress,
   SyncFailure,
@@ -102,14 +102,27 @@ export function syncController(
       if (!running) awaitDropbox();
     }, 60_000);
   }
+  /**
+   * The last run waited for another device's lock: the device looks at it again by itself when the lock
+   * has stood unchanged for 3 minutes by its own clock, while the app is open, and then takes it over (#265).
+   */
+  let lookAgain: ReturnType<typeof setTimeout> | undefined;
+  function watchLock(after: number | undefined) {
+    if (lookAgain !== undefined) clearTimeout(lookAgain);
+    lookAgain =
+      after === undefined
+        ? undefined
+        : setTimeout(() => {
+            lookAgain = undefined;
+            void execute('ser på låsen igjen');
+          }, after);
+  }
   let errorEntry: SyncLog | null = diagnostics.active();
   let state: SyncState | undefined,
     error: FailureInfo | null = errorEntry?.failure ?? null,
     popup = false,
     opening = Promise.resolve();
   let offer: (conflict: Conflict) => Promise<Resolution['choice'] | null> = async () => null;
-  /** The question whether to take over another device's synchronisation (#171 4): true for «Ta over». */
-  let offerTakeover: () => Promise<boolean> = async () => false;
   const channel = new BroadcastChannel(`${env.namespace}:private-sync`);
   const notify = () => {
     hooks.notify();
@@ -201,11 +214,8 @@ export function syncController(
     } else state = undefined;
     notify();
   }
-  /**
-   * `trigger`: what started the run, in the timing log's words (#260).
-   * `takeover`: the revision of another device's lock the user chose to take over (#171 4).
-   */
-  async function execute(trigger: string, manual = false, resolution?: Resolution, takeover?: string) {
+  /** `trigger`: what started the run, in the timing log's words (#260). */
+  async function execute(trigger: string, manual = false, resolution?: Resolution) {
     if (manual && navigator.onLine === false) {
       notify();
       return;
@@ -233,12 +243,8 @@ export function syncController(
       jobPending = false,
       /** Why the run was deferred, for the timing log. */
       deferred: string | undefined,
-      /** Another device's lock has stood still: offered over after this Synkroniser only (#171 4). */
-      abandoned: string | undefined;
-    // The dialog is shown only when the user pressed Synkroniser, never for an automatic run.
-    const offered = (rev: string) => {
-      if (manual && ticket === epoch && account()?.id === user.id) abandoned = rev;
-    };
+      /** The run waits for another device's lock: milliseconds until the device looks again (#265). */
+      foreign: number | undefined;
     const received = syncStore.received(),
       /** Kjøringen har tatt inn noe fra Dropbox, også en automatisk kjøring med et valg i konfliktdialogen. */
       fetched = () => syncStore.received() !== received;
@@ -292,18 +298,11 @@ export function syncController(
               idle: () => {
                 idle = true;
               },
-            }).run(wasManual, resolution, takeover);
+            }).run(wasManual, resolution);
             completed = !idle;
             if (idle) deferred = 'Ingen lokale endringer å sende.';
             break;
           } catch (cause) {
-            // A run that went through and offers other devices' first uploads over is finished (#171 4).
-            if (cause instanceof AbandonedSync && cause.finished) {
-              state = cause.finished as SyncState;
-              completed = !idle;
-              offered(cause.rev);
-              break;
-            }
             if (!(cause instanceof RetrySync)) throw cause;
             if (attempt === 2)
               throw new SyncFailure(
@@ -333,8 +332,8 @@ export function syncController(
     } catch (cause) {
       if (cause instanceof DeferredSync) deferred = cause.message;
       if (cause instanceof JobPending) jobPending = true;
-      if (cause instanceof AbandonedSync) offered(cause.rev);
-      else if (cause instanceof DeferredSync) {
+      if (cause instanceof ForeignLock) foreign = cause.after;
+      if (cause instanceof DeferredSync) {
         if (wasManual && ticket === epoch && account()?.id === user.id) requestedManual = true;
         if (
           cause instanceof PublicationInProgress &&
@@ -360,6 +359,9 @@ export function syncController(
       if (jobPending) waiting = Boolean(state?.mutationHeld);
       else if (completed || reported.size || !state?.mutationHeld) waiting = false;
       awaitDropbox();
+      // A run that completed or failed ends the looking again; one that waited for the lock starts it anew.
+      if (foreign !== undefined) watchLock(foreign);
+      else if (completed || reported.size) watchLock(undefined);
       // A failure kept from an earlier run does not make this run a failure in the timing log.
       timing.end(
         reported.size ? 'failed' : completed ? 'ok' : 'deferred',
@@ -389,8 +391,6 @@ export function syncController(
         void execute('lokal endring under forrige kjøring');
       });
     }
-    // «Ta over» runs Synkroniser again, which asks the postponed questions; «Avbryt» goes on to them here.
-    if (abandoned && !paused && !hooks.busy() && (await takeoverQuestion(abandoned))) return;
     if (
       (wasManual || (!handedOn && (immediate || resolution))) &&
       (!recoveryRequired || wasManual) &&
@@ -425,25 +425,6 @@ export function syncController(
       popup = false;
       notify();
       // execute() clears the flag only when a run actually starts; a busy Dropbox action retries afterwards.
-      if (changedDuringPopup && !paused && !hooks.busy()) void execute('lokal endring under dialog');
-    }
-  }
-  /**
-   * «Ta over» runs Synkroniser again, taking over the lock with the revision the user was offered (#171 4).
-   * Answers whether it did.
-   */
-  async function takeoverQuestion(rev: string) {
-    if (popup || paused || hooks.busy() || running) return false;
-    popup = true;
-    try {
-      const taken = await offerTakeover();
-      popup = false;
-      if (!taken || paused || hooks.busy()) return false;
-      await execute('Ta over', true, undefined, rev);
-      return true;
-    } finally {
-      popup = false;
-      notify();
       if (changedDuringPopup && !paused && !hooks.busy()) void execute('lokal endring under dialog');
     }
   }
@@ -867,9 +848,6 @@ export function syncController(
     },
     conflictHandler: (handler: typeof offer) => {
       offer = handler;
-    },
-    takeoverHandler: (handler: typeof offerTakeover) => {
-      offerTakeover = handler;
     },
   };
 }

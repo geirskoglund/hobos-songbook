@@ -10,7 +10,6 @@ import {
   type UploadClaim,
 } from './state.ts';
 import {
-  AbandonedSync,
   DeferredSync,
   failureCodes,
   failureInfo,
@@ -91,7 +90,7 @@ type UploadResults = Awaited<ReturnType<SyncSession['uploads']['write']>>;
  * 7. Fullfør arkivering og navneendringer, og skriv kvitteringene for flyttingen til Deleted sammen med
  *    dem.
  */
-export async function run(s: SyncSession, manual: boolean, resolution?: Resolution, takeover?: string) {
+export async function run(s: SyncSession, manual: boolean, resolution?: Resolution) {
   // The answer about content in a deleted songbook (#170), about a songbook with two names (#171 2), or a
   // song conflict choice. The answers about songbooks are given at Synkroniser and are processed as
   // Synkroniser.
@@ -120,7 +119,6 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
   delete s.state.failure;
   s.state.pending = true;
   s.state.awaitingDownload = false;
-  let offer: string | undefined;
   try {
     // A cursor-only check has no namespace effects and needs no shared fence.
     // Ignore only our mutex and diagnostic log; library/provenance changes
@@ -129,7 +127,6 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       cleanState &&
       manual &&
       !resolution &&
-      !takeover &&
       !hasLocalWork(s) &&
       s.state.remote &&
       !s.state.conflicts.length &&
@@ -137,7 +134,7 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
       (await confirmUnchanged(s, library))
     )
       return s.state;
-    const {manifestFile, remote, base, published} = await readRemoteLibrary(s, manual, takeover);
+    const {manifestFile, remote, base, published} = await readRemoteLibrary(s, manual);
     holdFirstJoinMatches(s);
     // The answer sees where the files lie now: inspectRemovals has run.
     if (answer) await answerChoice(s, remote, answer);
@@ -220,15 +217,11 @@ export async function run(s: SyncSession, manual: boolean, resolution?: Resoluti
     s.uploads.clearDone();
     await s.save({recoveryComplete: manual && complete});
     if (!s.state.archivePending) await s.fence.release();
-    // Other devices' first uploads have stood unfinished for 3 minutes: Synkroniser offers them over once
-    // everything else is done (#171 4).
-    offer = manual && s.state.pending ? s.abandonedUploads : undefined;
-    if (!offer) return s.state;
+    return s.state;
   } catch (error) {
     await recordFailure(s, error);
     throw error;
   }
-  throw new AbandonedSync(offer, s.state);
 }
 
 /** Filen er endret i Dropbox siden siste kjente grunnlag, for alle filtyper (#176). */
@@ -347,10 +340,10 @@ async function confirmUnchanged(s: SyncSession, library: Manifest) {
  * Tar den delte låsen og leser biblioteket i Dropbox. Svarer med bibliotekfilen, det fjerne
  * biblioteket etter sletting og kobling av identiteter, flettegrunnlaget og ID-ene som var publisert.
  */
-async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: string) {
+async function readRemoteLibrary(s: SyncSession, manual: boolean) {
   // Taken straight from our own release, the lock proves no device has changed the namespace
   // since this run's index refresh: the index is still current and needs no second listing.
-  if (!((await s.fence.acquire(takeover)) && s.indexFresh)) await s.step(() => s.index.refresh());
+  if (!((await s.fence.acquire()) && s.indexFresh)) await s.step(() => s.index.refresh());
   // A current index names the library's rev; the stored copy at that rev needs no download.
   const manifestFile = await s.read(libraryPath);
   if (manifestFile)
@@ -383,7 +376,7 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: str
   s.uploads.observeManifest(published);
   s.claims = Object.values((await s.uploads.claims()).entries).filter(claim => !claimReady(claim, published));
   // The first uploads of the device whose lock was taken over (#171 4), by the owner in the claim, and those
-  // of devices that released the lock without finishing them, when the user chose «Ta over» for them: a file
+  // of devices that released the lock without finishing them, when they have stood for 3 minutes (#265): a file
   // in staging is placed where the claim says and taken in as a new file; the claim goes either way. A file
   // whose songbook is deleted goes where the content of the deleted songbook goes, when that songbook has a
   // folder, for every file kind.
@@ -394,14 +387,10 @@ async function readRemoteLibrary(s: SyncSession, manual: boolean, takeover?: str
   };
   const abandoned = s.state.mutationTakenFrom,
     others = s.uploads.others(s.claims),
-    left = await s.fence.uploads(
-      others.filter(claim => !abandoned || claim.owner !== abandoned),
-      takeover,
-    ),
+    taken = await s.fence.uploads(others.filter(claim => !abandoned || claim.owner !== abandoned)),
     forgotten = await s.uploads.adopt(
-      [...others.filter(claim => abandoned && claim.owner === abandoned), ...left.taken].map(placed),
+      [...others.filter(claim => abandoned && claim.owner === abandoned), ...taken].map(placed),
     );
-  s.abandonedUploads = left.offer;
   s.claims = s.claims.filter(claim => !forgotten.has(claim.stagePath));
   if (abandoned) {
     delete s.state.mutationTakenFrom;

@@ -1,4 +1,4 @@
-import {AbandonedSync, DeferredSync, RetrySync, SyncFailure, TakenOver, failureCodes} from '../core/failure.ts';
+import {DeferredSync, ForeignLock, RetrySync, SyncFailure, TakenOver, failureCodes} from '../core/failure.ts';
 import type {RemoteFiles} from '../core/sync-model.ts';
 import type {SyncState, UploadClaim} from './state.ts';
 import {appFolder, mutationPath} from '../core/paths.ts';
@@ -31,11 +31,11 @@ function parse(text: string): Lock {
  * lock about every minute, conditional on its own revision; a failed renewal means another device has taken over, and the run stops at once
  * without changing Dropbox again (#171 4). Every step of the run first waits for a renewal under way,
  * and sends one that is due, so a device that wakes acts on nothing it read after it was taken over.
- * Another device notes the lock's revision and when it first saw it; unchanged for 3 minutes,
- * Synkroniser offers to take it over, conditional on that revision. The same holds for another device's unfinished first uploads seen with the lock free: unchanged
- * for 3 minutes, Synkroniser offers to place them, conditional on the lock held here and the claims as they
- * were offered. A run stops renewing when it ends, whenever a renewal's answer comes. Clocks on different
- * devices are never compared, and nothing is taken over by itself. Dropbox cannot cancel a delayed
+ * Another device notes the lock's revision and when it first saw it; unchanged for 3 minutes, its next run
+ * takes it over, without a dialog, conditional on that revision (#265). The same holds for another device's
+ * unfinished first uploads seen with the lock free: unchanged for 3 minutes, the next run places them, with
+ * the lock held here. A run stops renewing when it ends, whenever a renewal's answer comes. Clocks on
+ * different devices are never compared. Dropbox cannot cancel a delayed
  * ID-based move or folder creation the abandoned owner had sent: the next Synkroniser puts it right. A
  * device that finds its lock taken discards its own unfinished jobs and claims and plans again; one whose
  * first upload was placed by another device finds the file where it was placed. */
@@ -132,7 +132,7 @@ export function mutationFence(
     }
   }
   /** Answers true when the lock was taken straight from this device's own release: nobody has held it since. */
-  async function acquire(takeover?: string) {
+  async function acquire() {
     // A renewal sent before the last operation ended has the lock's revision.
     if (renewing) await renewing;
     state.mutationOwner ??= crypto.randomUUID();
@@ -177,14 +177,14 @@ export function mutationFence(
     // Only a takeover whose write went through, with the lock ours now, completes the abandoned owner's uploads.
     if (lock?.owner !== state.mutationOwner) delete state.mutationTakenFrom;
     if (lock?.owner && lock.owner !== state.mutationOwner) {
-      if (takeover && takeover === current!.rev) return take(lock, current!.rev);
-      if (await stood('mutationSeen', current!.rev)) throw new AbandonedSync(current!.rev);
-      throw new DeferredSync('remote', 'En annen enhet har et uferdig mutasjonsløp.');
+      const left = await remaining('mutationSeen', current!.rev);
+      if (!left) return take(lock, current!.rev);
+      throw new ForeignLock(left);
     }
     delete state.mutationSeen;
     if (lock?.owner === state.mutationOwner) {
       // Our own lock from a run that never ended, as when the app was closed: it is renewed before
-      // anything else, so a «Ta over» based on an older observation loses. Lost, this device is taken
+      // anything else, so a takeover based on an older observation loses. Lost, this device is taken
       // over and the run stops without changing Dropbox.
       hold(current!.rev, lock);
       state.mutationFileId = current!.id;
@@ -212,45 +212,46 @@ export function mutationFence(
     return false;
   }
   /**
-   * Notes what this device sees of another device's unfinished work, by its own clock. Answers whether it
-   * has stood unchanged for 3 minutes: then its device is regarded as gone.
+   * Notes what this device sees of another device's unfinished work, by its own clock. Answers how long
+   * until it has stood unchanged for 3 minutes, at most 3 minutes: at 0 its device is regarded as gone.
    */
-  async function stood(field: 'mutationSeen' | 'uploadsSeen', rev: string) {
+  async function remaining(field: 'mutationSeen' | 'uploadsSeen', rev: string) {
     if (state[field]?.rev !== rev) {
       state[field] = {rev, since: Date.now()};
       await hooks.save();
     }
-    return Date.now() - state[field].since >= abandonedAfter;
+    return Math.min(abandonedAfter, Math.max(0, state[field].since + abandonedAfter - Date.now()));
   }
   /**
    * Other devices' unfinished first uploads, seen while this device holds the lock (#171 4): their device
    * released the lock without finishing them. With the lock held here, nobody else changes them. Answers
-   * the claims to take over: all of them when the user chose «Ta over» for them just as they are now;
-   * otherwise none, and the revision to offer when they have stood unchanged for 3 minutes.
+   * the claims to take over: all of them when they have stood unchanged for 3 minutes, otherwise none (#265).
    */
-  async function uploads(claims: UploadClaim[], takeover?: string) {
-    const rev = claims.length
-      ? 'uploads:' +
-        claims
-          .map(claim => `${claim.stagePath}@${claim.rev}`)
-          .sort()
-          .join(',')
-      : undefined;
-    if (!rev || rev === takeover) {
+  async function uploads(claims: UploadClaim[]) {
+    if (!claims.length) {
       if (state.uploadsSeen) {
         delete state.uploadsSeen;
         await hooks.save();
       }
-      return {taken: claims};
+      return claims;
     }
-    return {taken: [], offer: (await stood('uploadsSeen', rev)) ? rev : undefined};
+    const rev =
+      'uploads:' +
+      claims
+        .map(claim => `${claim.stagePath}@${claim.rev}`)
+        .sort()
+        .join(',');
+    if (await remaining('uploadsSeen', rev)) return [];
+    delete state.uploadsSeen;
+    await hooks.save();
+    return claims;
   }
   function own(libraryRev: string | null): Lock {
     return {version: 1, owner: state.mutationOwner!, libraryRev};
   }
   /**
-   * «Ta over»: writes the lock conditional on the revision the user was offered. Lost to the owner's
-   * renewal or to a third device, it waits as before, without a dialog or a retry.
+   * The takeover: writes the lock conditional on the revision that has stood for 3 minutes. Lost to the
+   * owner's renewal or to a third device, the run waits, and the device looks again 3 minutes later (#265).
    */
   async function take(lock: Lock, rev: string) {
     // Noted before the write: a lost answer to a write that went through leaves the lock ours, and the
@@ -267,7 +268,7 @@ export function mutationFence(
     if (!result) {
       delete state.mutationTakenFrom;
       await hooks.save();
-      throw new DeferredSync('remote', 'En annen enhet har et uferdig mutasjonsløp.');
+      throw new ForeignLock(abandonedAfter);
     }
     hold(result.rev, own(lock.libraryRev));
     state.mutationFileId = result.id;
