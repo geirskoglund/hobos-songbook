@@ -230,6 +230,11 @@ export class SyncSession {
       interrupt: error => {
         this.interruption ??= error;
       },
+      released: async () => {
+        const {mutationOwner, mutationRelease} = this.state;
+        if (storage.releaseReceipt && mutationOwner)
+          await storage.releaseReceipt(accountId, mutationOwner, mutationRelease);
+      },
     });
     this.uploads = uploadQueue(this.files, this.state, {
       check,

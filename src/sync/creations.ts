@@ -21,6 +21,7 @@ import type {
 } from '../core/sync-model.ts';
 import type {SyncState, UploadClaim} from './state.ts';
 import {fileKind, fileKinds} from './kinds.ts';
+import {awaitJob, jobDelays} from './job-wait.ts';
 
 /**
  * A placement of another device's first upload (#171 4) is no upload of this device's own: its job has a key
@@ -316,15 +317,11 @@ export function creationQueue(
         : {entries: await serial(pending.entries)};
     }
     if (await receive(reply)) return;
-    // Only check the already requested mutation, with a bounded active-run
-    // budget. Waiting never schedules another sync or polls the library.
-    for (const delay of [0, 250, 750, 1500, 3000]) {
+    // Only check the already requested mutation, for about two minutes of the active run (#263).
+    // Waiting never schedules another sync or polls the library.
+    for (const delay of jobDelays) {
       if (!pending.jobId) break;
-      for (let left = delay; left > 0; left -= 100) {
-        await hooks.check();
-        await new Promise(resolve => setTimeout(resolve, Math.min(left, 100)));
-      }
-      await hooks.check();
+      await awaitJob(delay, hooks.check);
       reply = await checkStatus(pending.jobId);
       if (await receive(reply)) return;
     }
