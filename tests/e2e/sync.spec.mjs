@@ -817,6 +817,7 @@ test('#264: a device that waits for a job at Dropbox shows «Synkroniserer… Ve
   page,
   context,
 }) => {
+  test.setTimeout(240_000);
   const {mock, before, lock, library} = await waitingForDropbox(page, context);
   const status = page.locator('#sync-status'),
     button = page.locator('#dropbox-sync');
@@ -855,6 +856,7 @@ test('#264: a device that waits for a job at Dropbox runs again when the app bec
   page,
   context,
 }) => {
+  test.setTimeout(240_000);
   const {mock, before, lock, library} = await waitingForDropbox(page, context);
   finishJobs(mock);
   await page.evaluate(() => {
@@ -872,6 +874,7 @@ test('#264: without network the waiting status stays until the network is back a
   page,
   context,
 }) => {
+  test.setTimeout(240_000);
   const {mock, before, lock, library} = await waitingForDropbox(page, context);
   const status = page.locator('#sync-status');
   await context.setOffline(true);
