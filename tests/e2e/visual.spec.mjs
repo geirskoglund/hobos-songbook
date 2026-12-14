@@ -140,8 +140,11 @@ for (const width of [320, 768, 1440]) {
       await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Fest.setlist'))).toBe(true);
       await openMenu(page);
       await button(page, 'Setlister').click();
+      // #258: a row drawn anew while its menu opens takes the menu's button with it, and the menu is
+      // placed in the top left corner. The menu that is photographed belongs to the row on screen.
       const idle = async () => {
         await expect(page.locator('#header-sync').locator('..')).not.toHaveAttribute('data-syncing');
+        await expect(page.locator('#setlist-menu-fest')).toHaveAttribute('aria-expanded', 'true');
         await expect(page.getByRole('menuitem').first()).toBeFocused();
       };
       await page.locator('#setlist-menu-fest').click();
@@ -150,6 +153,8 @@ for (const width of [320, 768, 1440]) {
       await shot(page, `setlister-kontekstmeny-publiser-${width}`);
       await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
       await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Shared/Fest.setlist'))).toBe(true);
+      // The row is drawn anew when it gets the Publisert status; the menu is opened after that.
+      await expect(page.locator('#setlist-fest')).toHaveAccessibleName(/Publisert/);
       // The file is in Shared before the publication has finished, and an open menu keeps the state it
       // was opened with: the menu is opened again until Avpubliser is there.
       await expect(async () => {
