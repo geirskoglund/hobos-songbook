@@ -15,6 +15,7 @@ import {readOnlyImport} from '../domain/edit-session.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
 import {transferPlan, type TransferFiles, type TransferNames, type TransferPlan} from '../domain/transfer.ts';
 import {syncStateKey} from '../core/paths.ts';
+import {sharedConnection} from './connection.ts';
 const schemaVersion = 5;
 /** Filene på enheten, sanger og setlister, hver filtype under sitt felt (F1 d). */
 export interface LibraryFiles {
@@ -115,7 +116,7 @@ interface FileWrite<T> {
 export function songStorage(namespace: string) {
   if (!['hobos-songbook-production', 'hobos-songbook-test'].includes(namespace))
     throw new Error('Ugyldig lagringsmiljø.');
-  async function open(): Promise<IDBDatabase> {
+  async function connect(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
       let failed = false;
       const newerDatabase = () =>
@@ -220,6 +221,9 @@ export function songStorage(namespace: string) {
       connect();
     });
   }
+  /** Held while a sync run is under way, so the run opens the storage once (#269). */
+  const connection = sharedConnection(connect),
+    open = connection.database;
   async function transaction<T>(
     store: string,
     mode: IDBTransactionMode,
@@ -233,11 +237,11 @@ export function songStorage(namespace: string) {
         if (mode === 'readwrite' && store === 'personal') trackLocal(tx);
         const request = operation(tx.objectStore(store));
         tx.oncomplete = () => {
-          db.close();
+          connection.done(db);
           resolve(request.result);
         };
         tx.onabort = tx.onerror = () => {
-          db.close();
+          connection.done(db);
           reject(
             new Error(
               'Kunne ikke lese eller lagre sangdata. Lagringen kan være full eller utilgjengelig. Prøv igjen; tidligere sanger er beholdt.',
@@ -245,7 +249,7 @@ export function songStorage(namespace: string) {
           );
         };
       } catch {
-        db.close();
+        connection.done(db);
         reject(new Error('Sanglageret er utilgjengelig. Prøv igjen uten å slette nettleserdata.'));
       }
     });
@@ -275,15 +279,15 @@ export function songStorage(namespace: string) {
           }
         };
         tx.oncomplete = () => {
-          db.close();
+          connection.done(db);
           resolve(next);
         };
         tx.onerror = tx.onabort = () => {
-          db.close();
+          connection.done(db);
           reject(new Error('Kunne ikke lagre personlige endringer. Prøv igjen; tidligere data er beholdt.'));
         };
       } catch {
-        db.close();
+        connection.done(db);
         reject(new Error('Personlig lagring er utilgjengelig. Prøv igjen.'));
       }
     });
@@ -301,11 +305,11 @@ export function songStorage(namespace: string) {
         if (JSON.stringify(result) !== JSON.stringify(request.result)) store.put(result);
       };
       tx.oncomplete = () => {
-        db.close();
+        connection.done(db);
         resolve(result);
       };
       tx.onerror = tx.onabort = () => {
-        db.close();
+        connection.done(db);
         reject(new Error('Kunne ikke lese personlige data. Prøv igjen.'));
       };
     });
@@ -388,15 +392,15 @@ export function songStorage(namespace: string) {
         };
         for (const request of reads) request.onsuccess = ready;
         tx.oncomplete = () => {
-          db.close();
+          connection.done(db);
           resolve(saved);
         };
         tx.onabort = tx.onerror = () => {
-          db.close();
+          connection.done(db);
           reject(problem);
         };
       } catch {
-        db.close();
+        connection.done(db);
         reject(problem);
       }
     });
@@ -523,15 +527,15 @@ export function songStorage(namespace: string) {
           }
         };
         tx.oncomplete = () => {
-          db.close();
+          connection.done(db);
           resolve(result);
         };
         tx.onabort = () => {
-          db.close();
+          connection.done(db);
           reject(problem);
         };
       } catch {
-        db.close();
+        connection.done(db);
         reject(problem);
       }
     });
@@ -565,7 +569,7 @@ export function songStorage(namespace: string) {
       const tx = db.transaction('sync'),
         state = tx.objectStore('sync').get(syncStateKey(accountId));
       tx.oncomplete = () => {
-        db.close();
+        connection.done(db);
         const paths: Record<string, string> = {};
         for (const id of ids) {
           const path = knownPath('songs', id, state.result as SyncedFileNames | undefined);
@@ -574,7 +578,7 @@ export function songStorage(namespace: string) {
         resolve(paths);
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        connection.done(db);
         reject(new Error('Kunne ikke lese sangene for nedlasting.'));
       };
     });
@@ -595,12 +599,12 @@ export function songStorage(namespace: string) {
         reads = byField(field => tx.objectStore(field).getAll()),
         state = accountId ? tx.objectStore('sync').get(syncStateKey(accountId)) : undefined;
       tx.oncomplete = () => {
-        db.close();
+        connection.done(db);
         const files = byField(field => reads[field].result) as TransferFiles;
         resolve(transferPlan(files, sourceId, targetId, transferNames(files, state?.result), song));
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        connection.done(db);
         reject(new Error('Kunne ikke kontrollere sangene før flytting.'));
       };
     });
@@ -673,15 +677,15 @@ export function songStorage(namespace: string) {
         };
         for (const request of requests) request.onsuccess = ready;
         tx.oncomplete = () => {
-          db.close();
+          connection.done(db);
           resolve();
         };
         tx.onabort = () => {
-          db.close();
+          connection.done(db);
           reject(problem);
         };
       } catch {
-        db.close();
+        connection.done(db);
         reject(problem);
       }
     });
@@ -689,6 +693,10 @@ export function songStorage(namespace: string) {
   return {
     /** Åpner sanglageret. Synkens egne lagre i det leses og skrives av sync/store.ts. */
     database: open,
+    /** Lukker en tilkobling etter bruk, men ikke den som holdes for en synkkjøring (#269). */
+    done: connection.done,
+    /** Holder én tilkobling åpen mens en synkkjøring pågår (#269). */
+    hold: connection.hold,
     createSongbook: (id: string, name: string) => writeSongbook(id, name, true),
     renameSongbook: (id: string, name: string) => writeSongbook(id, name, false),
     deleteSongbook,
@@ -708,7 +716,7 @@ export function songStorage(namespace: string) {
         try {
           const tx = db.transaction([...fileFields, 'songbooks', 'personal'], 'readonly');
           tx.onabort = tx.onerror = () => {
-            db.close();
+            connection.done(db);
             reject(problem());
           };
           const files = byField(field => tx.objectStore(field).getAll()),
@@ -723,7 +731,7 @@ export function songStorage(namespace: string) {
             entry.continue();
           };
           tx.oncomplete = () => {
-            db.close();
+            connection.done(db);
             try {
               resolve({
                 // Hver filtype leses med sitt format (F1 b), alle i samme lesing (#180 8).
@@ -737,7 +745,7 @@ export function songStorage(namespace: string) {
           };
         } catch {
           // A transaction ended while it is set up: the abort handler or this rejects, once.
-          db.close();
+          connection.done(db);
           reject(problem());
         }
       });

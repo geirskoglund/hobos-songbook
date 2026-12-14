@@ -255,10 +255,12 @@ for (const [name, kind] of Object.entries(kinds))
         held = answer(await move(entries), f, before);
         return {asyncJobId: 'job'};
       };
-      // The run stops while Dropbox moves the files: a local change comes in.
+      // The run stops while Dropbox moves the files: a local change comes in, and a song is opened, which
+      // the run notices while it waits (#269).
       f.files.checkMoveBatch = async () => {
         if (done) return held;
         f.change(() => {});
+        f.pause();
         return {inProgress: true};
       };
       const first = await f.run(false).then(
@@ -268,6 +270,7 @@ for (const [name, kind] of Object.entries(kinds))
       assert.equal(first.pending ?? true, true);
       assert.ok(f.data.state.placement?.jobId);
       done = true;
+      f.resume();
       f.calls.length = 0;
       const state = await sync(f);
       assert.equal(state.failure, undefined);

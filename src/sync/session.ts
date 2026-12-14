@@ -19,6 +19,22 @@ import {namespaceQueue} from './namespace.ts';
 import {mutationFence} from './mutation.ts';
 import {fileKind, fileKinds, type FileKind, type FileLink} from './kinds.ts';
 
+/** The calls that change something in Dropbox, each with the control right before it (#269). */
+const changingCalls = [
+  'write',
+  'beginUpload',
+  'beginUploadBatch',
+  'commitBatch',
+  'moveBatch',
+  'deleteBatch',
+  'createFoldersBatch',
+  'folder',
+  'move',
+  'removeEmpty',
+  'deleteFile',
+  'deleteFiles',
+] as const satisfies (keyof RemoteFiles)[];
+
 export class PausedSync extends DeferredSync {
   constructor() {
     super('session', 'Synkronisering er pauset mens en sang er åpen.');
@@ -86,12 +102,23 @@ export class SyncSession {
   valid() {
     return this.hooks.valid();
   }
+  /**
+   * Before each call and while the run waits: whether the run may go on, by what it knows in memory, with
+   * a lock renewal under way or due answered first. The local storage is not read (#269).
+   */
   async check() {
     if (this.interruption) throw this.interruption;
     // A renewal under way or due is answered before the run goes on: a failed one stops it here (#171 4).
     await this.fence?.fresh();
     if (this.interruption) throw this.interruption;
     if (!this.valid()) throw new PausedSync();
+  }
+  /**
+   * The control once before each step that changes something in Dropbox: no song is open, also in another
+   * tab, and nothing has changed locally since the run read its state (#269).
+   */
+  async control() {
+    await this.check();
     const latest = this.storage.status ? await this.storage.status() : await this.storage.snapshot(this.accountId);
     if (latest.journal.recoveryRequired && !this.manualRecovery)
       throw new DeferredSync('recovery', 'Lagrede endringer etter avbrudd venter på Synkroniser.');
@@ -103,11 +130,23 @@ export class SyncSession {
       );
     if (!this.valid()) throw new PausedSync();
   }
+  /** The files in Dropbox with the control before each call that changes something there (#269). */
+  controlled(files: RemoteFiles): RemoteFiles {
+    const controlled = {...files};
+    for (const name of changingCalls) {
+      const call = files[name] as ((...args: unknown[]) => Promise<unknown>) | undefined;
+      if (call)
+        (controlled as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+          await this.control();
+          return call.apply(files, args);
+        };
+    }
+    return controlled;
+  }
   async step<T>(operation: () => Promise<T>): Promise<T> {
     await this.check();
-    let result: T;
     try {
-      result = await operation();
+      return await operation();
     } catch (error) {
       if (
         error instanceof SyncFailure &&
@@ -118,8 +157,6 @@ export class SyncSession {
         throw new RetrySync();
       throw error;
     }
-    await this.check();
-    return result;
   }
   async parallel<T>(entries: T[], operation: (entry: T) => Promise<void>) {
     let next = 0;
@@ -137,6 +174,7 @@ export class SyncSession {
     );
     if (this.interruption) throw this.interruption;
   }
+  /** The save itself refuses a run that is older than the local changes, so no newer change is acknowledged. */
   async save(changes: CommitChanges = {}) {
     await this.check();
     await this.storage.commit(this.generation, this.state, this.identities.restore(changes), () => this.valid());
@@ -145,6 +183,7 @@ export class SyncSession {
   async start() {
     const {storage, rawFiles, accountId} = this;
     const check = () => this.check(),
+      control = () => this.control(),
       save = (changes?: CommitChanges) => this.save(changes);
     this.confirmedLinks = {};
     this.importListings = new Map();
@@ -159,7 +198,7 @@ export class SyncSession {
     this.generation = this.snapshot.journal.generation;
     this.identities = syncIdentities(this.snapshot);
     this.snapshot = this.identities.project();
-    this.index = indexedFiles(rawFiles, this.state);
+    this.index = indexedFiles(this.controlled(rawFiles), this.state);
     this.namespace = namespaceQueue(this.index.files, this.state, {
       check,
       save,
@@ -224,6 +263,7 @@ export class SyncSession {
     this.fence?.stop();
     this.fence = mutationFence(rawFiles, this.state, {
       check,
+      control,
       save,
       // A failed renewal stops the run at its next step (#171 4).
       interrupt: error => {
@@ -244,7 +284,7 @@ export class SyncSession {
         else await save();
       },
     });
-    await check();
+    await control();
   }
   async read(path: string) {
     return this.step(() => this.files.read(path));

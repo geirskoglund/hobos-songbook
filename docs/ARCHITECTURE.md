@@ -148,7 +148,7 @@ Dropbox har ingen transaksjon over flere filer. Reglene under erstatter den.
 
 11. Intensjoner, reserverte ID-er og navn, økt-ID-er og jobb-ID-er journalføres før nettkallet. Et avbrutt eller tapt svar kan da prøves igjen uten dubletter.
 12. Et kall med ukjent utfall regnes som sendt. Det spilles ikke av på nytt fra ID, men avklares mot jobbstatus eller faktisk plassering i en fersk metadataindeks. Til det er avklart, beholdes skrivevernet.
-13. Konto, synkøkt og lokal generasjon kontrolleres før og etter hvert nett-trinn og i den lokale commit-transaksjonen. Et gammelt svar kvitterer aldri nyere lokale endringer.
+13. Synkøkt og lokal generasjon kontrolleres mot lokal lagring én gang før hvert steg som endrer noe i Dropbox, og i den lokale commit-transaksjonen. Konto og åpen sang sjekkes i minnet før hvert nettkall; en sang som åpnes i en annen fane, meldes til de andre fanene og stopper kjøringen der straks. En synkkjøring åpner lagringen én gang og slipper den når appen skal oppdateres. Et gammelt svar kvitterer aldri nyere lokale endringer.
 14. Nettventing skjer aldri inne i en IndexedDB-transaksjon.
 
 **Konflikter**
