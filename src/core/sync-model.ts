@@ -86,22 +86,31 @@ export interface UploadIntent {
    * kravet i opplastingsindeksen navngir, for alle filtyper.
    */
   link?: SongLink | {id: string; songbookId: string; fileId?: string; path: string};
-  /** Det sanger laster opp sammen med innholdet (F1 c); setlister har det ikke. */
-  base?: {original: string; personal: PersonalFile};
+  /**
+   * Det sanger laster opp sammen med innholdet (F1 c); setlister har det ikke. Sangteksten står bare i
+   * personfilens jobb, og bare når grunnlaget ikke allerede har den (#267).
+   */
+  base?: {original?: string; personal: PersonalFile};
 }
+/** En fil slik Dropbox bekreftet den, uten teksten: ID, rev, sti og fingeravtrykk (#267). */
+export type FileReceipt = Omit<FileValue, 'text'>;
 interface UploadSession {
   id: string;
   created: number;
 }
-export interface UploadJob extends UploadIntent {
+export interface UploadJob extends Omit<UploadIntent, 'text'> {
+  /** Teksten som lastes opp. En ferdig opplasting har den ikke (#267). */
+  text?: string;
+  /** Fingeravtrykket til teksten, som Dropbox' content_hash (#267). */
+  hash?: string;
   status: 'planned' | 'committing' | 'done';
   session?: UploadSession;
-  value?: FileValue;
+  value?: FileReceipt;
   creation?: {
     path: string;
     basePath: string;
     number: number;
-    file?: FileValue;
+    file?: FileReceipt;
     attempted?: boolean;
     collision?: boolean;
     failure?: FailureInfo;
@@ -111,7 +120,7 @@ export interface UploadJob extends UploadIntent {
   };
 }
 /** The fields a batch commit needs from an upload job. */
-type CommitJob = Pick<UploadJob, 'session' | 'text' | 'path' | 'rev'>;
+type CommitJob = Pick<UploadJob, 'session' | 'path' | 'rev'> & {text: string};
 /** One entry in a shared folder's listing. Dropbox gives no path for these, only the name. */
 export type SharedEntry =
   | {kind: 'file'; id: string; name: string; hash: string; size: number}

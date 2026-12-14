@@ -79,6 +79,18 @@ export async function hash(text: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(bytes)].map(n => n.toString(16).padStart(2, '0')).join('');
 }
+/** Dropbox' content_hash av teksten: SHA-256 av hver blokk på 4 MiB, så SHA-256 av blokkenes hasher (#267). */
+export async function contentHash(text: string) {
+  const bytes = new TextEncoder().encode(text),
+    block = 4 * 1024 * 1024,
+    hashes: Uint8Array[] = [];
+  for (let start = 0; start < bytes.length; start += block)
+    hashes.push(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.subarray(start, start + block))));
+  const all = new Uint8Array(hashes.length * 32);
+  hashes.forEach((h, i) => all.set(h, i * 32));
+  const digest = await crypto.subtle.digest('SHA-256', all);
+  return [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, '0')).join('');
+}
 /** Samme form for sang-, setliste- og bok-ID-er. */
 export const validId = (id: string) =>
   /^[a-zA-Z0-9_-]{1,128}$/.test(id) && !['__proto__', 'constructor', 'prototype'].includes(id);

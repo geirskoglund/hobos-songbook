@@ -301,7 +301,7 @@ export const songPlan: PlanHooks = {
       contentChoice,
       personChoice,
       person: person ?? null,
-      base: {original: chosenSong.original, personal},
+      base: {personal},
     };
   },
   text: (_, item) => (item as Song).original,
@@ -326,7 +326,7 @@ export const songPlan: PlanHooks = {
   uploaded(state, job, value) {
     const old = state.bases[job.songId];
     state.bases[job.songId] = {
-      original: job.text,
+      original: job.text!,
       contentRev: value.rev,
       personal: old?.personal ?? job.base!.personal,
       personalRev: old?.personalRev ?? '',
@@ -386,7 +386,11 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
       text: JSON.stringify(nextPerson),
       rev: person?.value?.rev ?? null,
       ...(person?.value ? {fileId: person.value.id} : {}),
-      base: {original: chosenSong.original, personal: nextPerson},
+      // The song text is kept for the base only when the base does not have it already (#267).
+      base: {
+        ...(s.state.bases[link.id]?.original !== chosenSong.original ? {original: chosenSong.original} : {}),
+        personal: nextPerson,
+      },
     });
   // A copy in Originals an earlier version had written to the staging folder is placed as it was planned (#262).
   const begun = s.state.uploads?.[`original:${link.id}`];
@@ -397,10 +401,9 @@ async function finishContent(s: SyncSession, plan: SongPlan) {
       songId: link.id,
       kind: 'original',
       path: begun.path,
-      text: begun.text,
+      text: begun.text!,
       rev: null,
       link: begun.link ?? {...link},
-      base: {original: chosenSong.original, personal: nextPerson},
     });
   for (const intent of intents) checkSize(textBytes(intent.text));
   return {referenceRev, nextPerson, savedPerson, intents};

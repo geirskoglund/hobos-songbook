@@ -2,6 +2,7 @@ import type {syncStorage, SyncSnapshot} from './store.ts';
 import {parseManifest, same} from './model.ts';
 import {
   type BookLink,
+  type FileReceipt,
   type FileValue,
   type FolderEntry,
   type RemoteFiles,
@@ -274,7 +275,7 @@ export class SyncSession {
     if (!same(remote, state.library?.value)) await this.write(libraryPath, text, state.library?.rev ?? null);
     await this.save();
   }
-  recordUpload(job: UploadJob, value: FileValue) {
+  recordUpload(job: UploadJob, value: FileReceipt) {
     const {state} = this;
     if (job.kind === 'seed') return;
     if (job.kind === 'original') {
@@ -284,8 +285,11 @@ export class SyncSession {
       return;
     }
     if (job.kind === 'personal') {
+      // The job has the song text only when the base did not have it already (#267).
+      const original = job.base!.original ?? state.bases[job.songId]?.original;
+      if (original === undefined) return;
       state.bases[job.songId] = {
-        original: job.base!.original,
+        original,
         contentRev: job.base!.personal.original.rev,
         personal: job.base!.personal,
         personalRev: value.rev,

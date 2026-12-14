@@ -1,9 +1,9 @@
 import {RetrySync, SyncFailure, failureCodes} from '../core/failure.ts';
 import {checkSize, maxBatchAppendBytes, textBytes, SkippedFile} from '../core/limits.ts';
-import {same} from './model.ts';
-import type {FileValue, RemoteFiles, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
+import {contentHash, same} from './model.ts';
+import type {FileReceipt, FileValue, RemoteFiles, UploadIntent, UploadJob, UploadResult} from '../core/sync-model.ts';
 import {type SyncState, emptyManifest, type Manifest, type UploadClaim} from './state.ts';
-import {adoptedKey, creationQueue} from './creations.ts';
+import {adoptedKey, creationQueue, fingerprint, receiptOf} from './creations.ts';
 import {uploadBridge} from './bridge.ts';
 import {fileKind, fileKinds, namedKind, type FileKind} from './kinds.ts';
 
@@ -17,7 +17,7 @@ export function uploadQueue(
   hooks: {
     check(): Promise<void>;
     save(): Promise<void>;
-    record(job: UploadJob, value: FileValue): void;
+    record(job: UploadJob, value: FileReceipt): void;
     receipt?(job: NonNullable<SyncState['placement']>): Promise<void>;
   },
 ) {
@@ -44,7 +44,25 @@ export function uploadQueue(
   const bridge = uploadBridge(files, state, hooks);
   const creations = creationQueue(files, state, {...hooks, beforePlace: jobs => bridge.publish(jobs, published)});
   const used = new Set<string>();
+  /**
+   * A job stored by older code has its text in its receipts and in a finished upload, and no fingerprint
+   * (#267): the fingerprints are added and the texts removed. A song's own job keeps no copy of its text in
+   * its base; a personal file's job keeps its own.
+   */
+  async function upgrade() {
+    for (const job of Object.values(journal)) {
+      if (job.text !== undefined && !job.hash) job.hash = await contentHash(job.text);
+      const value = job.value as FileValue | undefined,
+        c = job.creation,
+        file = c?.file as FileValue | undefined;
+      if (value && 'text' in value) job.value = receiptOf(value, await fingerprint(value));
+      if (c && file && 'text' in file) c.file = receiptOf(file, await fingerprint(file));
+      if (job.kind !== 'personal' && job.base) delete job.base.original;
+      if (job.status === 'done') delete job.text;
+    }
+  }
   async function recover() {
+    await upgrade();
     await creations.resume();
     await creations.sweep();
     for (const job of Object.values(journal)) {
@@ -52,11 +70,8 @@ export function uploadQueue(
       await hooks.check();
       if (job.creation) {
         const value = await creations.recover(job);
-        if (value) {
-          job.value = value;
-          job.status = 'done';
-          hooks.record(job, value);
-        } else job.status = 'planned';
+        if (value) creations.finish(job, value);
+        else job.status = 'planned';
         continue;
       }
       // Paths can be reused after a remote move. Equal bytes at the old name
@@ -82,11 +97,10 @@ export function uploadQueue(
         continue;
       }
       await hooks.check();
-      if (current && (!expectedId || current.id === expectedId) && current.text === job.text) {
-        job.value = current;
-        job.status = 'done';
-        hooks.record(job, current);
-      } else job.status = 'planned';
+      // The file is this upload when Dropbox's fingerprint is the one of the job's text (#267).
+      if (current && (!expectedId || current.id === expectedId) && (await fingerprint(current)) === job.hash)
+        creations.finish(job, current);
+      else job.status = 'planned';
     }
     await hooks.save();
   }
@@ -100,7 +114,7 @@ export function uploadQueue(
             const job = jobs[next++];
             try {
               await hooks.check();
-              job.session = await files.beginUpload!(job.text);
+              job.session = await files.beginUpload!(job.text!);
               await hooks.check();
               await hooks.save();
             } catch (error) {
@@ -116,9 +130,9 @@ export function uploadQueue(
       bytes = 0;
     async function sendGroup() {
       await hooks.check();
-      if (group.length === 1) group[0].session = await files.beginUpload!(group[0].text);
+      if (group.length === 1) group[0].session = await files.beginUpload!(group[0].text!);
       else {
-        const started = await files.beginUploadBatch!(group.map(job => job.text));
+        const started = await files.beginUploadBatch!(group.map(job => job.text!));
         if (started.length !== group.length)
           throw new SyncFailure(
             {code: failureCodes.response, stage: 'dropbox.upload'},
@@ -135,7 +149,7 @@ export function uploadQueue(
       bytes = 0;
     }
     for (const job of jobs) {
-      const size = textBytes(job.text);
+      const size = textBytes(job.text!);
       if (bytes + size > maxBatchAppendBytes) await sendGroup();
       group.push(job);
       bytes += size;
@@ -146,27 +160,31 @@ export function uploadQueue(
     const results = new Map<string, UploadResult>();
     for (const intent of intents) checkSize(textBytes(intent.text));
     for (const intent of intents) used.add(intent.key);
+    await upgrade();
     for (let offset = 0; offset < intents.length; offset += batchSize) {
       const group = intents.slice(offset, offset + batchSize),
         jobs: UploadJob[] = [];
       for (const intent of group) {
-        const old = journal[intent.key];
+        const old = journal[intent.key],
+          hash = await contentHash(intent.text);
+        // The same upload has the same fingerprint: a finished one has no text to compare (#267).
         const identical =
           old &&
           same(
-            {path: old.path, text: old.text, rev: old.rev, fileId: old.fileId},
-            {path: intent.path, text: intent.text, rev: intent.rev, fileId: intent.fileId},
+            {path: old.path, hash: old.hash, rev: old.rev, fileId: old.fileId},
+            {path: intent.path, hash, rev: intent.rev, fileId: intent.fileId},
           );
         if (old && !identical && old.status !== 'done') await creations.replace(old);
         const job = identical
           ? old
           : (journal[intent.key] = {
               ...intent,
+              hash,
               status: 'planned',
               ...(intent.rev === null && old?.creation && !old.creation.attempted ? {creation: old.creation} : {}),
             });
         if (job.status === 'done' && job.value) {
-          results.set(job.key, {value: job.value});
+          results.set(job.key, {value: {...job.value, text: intent.text}});
           continue;
         }
         if (job.session && Date.now() - job.session.created >= sessionLifetime) delete job.session;
@@ -234,9 +252,7 @@ export function uploadQueue(
                 {code: failureCodes.response, stage: 'dropbox.upload'},
                 'Opplastingen bekreftet en annen filidentitet.',
               );
-            job.value = result.value;
-            job.status = 'done';
-            hooks.record(job, result.value);
+            creations.finish(job, result.value);
           }
         } else {
           job.status = 'planned';
@@ -252,12 +268,10 @@ export function uploadQueue(
       for (const job of jobs) {
         const result = placed.get(job.key);
         if (!result) continue;
-        results.set(job.key, result);
-        if ('value' in result) {
-          job.value = result.value;
-          job.status = 'done';
-          hooks.record(job, result.value);
-        } else job.status = 'planned';
+        // The answer has the text the job uploaded; the job keeps only the receipt (#267).
+        results.set(job.key, 'value' in result ? {value: {...result.value, text: job.text!}} : result);
+        if ('value' in result) creations.finish(job, result.value);
+        else job.status = 'planned';
       }
       await hooks.save();
     }

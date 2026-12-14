@@ -536,3 +536,165 @@ test('10 MB: remote size metadata skips new files and never turns a known oversi
   assert.equal(f.data.state.manifest.deletedSongs, undefined);
   assert.equal(Object.keys(f.data.state.manifest.songs).length, 1);
 });
+
+// #267: the stored sync state has each song text under upload at most once.
+function savedStates(f) {
+  const saved = [],
+    commit = f.storage.commit;
+  f.storage.commit = async (expected, state, changes) => {
+    saved.push(JSON.parse(JSON.stringify(state)));
+    return commit(expected, state, changes);
+  };
+  return saved;
+}
+const stored = text => JSON.stringify(text).slice(1, -1);
+function checkSaved(saved, texts) {
+  let receipts = 0;
+  for (const state of saved) {
+    const json = JSON.stringify(state);
+    for (const text of texts)
+      assert.ok(json.split(stored(text)).length - 1 <= 1, 'a song text under upload is stored at most once');
+    for (const job of Object.values(state.uploads ?? {})) {
+      if (job.base) assert.equal(job.base.original, undefined, 'the upload keeps no copy of the song text in its base');
+      for (const receipt of [job.status === 'done' ? job.value : undefined, job.creation?.file])
+        if (receipt) {
+          receipts++;
+          assert.equal(receipt.text, undefined, 'a receipt has no text');
+          assert.ok(receipt.id && receipt.rev && receipt.hash, 'a receipt has ID, rev and fingerprint');
+        }
+      if (job.status === 'done') assert.equal(job.text, undefined, 'a finished upload has no text');
+    }
+  }
+  assert.ok(receipts > 0);
+}
+
+test('#267: a first upload and a later edit store each song text at most once, and receipts keep ID, rev and fingerprint without text', async () => {
+  const f = bulkFixture(),
+    saved = savedStates(f);
+  await f.run();
+  assert.equal(f.data.state.pending, false);
+  checkSaved(
+    saved,
+    f.data.songs.map(s => s.original),
+  );
+  saved.length = 0;
+  f.change(d => {
+    for (const s of d.songs) s.original += '\nLocal edit';
+  });
+  await f.run();
+  assert.equal(f.data.state.pending, false);
+  assert.equal(f.data.state.conflicts.length, 0);
+  checkSaved(
+    saved,
+    f.data.songs.map(s => s.original),
+  );
+  for (const s of f.data.songs) assert.equal(f.data.state.bases[s.id].original, s.original);
+});
+
+function loseCommitOnce(f) {
+  const commit = f.files.commitBatch;
+  let lost = false;
+  f.files.commitBatch = async jobs => {
+    const result = await commit(jobs);
+    if (!lost) {
+      lost = true;
+      throw new SyncFailure({code: failureCodes.network, stage: 'test.batch'}, 'lost response');
+    }
+    return result;
+  };
+}
+const staged = f => [...f.entries.values()].filter(e => e.path.startsWith('/.app/uploads/') && !e.folder);
+
+test('#267: a lost answer to an edit is recovered without a new upload, and a file another device changed is no receipt', async () => {
+  const f = bulkFixture(3);
+  await f.run();
+  f.change(d => {
+    for (const s of d.songs) s.original += '\nLocal edit';
+  });
+  loseCommitOnce(f);
+  await assert.rejects(f.run());
+  assert.ok(Object.values(f.data.state.uploads).some(job => job.status === 'committing'));
+  // Another device changes one of the files after the lost answer.
+  const link = f.data.state.manifest.songs['bulk-0'],
+    current = await f.files.read(link.path);
+  await f.files.write(link.path, '{t: Song 0}\nOther words', current.rev);
+  const batches = f.batches.length;
+  await f.run();
+  assert.ok(
+    f.batches.slice(batches).every(batch => batch.every(job => !job.path.endsWith('.cho'))),
+    'no song file is uploaded again',
+  );
+  assert.deepEqual(
+    f.data.state.conflicts.map(c => c.songId),
+    ['bulk-0'],
+  );
+  for (const id of ['bulk-1', 'bulk-2']) {
+    const file = f.entries.get(f.data.state.manifest.songs[id].path.toLowerCase());
+    assert.equal(file.text, f.data.songs.find(s => s.id === id).original);
+    assert.equal(f.data.state.bases[id].contentRev, file.rev);
+  }
+});
+
+test('#267: a lost answer to a first upload is recovered without duplicates, also when the move was interrupted', async () => {
+  for (const lose of ['commit', 'move']) {
+    const f = bulkFixture(3);
+    if (lose === 'commit') loseCommitOnce(f);
+    else {
+      const move = f.files.moveBatch;
+      f.files.moveBatch = async () => {
+        f.files.moveBatch = move;
+        throw new SyncFailure({code: failureCodes.network, stage: 'test.move'}, 'interrupted');
+      };
+    }
+    await assert.rejects(f.run());
+    assert.ok(
+      Object.values(f.data.state.uploads).some(job => job.creation),
+      lose,
+    );
+    if (lose === 'move')
+      assert.ok(
+        Object.values(f.data.state.uploads).some(job => job.creation?.file),
+        'the receipt from staging is stored',
+      );
+    await retry(f);
+    assert.equal(f.data.state.pending, false, lose);
+    assert.equal(f.data.state.conflicts.length, 0, lose);
+    assert.equal([...f.entries.values()].filter(e => e.path.endsWith('.cho')).length, 3, lose);
+    assert.equal(staged(f).length, 0, lose);
+    for (const s of f.data.songs)
+      assert.equal(f.entries.get(f.data.state.manifest.songs[s.id].path.toLowerCase()).text, s.original, lose);
+  }
+});
+
+test('#267: recovery after a lost answer to a first upload is decided by the fingerprint Dropbox gives', async () => {
+  const f = bulkFixture(2);
+  loseCommitOnce(f);
+  await assert.rejects(f.run());
+  assert.equal(staged(f).length, 2);
+  // Dropbox's fingerprint for the staged files is not the one of the text this device uploaded.
+  const read = f.files.read;
+  f.files.read = async (...args) => {
+    const value = await read(...args);
+    return value?.path.startsWith('/.app/uploads/') ? {...value, hash: 'f'.repeat(64)} : value;
+  };
+  await assert.rejects(f.run(), error => error instanceof SyncFailure && error.info.code === failureCodes.changed);
+  assert.equal([...f.entries.values()].filter(e => e.path.endsWith('.cho') && !e.path.startsWith('/.app/')).length, 0);
+});
+
+test('#267: the fingerprint is Dropbox’s content_hash, also for a file of more than one 4 MiB block', async () => {
+  const {contentHash} = await import('../src/sync/model.ts'),
+    {createHash} = await import('node:crypto');
+  const dropbox = text => {
+    const bytes = Buffer.from(text, 'utf8'),
+      blocks = [];
+    for (let start = 0; start < bytes.length; start += 4 * 1024 * 1024)
+      blocks.push(
+        createHash('sha256')
+          .update(bytes.subarray(start, start + 4 * 1024 * 1024))
+          .digest(),
+      );
+    return createHash('sha256').update(Buffer.concat(blocks)).digest('hex');
+  };
+  for (const text of ['', 'Ord æ🎸', 'æ'.repeat(4.5 * 1024 * 1024)])
+    assert.equal(await contentHash(text), dropbox(text));
+});
