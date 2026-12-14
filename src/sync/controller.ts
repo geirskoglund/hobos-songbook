@@ -312,9 +312,9 @@ export function syncController(
       }
       channel.postMessage('changed');
     } catch (cause) {
+      if (cause instanceof DeferredSync) deferred = cause.message;
       if (cause instanceof AbandonedSync) offered(cause.rev);
       else if (cause instanceof DeferredSync) {
-        deferred = cause.message;
         if (wasManual && ticket === epoch && account()?.id === user.id) requestedManual = true;
         if (
           cause instanceof PublicationInProgress &&
@@ -336,7 +336,11 @@ export function syncController(
       }
       running = false;
       activeManual = false;
-      timing.end(error ? 'failed' : completed ? 'ok' : 'deferred', error || completed ? undefined : deferred);
+      // A failure kept from an earlier run does not make this run a failure in the timing log.
+      timing.end(
+        reported.size ? 'failed' : completed ? 'ok' : 'deferred',
+        reported.size || completed ? undefined : deferred,
+      );
       notify();
       uploadLog(user.id, ticket, wasManual);
     }

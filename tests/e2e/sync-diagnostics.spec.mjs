@@ -137,6 +137,24 @@ test('production keeps the same timing log, with what started each run and why i
   for (const forbidden of ['Songbooks', 'library.json', '.cho']) expect(log).not.toContain(forbidden);
   expect(mock.calls.length).toBe(uploads);
 });
+test('a run deferred while an earlier failure stands is logged as deferred with its reason', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await syncPage(page);
+  await fail(page, mock);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(localStorage.getItem('hobos-songbook-test:sync-timing-v1') ?? '[]').at(-1)),
+    )
+    .toMatchObject({trigger: 'nett tilbake', outcome: 'deferred', reason: 'Ingen lokale endringer å sende.'});
+  // The earlier failure still shows.
+  await expect(page.locator('#sync-status')).toContainText('Synkronisering feilet (Feilkode');
+});
 test('a local error can be copied after an offline restart without Dropbox', async ({page, context}) => {
   await stubClipboard(page);
   const mock = await dropboxMock(context);

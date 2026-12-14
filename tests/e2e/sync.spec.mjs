@@ -621,6 +621,19 @@ test('#171 18/19: Synkroniser waits for a stalled device without a dialog, then 
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   await expect(dialog).toHaveCount(0);
+  // #260: the timing log tells why the automatic run waited.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        JSON.parse(localStorage.getItem('hobos-songbook-test:sync-timing-v1') ?? '[]').some(
+          run =>
+            run.trigger === 'nett tilbake' &&
+            run.outcome === 'deferred' &&
+            run.reason === 'En annen enhet startet en synkronisering som ikke ble fullført.',
+        ),
+      ),
+    )
+    .toBe(true);
   await page.locator('#dropbox-sync').click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(takeoverText);
