@@ -77,7 +77,7 @@ export interface PlanHooks {
   linked?(s: SyncSession, item: FileItem): boolean;
   /** Reservasjonen for filen, i formen filtypen har. */
   reserve(link: FileLink): never;
-  /** Det sanger laster opp når innholdet er på plass: persondata og originalen. */
+  /** Det sanger laster opp når innholdet er på plass: persondata. */
   finish?(s: SyncSession, plan: FilePlan): Promise<{intents: UploadIntent[]; [extra: string]: unknown}>;
   /** Lagrer grunnlaget for elementet slik det lagres på enheten. Svarer false når filen venter. */
   store(state: SyncState, plan: FilePlan, results: Map<string, UploadResult>, item: FileItem): boolean;
@@ -207,9 +207,9 @@ export interface FileKind {
    * Svarer med koblingen. Elementet i filen hentes i planen, som for alle koblede filer (#176).
    */
   adopt(s: SyncSession, link: FileLink): Promise<FileLink>;
-  /** Glemmer det bare sanger har: originalen og opplastingsjobbene. */
+  /** Glemmer det bare sanger har: opplastingsjobbene. */
   forgetOwn?(state: SyncState, id: string): void;
-  /** Glemmer det bare sanger har når elementet er slettet (#179): originalen og kopien fra valget «kopi». */
+  /** Glemmer det bare sanger har når elementet er slettet (#179): kopien fra valget «kopi». */
   forgetDeleted?(state: SyncState, id: string): void;
   /**
    * Elementet med ID-ene i innholdet oversatt med `id` (F1 b): sangreferansene i en setliste. Elementets
@@ -295,12 +295,10 @@ export const songKind: FileKind = {
     return link;
   },
   forgetOwn(state, id) {
-    delete state.originals?.[id];
     for (const [key, job] of Object.entries(state.uploads ?? {}))
       if (job.field === 'songs' && job.songId === id) delete state.uploads![key];
   },
   forgetDeleted(state, id) {
-    delete state.originals?.[id];
     delete state.reservations[`copy:${id}`];
   },
   references: item => item,

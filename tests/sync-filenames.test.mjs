@@ -25,19 +25,18 @@ test('names: imported source names and extensions are preserved without identity
   });
   await retry(f);
   assert.equal(manifest(f).songs.one.path, '/Songbooks/Standard/Private/Original source.song.cho');
-  assert.ok(f.entries.has('/songbooks/standard/originals/original source.song.txt'));
-  assert.equal([...f.entries.values()].filter(e => e.path.includes('/Originals/')).length, 1);
+  // #262: no copy in Originals.
+  assert.equal([...f.entries.values()].filter(e => /\/Originals(\/|$)/i.test(e.path)).length, 0);
 });
-test('#190: the Originals copy is the unchanged file when the import added a title tag', async () => {
+test('#262: an imported .txt song with an added title tag gives only its .cho file, with no copy in Originals', async () => {
   const f = fixture();
   f.change(d => {
     d.songs[0].origin.filename = 'Vise.txt';
     d.songs[0].original = '{title: Vise}\nOrd';
-    d.songs[0].source = 'Ord';
   });
   await retry(f);
   assert.equal(f.entries.get('/songbooks/standard/private/vise.cho').text, '{title: Vise}\nOrd');
-  assert.equal(f.entries.get('/songbooks/standard/originals/vise.txt').text, 'Ord');
+  assert.equal([...f.entries.values()].filter(e => /\/Originals(\/|$)/i.test(e.path)).length, 0);
 });
 test('names: app-created songs use their title including dots and get no Originals copy', async () => {
   const f = fixture();
@@ -345,27 +344,35 @@ test('names: mixed placement results retain successes and retry only write-lock 
   assert.equal(f.data.state.pending, false);
 });
 
-test('names: a new device reuses the generated Originals identity instead of copying the same source again', async () => {
+/** As an earlier version left it (#262): the copy in Originals, named in the library when `linked`. */
+async function earlierCopy(f, path, linked = true) {
+  await f.files.folder(path.slice(0, path.lastIndexOf('/')));
+  const copy = await f.files.write(path, 'Kilde', null);
+  if (linked) {
+    const m = manifest(f);
+    m.songs.one.originalFile = {fileId: copy.id, path: copy.path};
+    await f.files.write('/.app/library.json', JSON.stringify(m), f.entries.get('/.app/library.json').rev);
+  }
+  return copy;
+}
+
+test('#262: a new device keeps the link to an existing Originals copy and makes no copy of its own', async () => {
   const f = fixture();
   await retry(f);
-  const first = manifest(f).songs.one.originalFile;
-  assert.ok(first?.fileId);
+  const copy = await earlierCopy(f, '/Songbooks/Standard/Originals/en.txt');
   f.data = {songs: [], songbooks: [], personal: [], journal: emptyJournal(), state: newSyncState('account')};
   await retry(f);
   await retry(f);
-  assert.deepEqual(manifest(f).songs.one.originalFile, first);
+  assert.deepEqual(manifest(f).songs.one.originalFile, {fileId: copy.id, path: copy.path});
   assert.equal([...f.entries.values()].filter(e => e.path.includes('/Originals/')).length, 1);
+  assert.equal(f.entries.get('/songbooks/standard/originals/en.txt').rev, copy.rev);
 });
 
-test('names: a legacy generated Originals copy is linked without renaming it or creating another', async () => {
+test('#262: a legacy generated Originals copy is left as it is, without a link and without another copy', async () => {
   const f = fixture();
   await retry(f);
-  const m = manifest(f),
-    old = m.songs.one.originalFile;
-  const legacy = '/Songbooks/Standard/Originals/en--' + (await hash('one')) + '.txt';
-  await f.files.move(old.fileId, legacy);
-  delete m.songs.one.originalFile;
-  await f.files.write('/.app/library.json', JSON.stringify(m), f.entries.get('/.app/library.json').rev);
+  const legacy = '/Songbooks/Standard/Originals/en--' + (await hash('one')) + '.txt',
+    copy = await earlierCopy(f, legacy, false);
   f.data = {
     songs: [{...song('local'), origin: {...song().origin, importedAt: 'new device'}}],
     songbooks: [{id: 'standard', name: 'Standard'}],
@@ -374,8 +381,11 @@ test('names: a legacy generated Originals copy is linked without renaming it or 
     state: newSyncState('account'),
   };
   await retry(f);
-  assert.deepEqual(manifest(f).songs.one.originalFile, {fileId: old.fileId, path: legacy});
-  assert.equal([...f.entries.values()].filter(e => e.path.includes('/Originals/')).length, 1);
+  assert.equal(manifest(f).songs.one.originalFile, undefined);
+  assert.deepEqual(
+    [...f.entries.values()].filter(e => e.path.includes('/Originals/')).map(e => [e.path, e.id, e.rev]),
+    [[legacy, copy.id, copy.rev]],
+  );
 });
 
 test('names: the same owned staging ID accepts a newer submitted revision after a lost update reply', async () => {
@@ -450,10 +460,7 @@ test('names: pending txt provenance survives an interrupted manifest and two ind
     songs(a).map(e => e.path),
     ['/Songbooks/Hobos/Private/Same song.cho'],
   );
-  assert.deepEqual(
-    [...a.entries.values()].filter(e => e.path.includes('/Originals/')).map(e => e.path),
-    ['/Songbooks/Hobos/Originals/Same song.txt'],
-  );
+  assert.equal([...a.entries.values()].filter(e => /\/Originals(\/|$)/i.test(e.path)).length, 0);
   assert.deepEqual(JSON.parse(a.entries.get('/.app/upload-index.json').text).entries, {});
 });
 
@@ -547,31 +554,6 @@ test('names: an expired async job replays only its immutable staging plan', asyn
   await retry(f);
   assert.equal(songs(f).length, 1);
   assert.equal(f.data.state.pending, false);
-});
-
-test('names: pending Originals placement cannot be falsely acknowledged after the personal layer succeeds', async () => {
-  const f = fixture(),
-    move = f.files.moveBatch;
-  let block = true;
-  f.files.moveBatch = async entries => {
-    if (block && entries.some(entry => entry.to.includes('/Originals/')))
-      return {
-        entries: entries.map(() => ({failure: {code: failureCodes.request, stage: 'dropbox.move-batch', status: 200}})),
-      };
-    return move(entries);
-  };
-  await f.run();
-  assert.ok(f.entries.get('/.app/songs/one.json'));
-  assert.equal(f.data.state.pending, true);
-  assert.equal(f.data.state.lastManual, undefined);
-  assert.ok(f.data.state.uploads['original:one'].creation.file);
-  block = false;
-  await retry(f);
-  await retry(f);
-  assert.equal(f.data.state.pending, false);
-  assert.ok(manifest(f).songs.one.originalFile?.fileId);
-  assert.equal([...f.entries.values()].filter(e => e.path.includes('/Originals/')).length, 1);
-  assert.equal([...f.entries.values()].filter(e => e.path.startsWith('/.app/uploads/') && !e.folder).length, 0);
 });
 
 test('names: account/session cancellation interrupts async status checks and retains the same job for resume', async () => {
@@ -705,32 +687,4 @@ test('names: book transfer resolves a real basename collision and retains the sa
     f.data.personal.map(p => p.capo),
     [2, 7],
   );
-});
-
-test('names: an externally moved confirmed Originals copy remains acknowledged after a lost reply', async () => {
-  const f = fixture(),
-    move = f.files.moveBatch;
-  let lost = true,
-    owned;
-  f.files.moveBatch = async entries => {
-    const reply = await move(entries);
-    if (lost && entries.some(entry => entry.key.startsWith('original:'))) {
-      lost = false;
-      owned = reply.entries[0].value.id;
-      await f.files.folder('/Archive');
-      await f.files.move(owned, '/Archive/en.txt');
-      throw new SyncFailure(
-        {code: failureCodes.network, stage: 'dropbox.move-batch'},
-        'lost original placement receipt',
-      );
-    }
-    return reply;
-  };
-  await assert.rejects(f.run());
-  await retry(f);
-  await retry(f);
-  assert.equal(f.data.state.pending, false);
-  assert.deepEqual(manifest(f).songs.one.originalFile, {fileId: owned, path: '/Archive/en.txt'});
-  assert.equal(f.entries.get('/archive/en.txt').text, f.data.songs[0].original);
-  assert.equal([...f.entries.values()].filter(e => e.path.includes('/Originals/')).length, 0);
 });

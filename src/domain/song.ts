@@ -37,16 +37,16 @@ export function createSong(filename: string, bytes: Uint8Array, songbookId: stri
       'Velg en ChordPro-fil (.cho, .chordpro, .chopro, .crd, .pro, .chord), .txt, .docx, .odt, .rtf eller .pdf.',
     );
   if (pdfFile(filename)) throw new Error('En PDF leses av importSong.');
-  // Et Word-, LibreOffice- eller RTF-dokument blir ren tekst; bare tekstfiler har en kilde som kopieres til Originals.
-  const source = documentFile(filename) ? undefined : decodeSong(bytes);
-  return songFrom(filename, withTitle(source ?? readDocument(filename, bytes), filename), songbookId, source);
+  // Et Word-, LibreOffice- eller RTF-dokument blir ren tekst.
+  const text = documentFile(filename) ? readDocument(filename, bytes) : decodeSong(bytes);
+  return songFrom(filename, withTitle(text, filename), songbookId);
 }
-/** Som createSong, men leser også PDF (#193). En PDF blir ren tekst, uten kopi i Originals. */
+/** Som createSong, men leser også PDF (#193). En PDF blir ren tekst. */
 export async function importSong(filename: string, bytes: Uint8Array, songbookId: string): Promise<Song> {
   if (!pdfFile(filename)) return createSong(filename, bytes, songbookId);
   return songFrom(filename, withTitle(await readPdf(bytes), filename), songbookId);
 }
-function songFrom(filename: string, original: string, songbookId: string, source?: string): Song {
+function songFrom(filename: string, original: string, songbookId: string): Song {
   const parsed = parseChordPro(original, filename.replace(/\.[^.]+$/, '') || filename);
   return {
     id: crypto.randomUUID(),
@@ -55,7 +55,6 @@ function songFrom(filename: string, original: string, songbookId: string, source
     title: parsed.title,
     key: parsed.key,
     origin: {kind: 'local', filename, importedAt: new Date().toISOString()},
-    ...(source === undefined || source === original ? {} : {source}),
   };
 }
 /** A song fetched from an import's shared folder. Its file content is read-only (#101 F16). */
@@ -69,8 +68,8 @@ export function copyPersonal(personal: SongPersonal, id: string): SongPersonal {
 }
 /**
  * #202: Kopier til sangbok. Kopien er en ny, egen sang `id` i sangboken `songbookId`, med samme innhold og
- * et identisk personlig lag. Den har filnavnet til sangfilen og ingen kildefil, så den får ingen kopi i
- * Originals; en kopi av en importert sang er en vanlig egen sang.
+ * et identisk personlig lag. Den har filnavnet til sangfilen; en kopi av en importert sang er en vanlig
+ * egen sang.
  */
 export function copySong(song: Song, personal: SongPersonal | undefined, id: string, songbookId: string) {
   const copy: Song = {

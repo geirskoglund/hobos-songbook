@@ -275,7 +275,6 @@ export class SyncSession {
     const {state} = this;
     if (job.kind === 'seed') return;
     if (job.kind === 'original') {
-      (state.originals ??= {})[job.songId] = true;
       const link = state.reservations[job.songId] ?? state.manifest.songs[job.songId];
       if (link && !link.originalFile)
         state.reservations[job.songId] = {...link, originalFile: {fileId: value.id, path: value.path}};

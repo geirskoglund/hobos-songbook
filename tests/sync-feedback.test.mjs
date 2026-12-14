@@ -190,12 +190,19 @@ test('feedback: a late abandoned finish remains tracked and is removed on a late
 
 test('feedback: book deletion with transfer resumes from the confirmed song-link basis before first manifest', async () => {
   const f = fixture(),
-    commit = f.files.commitBatch;
+    commit = f.files.commitBatch,
+    write = f.files.write;
   let block = true;
   f.files.commitBatch = async jobs => {
     if (block && jobs.some(j => j.kind === 'personal'))
       throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.batch'}, 'personal stage interrupted');
     return commit(jobs);
+  };
+  // A single personal file is written on its own.
+  f.files.write = async (path, ...rest) => {
+    if (block && path.startsWith('/.app/songs/'))
+      throw new SyncFailure({code: failureCodes.network, stage: 'dropbox.upload'}, 'personal stage interrupted');
+    return write(path, ...rest);
   };
   await assert.rejects(f.run());
   f.change(d => {

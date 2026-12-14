@@ -223,7 +223,6 @@ export function syncIdentities(source: SyncSnapshot) {
       // Commit recovery precedes this pass; confirmed files never enter here.
       delete state.reservations[id];
       delete state.bases[id];
-      delete state.originals?.[id];
       delete state.decisions[`${id}:content`];
       delete state.decisions[`${id}:personal`];
       state.conflicts = state.conflicts.filter(conflict => !('songId' in conflict) || conflict.songId !== id);
