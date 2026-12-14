@@ -37,7 +37,7 @@ export function syncController(
 ) {
   const env = __APP_ENV__,
     owner = crypto.randomUUID(),
-    syncStore = syncStorage(storage.database);
+    syncStore = syncStorage(storage.database, storage.done);
   const events: ApiEvent[] = [],
     operationTotals: Record<string, number> = {},
     diagnostics = syncDiagnostics(env, () => hooks.notify()),
@@ -48,6 +48,8 @@ export function syncController(
     requestManual = false;
   let requestGeneration: number | null = null;
   let captureAccessLoss: ((failure: SyncFailure) => void) | undefined;
+  /** A sync run is under way, and controls the local storage itself before each step (#269). */
+  let controlled = false;
   const adapter = dropboxAdapter(
     env,
     fetch,
@@ -55,6 +57,8 @@ export function syncController(
       if (navigator.onLine === false) throw new DeferredSync('connection', 'Venter på nett.');
       const allowed = () => !paused && !hooks.busy() && requestEpoch === epoch && requestAccount === account()?.id;
       if (!allowed() || !requestAccount) throw new PausedSync();
+      // The sync controls the local storage itself, once before each step that changes Dropbox (#269).
+      if (controlled) return;
       const snapshot = await syncStore.status();
       if (!allowed() || Object.keys(snapshot.journal.sessions).length) throw new PausedSync();
       if (requestGeneration !== null && snapshot.journal.generation !== requestGeneration)
@@ -214,8 +218,14 @@ export function syncController(
     } else state = undefined;
     notify();
   }
-  /** `trigger`: what started the run, in the timing log's words (#260). */
-  async function execute(trigger: string, manual = false, resolution?: Resolution) {
+  /**
+   * `trigger`: what started the run, in the timing log's words (#260). The run holds one connection to the
+   * local storage, let go when it ends or when a new version of the app asks for the storage (#269).
+   */
+  function execute(trigger: string, manual = false, resolution?: Resolution): Promise<void> {
+    return storage.hold(() => synchronize(trigger, manual, resolution));
+  }
+  async function synchronize(trigger: string, manual: boolean, resolution?: Resolution) {
     if (manual && navigator.onLine === false) {
       notify();
       return;
@@ -290,6 +300,7 @@ export function syncController(
         for (let attempt = 0; attempt < 3; attempt++) {
           let idle = false;
           timing.phase('synk');
+          controlled = true;
           try {
             state = await syncEngine(syncStore, adapter.files, user.id, {
               valid: () => ticket === epoch && !paused && !hooks.busy() && account()?.id === user.id,
@@ -311,6 +322,7 @@ export function syncController(
                 cause,
               );
           } finally {
+            controlled = false;
             timing.phase('synk');
           }
         }
@@ -675,6 +687,12 @@ export function syncController(
     }
   }
   channel.onmessage = event => {
+    if (event.data === 'session-started') {
+      // A song opened in another tab stops the run here at once, as one opened in this tab does (#269).
+      if (running && activeManual && activeEpoch === epoch) requestedManual = true;
+      epoch++;
+      adapter.cancelPending();
+    }
     void refresh();
     if (event.data === 'session-ended' && requestedManual) void execute('sang lukket i annen fane');
   };
@@ -747,6 +765,8 @@ export function syncController(
       .then(async () => {
         await ready;
         await syncStore.session(owner, songId, edited);
+        // The other tabs stop their run at once, without reading the local storage for it (#269).
+        channel.postMessage('session-started');
       });
     return opening;
   }

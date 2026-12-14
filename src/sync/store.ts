@@ -27,7 +27,11 @@ interface ImportsRecord {
   /** Missing in records saved before #107: the list is read again. */
   removals?: ImportRemoval[];
 }
-export function syncStorage(open: () => Promise<IDBDatabase>) {
+/**
+ * `done` closes a connection after use; a connection held for the run stays open (#269,
+ * storage/connection.ts).
+ */
+export function syncStorage(open: () => Promise<IDBDatabase>, done: (db: IDBDatabase) => void = db => db.close()) {
   /** Lagringene som har tatt inn noe fra Dropbox på enheten; visningen leses på nytt når tallet øker. */
   let received = 0;
   async function database() {
@@ -52,7 +56,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
       const journal = tx.objectStore('sync').get(journalKey),
         state = tx.objectStore('sync').get(syncStateKey(accountId));
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         if (state.result && (state.result.version !== 1 || state.result.accountId !== accountId)) {
           reject(
             new SyncFailure(
@@ -71,7 +75,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
         });
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(new SyncFailure({code: failureCodes.storage, stage: 'sync.storage'}, 'Kunne ikke lese synktilstanden.'));
       };
     });
@@ -84,7 +88,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
         journal = store.get(journalKey),
         state = accountId ? store.get(syncStateKey(accountId)) : undefined;
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         if (state?.result && (state.result.version !== 1 || state.result.accountId !== accountId)) {
           reject(new SyncFailure({code: failureCodes.storage, stage: 'sync.storage'}, 'Ukjent synkformat.'));
           return;
@@ -95,7 +99,7 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
         });
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(new SyncFailure({code: failureCodes.storage, stage: 'sync.storage'}, 'Kunne ikke lese synktilstanden.'));
       };
     });
@@ -147,12 +151,12 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
           }
       };
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         if (receives) received++;
         resolve();
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(
           deferred
             ? new DeferredSync('changed', 'Synkroniseringen er utsatt av nyere lokal tilstand.')
@@ -184,11 +188,11 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
         store.put(journal);
       };
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         resolve();
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(
           new SyncFailure(
             {code: failureCodes.storage, stage: 'sync.storage'},
@@ -216,11 +220,11 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
         store.put(journal);
       };
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         resolve();
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(
           new SyncFailure(
             {code: failureCodes.storage, stage: 'sync.storage'},
@@ -248,11 +252,11 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
           });
       };
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         resolve();
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(
           new SyncFailure(
             {code: failureCodes.storage, stage: 'sync.storage'},
@@ -274,11 +278,11 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
           store.put({...state, placement: {...state.placement, jobId: job.jobId, reply: job.reply}});
       };
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         resolve();
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(
           new SyncFailure(
             {code: failureCodes.storage, stage: 'sync.storage'},
@@ -310,11 +314,11 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
         }
       };
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         resolve();
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(
           new SyncFailure({code: failureCodes.storage, stage: 'sync.storage'}, 'Kunne ikke lagre at låsen er frigitt.'),
         );
@@ -328,12 +332,12 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
       const tx = db.transaction('sync'),
         get = tx.objectStore('sync').get(importsKey(accountId));
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         const value: ImportsRecord | undefined = get.result;
         resolve(value?.version === 1 && Array.isArray(value.imports) ? value : undefined);
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(new SyncFailure({code: failureCodes.storage, stage: 'sync.storage'}, 'Kunne ikke lese importene.'));
       };
     });
@@ -345,11 +349,11 @@ export function syncStorage(open: () => Promise<IDBDatabase>) {
         record: ImportsRecord = {id: importsKey(accountId), version: 1, rev, imports, removals};
       tx.objectStore('sync').put(record);
       tx.oncomplete = () => {
-        db.close();
+        done(db);
         resolve();
       };
       tx.onabort = tx.onerror = () => {
-        db.close();
+        done(db);
         reject(new SyncFailure({code: failureCodes.storage, stage: 'sync.storage'}, 'Kunne ikke lagre importene.'));
       };
     });

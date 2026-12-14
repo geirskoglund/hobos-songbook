@@ -44,6 +44,8 @@ export function mutationFence(
   state: SyncState,
   hooks: {
     check(): Promise<void>;
+    /** The control against the local storage, once before each write of the lock (#269). */
+    control(): Promise<void>;
     save(): Promise<void>;
     interrupt(error: unknown): void;
     /** Records the release on the device also when a newer local change keeps the run from saving (#263). */
@@ -138,7 +140,6 @@ export function mutationFence(
     state.mutationOwner ??= crypto.randomUUID();
     state.mutationPending = true;
     await hooks.save();
-    await hooks.check();
     const released = state.mutationRelease;
     // Tried only when the index shows our release as the latest lock: otherwise it would be refused.
     if (released && state.mutationFileId && state.remote?.entries[mutationPath]?.rev === released.rev) {
@@ -146,12 +147,12 @@ export function mutationFence(
       // so it needs no read first. Any other write since makes Dropbox refuse it.
       delete state.mutationRelease;
       let result;
+      await hooks.control();
       try {
         result = await files.write(mutationPath, JSON.stringify(own(released.libraryRev)), released.rev);
       } catch (error) {
         if (!(error instanceof SyncFailure && error.info.code === failureCodes.changed)) throw error;
       }
-      await hooks.check();
       if (result) {
         hold(result.rev, own(released.libraryRev));
         delete state.mutationSeen;
@@ -188,6 +189,7 @@ export function mutationFence(
       // over and the run stops without changing Dropbox.
       hold(current!.rev, lock);
       state.mutationFileId = current!.id;
+      await hooks.control();
       await renew(true);
       await hooks.save();
       return false;
@@ -195,11 +197,12 @@ export function mutationFence(
     // Infrastructure bootstrap only. No user folder can be created before the
     // fence. Repeating this fixed app-owned root cannot move or rename anything.
     if (!current) {
+      await hooks.control();
       if (files.createFoldersBatch) await files.createFoldersBatch([{key: appFolder, path: appFolder}]);
       else await files.folder(appFolder);
-      await hooks.check();
     }
     let result;
+    await hooks.control();
     try {
       result = await files.write(mutationPath, JSON.stringify(own(lock?.libraryRev ?? null)), current?.rev ?? null);
     } catch (error) {
@@ -259,6 +262,7 @@ export function mutationFence(
     state.mutationTakenFrom = lock.owner!;
     await hooks.save();
     let result;
+    await hooks.control();
     try {
       result = await files.write(mutationPath, JSON.stringify(own(lock.libraryRev)), rev);
     } catch (error) {
@@ -284,7 +288,7 @@ export function mutationFence(
     // response was lost. A fresh acquire always precedes any subsequent write.
     // A newer local change concerns no file in Dropbox: the lock is released all the same (#263).
     try {
-      await hooks.check();
+      await hooks.control();
     } catch (error) {
       if (!localChange(error)) throw error;
     }

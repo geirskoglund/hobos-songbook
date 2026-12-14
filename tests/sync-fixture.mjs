@@ -1,9 +1,8 @@
-import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {emptyJournal} from '../src/core/sync-model.ts';
 import {newSyncState} from '../src/sync/state.ts';
 import {syncEngine} from '../src/sync/engine.ts';
-import {SyncFailure, failureCodes} from '../src/core/failure.ts';
+import {DeferredSync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 export const song = (id = 'one', book = 'standard', original = '{t: En sang}\n[C]Hei') => ({
   id,
   songbookId: book,
@@ -284,8 +283,10 @@ export function fixture() {
       return {journal: structuredClone(data.journal), state: accountId ? structuredClone(data.state) : undefined};
     },
     async commit(expected, state, changes = {}) {
-      assert.equal(expected, data.journal.generation);
-      if (!valid || Object.keys(data.journal.sessions).length) throw Error('paused');
+      if (!valid) throw Error('paused');
+      // As the local storage: a save from a run older than the local changes is refused (#269).
+      if (expected !== data.journal.generation || Object.keys(data.journal.sessions).length)
+        throw new DeferredSync('changed', 'Synkroniseringen er utsatt av nyere lokal tilstand.');
       data.state = structuredClone(state);
       if (changes.recoveryComplete) data.journal.recoveryRequired = false;
       for (const [field, items, key] of [
@@ -330,6 +331,9 @@ export function fixture() {
     },
     pause() {
       valid = false;
+    },
+    resume() {
+      valid = true;
     },
   };
 }
