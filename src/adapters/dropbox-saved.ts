@@ -9,7 +9,8 @@ const savedNames: SavedName[] = ['auth', 'rate'];
 
 export interface SavedStore {
   read(name: SavedName): Promise<string | null>;
-  write(name: SavedName, value: string | null): Promise<void>;
+  /** Lagrer verdien og svarer om den var en annen enn den som lå der. */
+  write(name: SavedName, value: string | null): Promise<boolean>;
 }
 interface SavedChannel {
   postMessage(message: unknown): void;
@@ -33,8 +34,8 @@ export function savedConnection(
     changes[name]++;
     sets[name]++;
     const done = writing.then(async () => {
-      await store.write(name, value);
-      channel?.postMessage(name);
+      // Som localStorage: de andre hører bare om en endring, ikke om samme verdi lagret på nytt.
+      if (await store.write(name, value)) channel?.postMessage(name);
     });
     writing = done.catch(() => {});
     return done;
@@ -131,8 +132,25 @@ function databaseStore(namespace: string): SavedStore {
   }
   return {
     read: name => transaction<string | undefined>('readonly', values => values.get(name)).then(value => value ?? null),
+    // Leser og skriver i samme transaksjon, så to faner som lagrer det samme, ikke begge tror de endret det.
     write: (name, value) =>
-      transaction('readwrite', values => (value === null ? values.delete(name) : values.put(value, name))),
+      database().then(
+        db =>
+          new Promise<boolean>((resolve, reject) => {
+            const tx = db.transaction('values', 'readwrite'),
+              values = tx.objectStore('values'),
+              current = values.get(name);
+            let changed = false;
+            current.onsuccess = () => {
+              changed = ((current.result as string | undefined) ?? null) !== value;
+              if (!changed) return;
+              if (value === null) values.delete(name);
+              else values.put(value, name);
+            };
+            tx.oncomplete = () => resolve(changed);
+            tx.onabort = tx.onerror = () => reject(tx.error);
+          }),
+      ),
   };
 }
 

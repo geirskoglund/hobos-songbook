@@ -10,8 +10,10 @@ function store(values = new Map()) {
       return values.get(name) ?? null;
     },
     async write(name, value) {
+      const changed = (values.get(name) ?? null) !== value;
       if (value === null) values.delete(name);
       else values.set(name, value);
+      return changed;
     },
   };
 }
@@ -317,4 +319,19 @@ test('a read overtaken by a later one still gives what is stored (#281)', async 
   answers[1]('new');
   assert.equal(await second, 'new');
   assert.equal(saved.get('auth'), 'new');
+});
+
+test('the other tabs hear only of a change, not of the same value saved again (#281)', async () => {
+  const shared = store(),
+    channel = channels(),
+    here = savedConnection(shared, channel()),
+    there = savedConnection(shared, channel());
+  const heard = [];
+  there.changed(name => heard.push(name));
+  await here.set('auth', 'a');
+  await here.set('auth', 'a');
+  await here.set('auth', null);
+  await here.set('auth', null);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(heard, ['auth', 'auth']);
 });
