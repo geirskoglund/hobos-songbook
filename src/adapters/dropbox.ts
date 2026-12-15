@@ -212,7 +212,7 @@ export function dropboxAdapter(
         if (attempt || renewedAfterRejection)
           try {
             if (grant) {
-              if (!sameGrant(grant, credentials()))
+              if (!sameGrant(grant, credentials(await saved.read('auth'))))
                 throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
               headers = {
                 ...(headers as Record<string, string>),
@@ -225,10 +225,10 @@ export function dropboxAdapter(
             throw error;
           }
         if (options.beforeSend) {
-          const accountId = credentials()?.accountId;
+          const accountId = credentials(await saved.read('auth'))?.accountId;
           await options.beforeSend();
           // The final metadata request can itself have renewed the bearer.
-          const verified = credentials();
+          const verified = credentials(await saved.read('auth'));
           if (!verified?.accessToken || verified.accountId !== accountId || (grant && !sameGrant(grant, verified)))
             throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
           headers = {...(headers as Record<string, string>), Authorization: `Bearer ${verified.accessToken}`};
@@ -321,7 +321,7 @@ export function dropboxAdapter(
     if (!response.ok) {
       const problem: unknown = await response.json().catch(() => null);
       if ((response.status === 400 || response.status === 401) && field(problem, 'error') === 'invalid_grant') {
-        if (refresh && ticket === invalidated && credentials()?.refreshToken === refresh)
+        if (refresh && ticket === invalidated && credentials(await saved.read('auth'))?.refreshToken === refresh)
           loseAccess('dropbox.token', response.status);
         throw new SyncFailure(
           {code: failureCodes.authentication, stage: 'dropbox.token', status: response.status},
@@ -592,7 +592,7 @@ export function dropboxAdapter(
         }
       }
       if (path.startsWith('sharing/') && (reason === 'missing_scope' || /^missing_scope(?:\/|$)/.test(summary))) {
-        const current = credentials();
+        const current = credentials(await saved.read('auth'));
         if (current?.scopes)
           await saved.set(
             'auth',

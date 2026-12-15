@@ -219,3 +219,67 @@ test('a rejected access renewed by another tab meanwhile does not disconnect (#2
     else delete globalThis.navigator;
   }
 });
+
+/** Runs a Dropbox adapter over a saved connection whose copy here lags behind what another tab saved. */
+async function withAdapter(auth, respond, check) {
+  const oldNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {locks: {request: async (name, fn) => fn()}},
+  });
+  const {dropboxAdapter} = await import('../src/adapters/dropbox.ts');
+  const shared = store(new Map([['auth', JSON.stringify(auth)]])),
+    saved = savedConnection(shared, undefined, {auth: JSON.stringify(auth)});
+  try {
+    const adapter = dropboxAdapter({channel: 'test', namespace: 'hobos-songbook-test'}, saved, (url, init) =>
+      respond(url, init, shared),
+    );
+    await check(adapter, shared);
+  } finally {
+    if (oldNavigator) Object.defineProperty(globalThis, 'navigator', oldNavigator);
+    else delete globalThis.navigator;
+  }
+}
+const fixtureAuth = {
+  version: 1,
+  accountId: 'dbid:fixture',
+  name: 'Fixture',
+  email: 'fixture@example.invalid',
+  accessToken: 'first',
+  refreshToken: 'refresh',
+  expires: Date.now() + 3600000,
+};
+
+test('a refused renewal does not disconnect a connection another tab just made (#281)', async () => {
+  await withAdapter(
+    {...fixtureAuth, expires: Date.now() - 1},
+    async (url, init, shared) => {
+      if (url.endsWith('/oauth2/token')) {
+        shared.values.set('auth', JSON.stringify({...fixtureAuth, accessToken: 'new', refreshToken: 'new-refresh'}));
+        return Response.json({error: 'invalid_grant'}, {status: 400});
+      }
+      return new Response('text', {headers: {'Dropbox-API-Result': JSON.stringify({id: 'id:file', rev: 'r1'})}});
+    },
+    async (adapter, shared) => {
+      await adapter.files.read('id:file', '/Songbooks/A/Private/a.cho').catch(() => {});
+      assert.equal(JSON.parse(shared.values.get('auth') ?? 'null')?.refreshToken, 'new-refresh');
+    },
+  );
+});
+
+test('a missing sharing permission keeps the access another tab just renewed (#281)', async () => {
+  const scopes = ['files.content.read', 'sharing.read', 'sharing.write'];
+  await withAdapter(
+    {...fixtureAuth, scopes},
+    async (url, init, shared) => {
+      shared.values.set('auth', JSON.stringify({...fixtureAuth, scopes, accessToken: 'from-other-tab'}));
+      return Response.json({error: {'.tag': 'missing_scope', required_scope: 'sharing.read'}}, {status: 401});
+    },
+    async (adapter, shared) => {
+      await adapter.sharedLink({id: 'id:shared-folder', path: '/Songbooks/Standard/Shared'}).catch(() => {});
+      const kept = JSON.parse(shared.values.get('auth'));
+      assert.equal(kept.accessToken, 'from-other-tab');
+      assert.deepEqual(kept.scopes, ['files.content.read']);
+    },
+  );
+});
