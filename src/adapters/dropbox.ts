@@ -171,10 +171,11 @@ export function dropboxAdapter(
         return false;
       try {
         await guard();
-        const saved = credentials();
-        if (!sameGrant(grant, saved)) throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
+        // Det som er lagret nå: en annen fane kan ha fornyet tilgangen før meldingen om det er kommet hit.
+        const stored = credentials(await saved.read('auth'));
+        if (!sameGrant(grant, stored)) throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
         if (reason === 'invalid_access_token') {
-          if (saved.accessToken !== rejectedToken)
+          if (stored.accessToken !== rejectedToken)
             throw new DeferredSync('changed', 'Dropbox-tilgangen er allerede fornyet.');
           loseAccess('dropbox.request', response.status);
         }

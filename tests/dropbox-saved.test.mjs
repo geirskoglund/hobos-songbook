@@ -183,3 +183,39 @@ test('a read that began before a set never brings the old value back (#281)', as
   assert.equal(await reading, null);
   assert.equal(saved.get('auth'), null);
 });
+
+test('a rejected access renewed by another tab meanwhile does not disconnect (#281)', async () => {
+  const oldNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {locks: {request: async (name, fn) => fn()}},
+  });
+  const {dropboxAdapter} = await import('../src/adapters/dropbox.ts');
+  const auth = {
+    version: 1,
+    accountId: 'dbid:fixture',
+    name: 'Fixture',
+    email: 'fixture@example.invalid',
+    accessToken: 'first',
+    refreshToken: 'refresh',
+    expires: Date.now() + 3600000,
+  };
+  const shared = store(new Map([['auth', JSON.stringify(auth)]])),
+    saved = savedConnection(shared, undefined, {auth: JSON.stringify(auth)});
+  try {
+    const adapter = dropboxAdapter({channel: 'test', namespace: 'hobos-songbook-test'}, saved, async (url, init) => {
+      if (init.headers?.Authorization === 'Bearer first') {
+        // Another tab renews while this request is on its way; its message has not arrived here yet.
+        shared.values.set('auth', JSON.stringify({...auth, accessToken: 'from-other-tab'}));
+        return Response.json({error: {'.tag': 'invalid_access_token'}}, {status: 401});
+      }
+      return new Response('text', {headers: {'Dropbox-API-Result': JSON.stringify({id: 'id:file', rev: 'r1'})}});
+    });
+    await adapter.files.read('id:file', '/Songbooks/A/Private/a.cho').catch(() => {});
+    assert.equal(JSON.parse(shared.values.get('auth') ?? 'null')?.accessToken, 'from-other-tab');
+    assert.notEqual(adapter.account(), null);
+  } finally {
+    if (oldNavigator) Object.defineProperty(globalThis, 'navigator', oldNavigator);
+    else delete globalThis.navigator;
+  }
+});
