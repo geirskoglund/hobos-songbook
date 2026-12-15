@@ -164,7 +164,8 @@ test('finishing a slow initial library read does not replace a user-selected pag
     let first = true;
     indexedDB.open = (...args) => {
       const request = open(...args);
-      if (first) {
+      // The song storage, not the saved Dropbox connection the app reads first (#281).
+      if (first && args[0] === 'hobos-songbook-test') {
         first = false;
         Object.defineProperty(request, 'onsuccess', {
           set(handler) {

@@ -1,6 +1,6 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {test, expect} from './fixtures.mjs';
-import {dropboxMock} from './dropbox-mock.mjs';
+import {dropboxMock, savedValue, saveValue} from './dropbox-mock.mjs';
 import {goSongs, importAndOpenSong, openMenu, outlastJob, savedSongs, importListChecked} from './song-helpers.mjs';
 import {jobDelays} from '../../src/sync/job-wait.ts';
 
@@ -369,11 +369,8 @@ test('AK39-03: a throttled OAuth refresh after fresh metadata revalidates the wh
     if (!renewalNeeded && mock.calls.slice(start).some(call => call.endpoint === moveRoute)) {
       renewalNeeded = true;
       // The current metadata request already holds a valid bearer.
-      await page.evaluate(() => {
-        const key = 'hobos-songbook-test:dropbox-auth-v1';
-        const auth = JSON.parse(localStorage.getItem(key));
-        localStorage.setItem(key, JSON.stringify({...auth, expires: Date.now() + 59000}));
-      });
+      const auth = await savedValue(page, 'auth');
+      await saveValue(page, 'auth', {...auth, expires: Date.now() + 59000}, false);
     }
     await route.fallback();
   });
@@ -529,9 +526,7 @@ test('AK39-05/F61: a rejected sharing grant returns to the songbook action with 
   );
   expect(rejected).toBe(1);
   expect(mock.calls.filter(call => call.endpoint.startsWith('/2/sharing/'))).toHaveLength(0);
-  expect(
-    await page.evaluate(() => JSON.parse(localStorage.getItem('hobos-songbook-test:dropbox-auth-v1')).refreshToken),
-  ).toBe('fixture-refresh');
+  expect((await savedValue(page, 'auth')).refreshToken).toBe('fixture-refresh');
   await go(page, 'Synkronisering');
   await expect(page.locator('#sync-status')).toHaveText('Ikke synkronisert');
   await expect(action(page, 'Koble til Dropbox')).toBeHidden();
@@ -798,9 +793,7 @@ test('AK39-05: terminal 429 on a link lookup releases the account fence within t
       '/.app/mutation.json',
     ]);
     expect(lockOwner()).toBe(null);
-    const until = await page.evaluate(
-      () => JSON.parse(localStorage.getItem('hobos-songbook-test:dropbox-rate-v1')).until,
-    );
+    const {until} = await savedValue(page, 'rate');
     expect(Date.now()).toBeGreaterThanOrEqual(until);
 
     await go(otherPage, 'Publisering');

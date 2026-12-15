@@ -1,4 +1,5 @@
 import {dropboxAdapter, type SharingConsent} from '../adapters/dropbox.ts';
+import type {SavedConnection} from '../adapters/dropbox-saved.ts';
 import type {songStorage} from '../storage/songs.ts';
 import {syncEngine, PausedSync} from './engine.ts';
 import {syncStorage} from './store.ts';
@@ -34,6 +35,7 @@ export function syncController(
     accessLost(): void;
     sharing(consent: SharingConsent): Promise<void>;
   },
+  saved: SavedConnection,
 ) {
   const env = __APP_ENV__,
     owner = crypto.randomUUID(),
@@ -52,6 +54,7 @@ export function syncController(
   let controlled = false;
   const adapter = dropboxAdapter(
     env,
+    saved,
     fetch,
     async () => {
       if (navigator.onLine === false) throw new DeferredSync('connection', 'Venter på nett.');
@@ -676,8 +679,9 @@ export function syncController(
     adapter.cancelPending();
     notify();
   }
-  function storageChanged(key: string | null) {
-    if (key === `${env.namespace}:dropbox-auth-v1`) {
+  /** Another tab or worker changed the saved Dropbox connection. */
+  saved.changed(name => {
+    if (name === 'auth') {
       epoch++;
       waiting = false;
       adapter.cancelPending();
@@ -685,7 +689,7 @@ export function syncController(
       clearFailure();
       void refresh();
     }
-  }
+  });
   channel.onmessage = event => {
     if (event.data === 'session-started') {
       // A song opened in another tab stops the run here at once, as one opened in this tab does (#269).
@@ -831,7 +835,6 @@ export function syncController(
     visible: () => {
       if (waiting) void execute('app synlig');
     },
-    storageChanged,
     /** `trigger`: what the user finished, for the timing log. */
     resume: (trigger = 'navigering') => {
       if (localPending || requestedManual || immediate) void execute(trigger);

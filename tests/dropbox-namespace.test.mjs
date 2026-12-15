@@ -1,3 +1,4 @@
+import {storageSaved} from './saved-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dropboxAdapter} from '../src/adapters/dropbox.ts';
@@ -35,8 +36,12 @@ async function adapterTest(request, run, guard = () => {}) {
   });
   try {
     const events = [],
-      adapter = dropboxAdapter({channel: 'test', namespace: 'namespace-test'}, request, guard, event =>
-        events.push(event),
+      adapter = dropboxAdapter(
+        {channel: 'test', namespace: 'namespace-test'},
+        storageSaved({channel: 'test', namespace: 'namespace-test'}),
+        request,
+        guard,
+        event => events.push(event),
       );
     adapter.beginRun();
     await run(adapter, events);

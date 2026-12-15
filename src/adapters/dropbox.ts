@@ -12,6 +12,7 @@ import {
   BatchStatusUnconfirmed,
 } from '../core/failure.ts';
 import {DropboxError, dropboxRate} from './dropbox-rate.ts';
+import type {SavedConnection} from './dropbox-saved.ts';
 import type {ImportTest} from '../domain/shared-import.ts';
 import {
   changeEntry,
@@ -110,17 +111,17 @@ export async function pkceChallenge(verifier: string) {
 }
 export function dropboxAdapter(
   env: AppEnvironment,
+  saved: SavedConnection,
   request: typeof fetch = fetch,
   beforeRequest: () => void | Promise<void> = () => {},
   observe: (event: ApiEvent) => void = () => {},
   accessLost: (failure: SyncFailure) => void = () => {},
 ) {
   const config = dropboxConfig(env.channel),
-    authKey = `${env.namespace}:dropbox-auth-v1`,
     pendingKey = `${env.namespace}:dropbox-pkce-v1`;
   let invalidated = 0,
     finishingMove = 0;
-  const rate = dropboxRate(env.namespace, () => credentials()?.accountId ?? null, beforeRequest, observe);
+  const rate = dropboxRate(saved, () => credentials()?.accountId ?? null, beforeRequest, observe);
   function deadline() {
     if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(30000);
     const controller = new AbortController();
@@ -142,7 +143,7 @@ export function dropboxAdapter(
       {code: failureCodes.authentication, stage, status, signal: 'reconnect'},
       'Dropbox avviste den lagrede tilgangen.',
     );
-    localStorage.removeItem(authKey);
+    void saved.set('auth', null).catch(() => {});
     accessLost(failure);
     throw failure;
   }
@@ -170,10 +171,11 @@ export function dropboxAdapter(
         return false;
       try {
         await guard();
-        const saved = credentials();
-        if (!sameGrant(grant, saved)) throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
+        // Det som er lagret nå: en annen fane kan ha fornyet tilgangen før meldingen om det er kommet hit.
+        const stored = credentials(await saved.read('auth'));
+        if (!sameGrant(grant, stored)) throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
         if (reason === 'invalid_access_token') {
-          if (saved.accessToken !== rejectedToken)
+          if (stored.accessToken !== rejectedToken)
             throw new DeferredSync('changed', 'Dropbox-tilgangen er allerede fornyet.');
           loseAccess('dropbox.request', response.status);
         }
@@ -210,7 +212,7 @@ export function dropboxAdapter(
         if (attempt || renewedAfterRejection)
           try {
             if (grant) {
-              if (!sameGrant(grant, credentials()))
+              if (!sameGrant(grant, credentials(await saved.read('auth'))))
                 throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
               headers = {
                 ...(headers as Record<string, string>),
@@ -223,10 +225,10 @@ export function dropboxAdapter(
             throw error;
           }
         if (options.beforeSend) {
-          const accountId = credentials()?.accountId;
+          const accountId = credentials(await saved.read('auth'))?.accountId;
           await options.beforeSend();
           // The final metadata request can itself have renewed the bearer.
-          const verified = credentials();
+          const verified = credentials(await saved.read('auth'));
           if (!verified?.accessToken || verified.accountId !== accountId || (grant && !sameGrant(grant, verified)))
             throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
           headers = {...(headers as Record<string, string>), Authorization: `Bearer ${verified.accessToken}`};
@@ -276,8 +278,8 @@ export function dropboxAdapter(
       );
     }
   }
-  function credentials(): Credentials | null {
-    const raw = localStorage.getItem(authKey);
+  /** The connection as this part of the app last knew it, or as `raw` gives it. */
+  function credentials(raw = saved.get('auth')): Credentials | null {
     if (!raw) return null;
     let value: Credentials;
     try {
@@ -319,7 +321,7 @@ export function dropboxAdapter(
     if (!response.ok) {
       const problem: unknown = await response.json().catch(() => null);
       if ((response.status === 400 || response.status === 401) && field(problem, 'error') === 'invalid_grant') {
-        if (refresh && ticket === invalidated && credentials()?.refreshToken === refresh)
+        if (refresh && ticket === invalidated && credentials(await saved.read('auth'))?.refreshToken === refresh)
           loseAccess('dropbox.token', response.status);
         throw new SyncFailure(
           {code: failureCodes.authentication, stage: 'dropbox.token', status: response.status},
@@ -333,7 +335,8 @@ export function dropboxAdapter(
   async function access(onRenew?: () => void, releaseFence = false, rejected?: RejectedToken) {
     return navigator.locks.request(`${env.namespace}:dropbox-token`, async () => {
       if (rejected) await rejected.guard();
-      let value = credentials();
+      // Another tab or worker may have renewed it: the saved connection is read again under the lock.
+      let value = credentials(await saved.read('auth'));
       if (!value || (rejected && !sameGrant(rejected.grant, value)))
         throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
       if ((!rejected || value.accessToken !== rejected.accessToken) && value.expires > Date.now() + 60000)
@@ -346,12 +349,12 @@ export function dropboxAdapter(
         releaseFence,
       );
       if (rejected) await rejected.guard();
-      value = credentials();
+      value = credentials(await saved.read('auth'));
       if (epoch !== invalidated || value?.refreshToken !== previous)
         throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
       value.accessToken = next.accessToken;
       value.expires = Date.now() + next.expiresIn * 1000;
-      localStorage.setItem(authKey, JSON.stringify(value));
+      await saved.set('auth', JSON.stringify(value));
       return value.accessToken;
     });
   }
@@ -475,8 +478,8 @@ export function dropboxAdapter(
       if (sharing && (accountId !== sharing.accountId || account()?.id !== sharing.accountId)) {
         return {bookId: sharing.bookId, authorized: false};
       }
-      localStorage.setItem(
-        authKey,
+      await saved.set(
+        'auth',
         JSON.stringify({
           version: 1,
           accountId,
@@ -589,10 +592,10 @@ export function dropboxAdapter(
         }
       }
       if (path.startsWith('sharing/') && (reason === 'missing_scope' || /^missing_scope(?:\/|$)/.test(summary))) {
-        const current = credentials();
+        const current = credentials(await saved.read('auth'));
         if (current?.scopes)
-          localStorage.setItem(
-            authKey,
+          await saved.set(
+            'auth',
             JSON.stringify({...current, scopes: current.scopes.filter(scope => !sharingScopes.includes(scope))}),
           );
         throw new SyncFailure(
@@ -1418,8 +1421,9 @@ export function dropboxAdapter(
     invalidated++;
     rate.cancel();
     const value = credentials();
-    localStorage.removeItem(authKey);
+    const removed = saved.set('auth', null).catch(() => {});
     sessionStorage.removeItem(pendingKey);
+    await removed;
     if (!value) return true;
     const init = {method: 'POST', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer'} as const;
     const revoke = (accessToken: string) =>

@@ -6,9 +6,11 @@ import {startAppInteractions} from './ui/app-interactions.ts';
 startAppInteractions();
 import {startSongbook} from './ui/songbook.ts';
 import {startAppUpdates} from './app-updates.ts';
+import {openSavedConnection} from './adapters/dropbox-saved.ts';
 
 document.documentElement.dataset.channel = __APP_ENV__.channel;
-const app = startSongbook();
+// The saved Dropbox connection is read before the screen asks whether the device is connected (#281).
+const app = startSongbook(await openSavedConnection(__APP_ENV__.namespace));
 startAppUpdates(app.beforeUpdateReload);
 const connection = document.querySelector<HTMLElement>('#connection')!;
 const showConnection = () => {

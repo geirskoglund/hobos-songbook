@@ -1,3 +1,4 @@
+import {storageSaved} from './saved-fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {dropboxRate, DropboxError} from '../src/adapters/dropbox-rate.ts';
@@ -27,7 +28,7 @@ test('transient 429 waits and repeats the identical request inside the active op
   setup(async () => {
     const events = [],
       gate = dropboxRate(
-        'rate',
+        storageSaved('rate'),
         () => 'account',
         () => {},
         e => events.push(e),
@@ -58,7 +59,7 @@ test('Retry-After header/body are honored; a long limit stops without sleeping o
   setup(async () => {
     const events = [],
       gate = dropboxRate(
-        'rate',
+        storageSaved('rate'),
         () => 'account',
         () => {},
         e => events.push(e),
@@ -87,7 +88,7 @@ test('Retry-After header/body are honored; a long limit stops without sleeping o
     );
     assert.equal(sent, 1);
     const restored = dropboxRate(
-      'rate',
+      storageSaved('rate'),
       () => 'account',
       () => {},
       () => {},
@@ -104,7 +105,7 @@ test('Retry-After header/body are honored; a long limit stops without sleeping o
 test('persistent rate limit is bounded; queued requests stop at the same failure', () =>
   setup(async () => {
     const gate = dropboxRate(
-      'rate',
+      storageSaved('rate'),
       () => 'account',
       () => {},
       () => {},
@@ -130,7 +131,7 @@ test('persistent rate limit is bounded; queued requests stop at the same failure
 test('move settlement respects an HTTP 429 beyond the remaining wait budget', () =>
   setup(async () => {
     const gate = dropboxRate(
-        'rate',
+        storageSaved('rate'),
         () => 'account',
         () => {},
         () => {},
@@ -173,7 +174,7 @@ test('move settlement respects an HTTP 429 beyond the remaining wait budget', ()
 test('a fence release respects an HTTP 429 beyond the remaining wait budget', () =>
   setup(async () => {
     const gate = dropboxRate(
-        'rate',
+        storageSaved('rate'),
         () => 'account',
         () => {},
         () => {},
@@ -204,7 +205,7 @@ test('a fence release respects an HTTP 429 beyond the remaining wait budget', ()
 test('a shared cooldown prevents new requests and serializes remaining writes after 429', () =>
   setup(async () => {
     const gate = dropboxRate(
-      'rate',
+      storageSaved('rate'),
       () => 'account',
       () => {},
       () => {},
@@ -244,7 +245,7 @@ test('cancellation wakes cooldown immediately and cannot send an old operation i
     let signal;
     const reached = new Promise(resolve => (signal = resolve));
     const gate = dropboxRate(
-      'rate',
+      storageSaved('rate'),
       () => 'account',
       () => {},
       () => {},
@@ -273,7 +274,7 @@ test('cancellation wakes cooldown immediately and cannot send an old operation i
 test('cooldown is account/environment scoped, and user disconnect does not wait behind it', () =>
   setup(async () => {
     const gate = dropboxRate(
-      'test',
+      storageSaved('test'),
       () => 'old-account',
       () => {},
       () => {},
@@ -283,13 +284,13 @@ test('cooldown is account/environment scoped, and user disconnect does not wait 
       e => e.info.code === failureCodes.throttled,
     );
     const other = dropboxRate(
-        'test',
+        storageSaved('test'),
         () => 'new-account',
         () => {},
         () => {},
       ),
       production = dropboxRate(
-        'production',
+        storageSaved('production'),
         () => 'old-account',
         () => {},
         () => {},
@@ -301,7 +302,7 @@ test('cooldown is account/environment scoped, and user disconnect does not wait 
 test('best effort logging never retries rate limiting', () =>
   setup(async () => {
     const gate = dropboxRate(
-      'rate',
+      storageSaved('rate'),
       () => 'account',
       () => {},
       () => {},
@@ -337,7 +338,7 @@ test('adapter retries preserve add/update mode, rev and bytes; a new revision re
     );
     try {
       const calls = [];
-      const adapter = dropboxAdapter(env, async (_url, options) => {
+      const adapter = dropboxAdapter(env, storageSaved(env), async (_url, options) => {
         calls.push(options);
         return calls.length === 1 ? limited() : Response.json({error_summary: 'path/conflict/file/'}, {status: 409});
       });
@@ -399,7 +400,7 @@ test('logs allow only rate reason, numeric wait and bounded attempt, never API c
 test('HTTP-date Retry-After and unknown reasons are safely reduced to duration and an allowlisted category', () =>
   setup(async () => {
     const gate = dropboxRate(
-      'rate',
+      storageSaved('rate'),
       () => 'account',
       () => {},
       () => {},
@@ -411,7 +412,7 @@ test('HTTP-date Retry-After and unknown reasons are safely reduced to duration a
       e => e.info.retryAfterMs > 50000 && e.info.limitReason === 'unknown',
     );
     const malformed = dropboxRate(
-      'other',
+      storageSaved('other'),
       () => 'account',
       () => {},
       () => {},
@@ -430,7 +431,7 @@ test('HTTP-date Retry-After and unknown reasons are safely reduced to duration a
 test('zero Retry-After still backs off enough to recover while another device holds the namespace busy', () =>
   setup(async () => {
     const gate = dropboxRate(
-      'rate',
+      storageSaved('rate'),
       () => 'account',
       () => {},
       () => {},
@@ -447,7 +448,7 @@ test('zero Retry-After still backs off enough to recover while another device ho
 test('a terminal limit wakes other requests already waiting in the same run', () =>
   setup(async () => {
     const gate = dropboxRate(
-      'rate',
+      storageSaved('rate'),
       () => 'account',
       () => {},
       () => {},

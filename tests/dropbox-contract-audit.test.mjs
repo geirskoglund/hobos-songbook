@@ -1,3 +1,4 @@
+import {storageSaved} from './saved-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -53,6 +54,7 @@ async function adapterTest(request, run, {expires = Date.now() + 3600000} = {}) 
     const events = [],
       adapter = dropboxAdapter(
         {channel: 'test', namespace},
+        storageSaved({channel: 'test', namespace}),
         request,
         () => {},
         e => events.push(e),

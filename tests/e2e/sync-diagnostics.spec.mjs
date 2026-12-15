@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures.mjs';
-import {dropboxMock} from './dropbox-mock.mjs';
+import {dropboxMock, savedValue} from './dropbox-mock.mjs';
 import {openMenu, importListChecked} from './song-helpers.mjs';
 import {stubClipboard, copiedText} from './clipboard-stub.mjs';
 const url = '/hobos-songbook/test/';
@@ -331,7 +331,7 @@ for (const lostAfterRevoke of [false, true])
       .click();
     await expect(page.locator('#dropbox-connect')).toBeVisible();
     await expect(page.locator('.sync-connect > :not(#dropbox-connect)')).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem('hobos-songbook-test:dropbox-auth-v1'))).toBeNull();
+    expect(await savedValue(page, 'auth')).toBeNull();
     expect(revoked).toBe(lostAfterRevoke);
     // The mock's normal connection bootstrap must not reconnect this restart.
     await context.unroute('https://api.dropboxapi.com/2/auth/token/revoke');
