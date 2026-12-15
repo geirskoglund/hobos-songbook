@@ -24,12 +24,14 @@ export function savedConnection(
 ) {
   const values: Record<SavedName, string | null> = {auth: initial.auth ?? null, rate: initial.rate ?? null};
   const listeners: ((name: SavedName) => void)[] = [];
-  const setCount: Record<SavedName, number> = {auth: 0, rate: 0};
+  const changes: Record<SavedName, number> = {auth: 0, rate: 0},
+    sets: Record<SavedName, number> = {auth: 0, rate: 0};
   let writing = Promise.resolve();
   /** Lagrer verdien; den gjelder i denne delen av appen straks, og hos de andre når den er lagret. */
   function set(name: SavedName, value: string | null) {
     values[name] = value;
-    setCount[name]++;
+    changes[name]++;
+    sets[name]++;
     const done = writing.then(async () => {
       await store.write(name, value);
       channel?.postMessage(name);
@@ -39,12 +41,13 @@ export function savedConnection(
   }
   /** Leser verdien slik den er lagret nå, også av en annen fane eller arbeidstråd. */
   async function read(name: SavedName) {
-    const before = setCount[name];
+    const ticket = ++changes[name],
+      set = sets[name];
     await writing;
     const stored = await store.read(name);
-    // En verdi satt her mens lesingen pågikk, er nyere enn det lesingen fant.
-    if (setCount[name] === before) values[name] = stored;
-    return values[name];
+    // En verdi satt her er nyere enn det lesingen fant; en lesing startet senere får siste ord i minnet.
+    if (changes[name] === ticket) values[name] = stored;
+    return sets[name] === set ? stored : values[name];
   }
   if (channel)
     channel.onmessage = event => {
@@ -138,14 +141,28 @@ function databaseStore(namespace: string): SavedStore {
  * Feiler lagringen, starter appen likevel uten tilkobling.
  */
 export async function openSavedConnection(namespace: string) {
-  const store = databaseStore(namespace),
-    initial: Partial<Record<SavedName, string | null>> = {};
+  const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(`${namespace}:dropbox`);
+  return startSavedConnection(
+    databaseStore(namespace),
+    channel,
+    typeof localStorage === 'undefined' ? undefined : localStorage,
+    namespace,
+  );
+}
+
+export async function startSavedConnection(
+  store: SavedStore,
+  channel: SavedChannel | undefined,
+  legacy: Pick<Storage, 'getItem' | 'removeItem'> | undefined,
+  namespace: string,
+) {
+  // Lytter før første lesing: en endring en annen fane gjør mens denne starter, kommer da fram.
+  const connection = savedConnection(store, channel);
   try {
-    if (typeof localStorage !== 'undefined') await moveLegacySaved(store, localStorage, namespace);
-    for (const name of savedNames) initial[name] = await store.read(name);
+    if (legacy) await moveLegacySaved(store, legacy, namespace);
+    for (const name of savedNames) await connection.read(name);
   } catch {
     /* Without its storage the app starts unconnected; saving a connection then reports the failure. */
   }
-  const channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(`${namespace}:dropbox`);
-  return savedConnection(store, channel, initial);
+  return connection;
 }

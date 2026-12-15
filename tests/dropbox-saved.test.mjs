@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {moveLegacySaved, savedConnection} from '../src/adapters/dropbox-saved.ts';
+import {moveLegacySaved, savedConnection, startSavedConnection} from '../src/adapters/dropbox-saved.ts';
 
 /** A store as the local database keeps it, shared by every part of the app that opens it. */
 function store(values = new Map()) {
@@ -282,4 +282,39 @@ test('a missing sharing permission keeps the access another tab just renewed (#2
       assert.deepEqual(kept.scopes, ['files.content.read']);
     },
   );
+});
+
+test('a change another tab saves while this one starts is not missed (#281)', async () => {
+  const shared = store(new Map([['auth', 'old']])),
+    channel = channels(),
+    there = savedConnection(shared, channel());
+  const read = shared.read.bind(shared);
+  let first = true;
+  shared.read = async name => {
+    const value = await read(name);
+    if (name === 'auth' && first) {
+      first = false;
+      await there.set('auth', null);
+    }
+    return value;
+  };
+  const here = await startSavedConnection(shared, channel(), undefined, 'hobos-songbook-test');
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(here.get('auth'), null);
+});
+
+test('a read overtaken by a later one still gives what is stored (#281)', async () => {
+  const shared = store(new Map([['auth', 'old']])),
+    saved = savedConnection(shared, undefined, {auth: 'old'});
+  const answers = [];
+  shared.read = () => new Promise(resolve => answers.push(resolve));
+  const first = saved.read('auth');
+  await new Promise(resolve => setTimeout(resolve));
+  const second = saved.read('auth');
+  await new Promise(resolve => setTimeout(resolve));
+  answers[0]('new');
+  assert.equal(await first, 'new');
+  answers[1]('new');
+  assert.equal(await second, 'new');
+  assert.equal(saved.get('auth'), 'new');
 });
