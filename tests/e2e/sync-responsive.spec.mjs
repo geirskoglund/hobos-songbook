@@ -1,6 +1,6 @@
 import {test, expect, devices} from './fixtures.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
-import {closeMenu, goSongs, openMenu, importListChecked, savedSongs} from './song-helpers.mjs';
+import {beginImport, closeMenu, goSongs, openMenu, importListChecked, savedSongs} from './song-helpers.mjs';
 
 // #282: appen svarer på trykk og rulling mens 400 sanger synkes på en treg telefon. `npm run test:e2e`
 // kjører filen alene etter de andre, så andre tester på samme maskin ikke gir stans i målingen. Sporing
@@ -140,6 +140,97 @@ for (const direction of ['opplasting', 'henting'])
       for (const wait of ['task', 'tap', 'frame']) expect(measured[wait], wait).toBeLessThanOrEqual(200);
     });
   });
+
+/**
+ * Følger raden med tittelen fra nå: `seen` er hva listen viste for hvert bilde, uten gjentakelser, som
+ * [raden finnes, listen er full].
+ */
+const followRow = (page, title, total) =>
+  page.evaluate(
+    ([title, total]) => {
+      window.seen = [];
+      const look = () => {
+        const rows = [...document.querySelectorAll('#song-list .row-choice')],
+          now = [rows.some(row => row.textContent.startsWith(title)), rows.length >= total];
+        if (String(window.seen.at(-1)) !== String(now)) window.seen.push(now);
+        requestAnimationFrame(look);
+      };
+      look();
+    },
+    [title, total],
+  );
+/** Åpner appen med 30 egne sanger på en treg telefon, med 400 andre som venter i Dropbox. */
+async function slowDownload(browser, run) {
+  await slowPhone(browser, async ({context, page, input}) => {
+    const mock = await dropboxMock(context);
+    await page.goto(url);
+    await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+    await seedSongs(
+      page,
+      Array.from({length: 30}, (_, i) => ({name: `Egen ${i}`, text: songText(`egen ${i}`)})),
+    );
+    for (let i = 0; i < 400; i++) mock.put(`/Songbooks/Standard/Private/Sang ${i}.cho`, songText(i));
+    await syncPage(page);
+    mock.latency(200);
+    await page.locator('#dropbox-sync').tap();
+    await goSongs(page);
+    await expect(page.locator('#song-list .row-choice')).toHaveCount(30);
+    await run({
+      page,
+      /** Hentede sanger har begynt å komme i listen, men den er ikke full. */
+      filling: async () => {
+        // Lengre mellom bildene, så listen fylles lenge nok til at brukeren rekker å gjøre noe.
+        await page.evaluate(() => {
+          const frame = requestAnimationFrame;
+          window.requestAnimationFrame = run => frame(() => setTimeout(run, 80, performance.now()));
+        });
+        await input.send('Emulation.setCPUThrottlingRate', {rate: 4});
+        await page.waitForFunction(() => document.querySelectorAll('#song-list .row-choice').length > 30, null, {
+          timeout: 60_000,
+        });
+      },
+    });
+  });
+}
+test('@måling #282: en sang som slettes mens listen fylles fra en synk, kommer ikke tilbake', async ({browser}) => {
+  test.setTimeout(120_000);
+  await slowDownload(browser, async ({page, filling}) => {
+    const row = page.locator('#song-list .list-row').filter({hasText: 'Egen 11'});
+    await row.locator('.row-menu').click();
+    await page.getByRole('menuitem', {name: 'Slett', exact: true}).click();
+    const confirm = page.getByRole('dialog', {name: 'Slett sang'}).getByRole('button', {name: 'Slett', exact: true});
+    await expect(confirm).toBeVisible();
+    await filling();
+    await followRow(page, 'Egen 11', 429);
+    await confirm.click();
+    await expect(page.locator('#song-list .row-choice')).toHaveCount(429, {timeout: 60_000});
+    await synced(page);
+    expect(await page.evaluate(() => window.seen)).toEqual([
+      [true, false],
+      [false, false],
+      [false, true],
+    ]);
+  });
+});
+test('@måling #282: en sang som importeres mens listen fylles fra en synk, vises straks og blir stående', async ({
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  await slowDownload(browser, async ({page, filling}) => {
+    const chooser = page.waitForEvent('filechooser');
+    await beginImport(page);
+    const files = await chooser;
+    await filling();
+    await followRow(page, 'Åpen vei', 431);
+    await files.setFiles({name: 'ny.cho', mimeType: 'text/plain', buffer: Buffer.from('{t: Åpen vei}\nOrd')});
+    await expect(page.locator('#song-list .row-choice')).toHaveCount(431, {timeout: 60_000});
+    expect(await page.evaluate(() => window.seen)).toEqual([
+      [false, false],
+      [true, false],
+      [true, true],
+    ]);
+  });
+});
 
 /** Legger sanger på enheten uten at appen får melding, så bare neste synk tar dem. */
 function seedSongs(page, songs) {

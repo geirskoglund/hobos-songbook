@@ -182,15 +182,17 @@ export function startLayout() {
   sizes.observe(notice);
   const sync = () => {
     const next = document.querySelector<HTMLElement>('.edit-toolbar');
-    if (next !== toolbar) {
-      if (toolbar) sizes.unobserve(toolbar);
-      toolbar = next;
-      if (toolbar) sizes.observe(toolbar);
-    }
+    // Nye størrelser melder ResizeObserver. Å måle etter hver endring i appen stanser en treg telefon når
+    // sanglisten er lang (#282).
+    if (next === toolbar) return;
+    if (toolbar) sizes.unobserve(toolbar);
+    toolbar = next;
+    if (toolbar) sizes.observe(toolbar);
     measure();
   };
   new MutationObserver(sync).observe(document.getElementById('app')!, {childList: true, subtree: true});
   window.addEventListener('resize', measure);
   document.fonts.addEventListener('loadingdone', requestLayout);
+  measure();
   sync();
 }

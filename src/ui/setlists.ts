@@ -2,6 +2,7 @@ import type {songStorage} from '../storage/songs.ts';
 import type {Song} from '../core/song.ts';
 import {rowStatuses, songHead} from '../domain/song-details.ts';
 import {receivedSetlist, setlistName, setlistSongCount, type Setlist, type SetlistItem} from '../domain/setlist.ts';
+import {shortTurns} from './turns.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
 import {nameDialog} from './name-dialog.ts';
@@ -284,8 +285,17 @@ export function startSetlists(
    * biblioteket på nytt, som etter en henting.
    */
   async function songsChanged(songs: readonly Song[]) {
-    const known = new Map(songs.map(song => [song.id, {title: song.title, key: songHead(song).key}]));
-    const run = remembering.then(() => storage.rememberSetlistSongs(known)).catch(() => false);
+    const run = remembering
+      .then(async () => {
+        const turns = shortTurns(),
+          known = new Map<string, {title: string; key: string | null}>();
+        for (const song of songs) {
+          known.set(song.id, {title: song.title, key: songHead(song).key});
+          if (turns.over()) await turns.next();
+        }
+        return storage.rememberSetlistSongs(known);
+      })
+      .catch(() => false);
     remembering = run;
     if ((await run) && options.setlists()) await options.refresh();
     else showOpen();
