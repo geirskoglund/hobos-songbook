@@ -1,7 +1,6 @@
 import type {songStorage} from '../storage/songs.ts';
 import type {Song} from '../core/song.ts';
-import {parseChordPro} from '../domain/chordpro.ts';
-import {rowStatuses} from '../domain/song-details.ts';
+import {rowStatuses, songHead} from '../domain/song-details.ts';
 import {receivedSetlist, setlistName, setlistSongCount, type Setlist, type SetlistItem} from '../domain/setlist.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
@@ -285,9 +284,7 @@ export function startSetlists(
    * biblioteket på nytt, som etter en henting.
    */
   async function songsChanged(songs: readonly Song[]) {
-    const known = new Map(
-      songs.map(song => [song.id, {title: song.title, key: parseChordPro(song.original, song.title).key}]),
-    );
+    const known = new Map(songs.map(song => [song.id, {title: song.title, key: songHead(song).key}]));
     const run = remembering.then(() => storage.rememberSetlistSongs(known)).catch(() => false);
     remembering = run;
     if ((await run) && options.setlists()) await options.refresh();

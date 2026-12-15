@@ -11,6 +11,7 @@ export function startSongImport(
   options: {
     create: (songbookId: string) => void;
     imported: () => Promise<void>;
+    started: () => void;
     resume: () => void;
   },
 ) {
@@ -35,6 +36,7 @@ export function startSongImport(
     const selected = [...(file.files ?? [])];
     if (!selected.length || importing || !importBook) return;
     setImporting(true);
+    options.started();
     const several = selected.length > 1;
     try {
       const result = await importFiles(

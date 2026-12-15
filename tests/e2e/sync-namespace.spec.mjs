@@ -1,6 +1,7 @@
 import {test, expect} from './fixtures.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 import {openMenu, importListChecked} from './song-helpers.mjs';
+import {inSyncWorker, syncWorker} from './sync-thread.mjs';
 test.use({serviceWorkers: 'block'});
 const url = '/hobos-songbook/test/';
 async function state(page) {
@@ -90,13 +91,13 @@ test('a generation change after the sent journal commits but before folder launc
   page,
   context,
 }) => {
-  const mock = await setup(page, context);
-  await mutate(page, 'seed', 1);
-  await page.evaluate(() => {
+  // The engine writes from the sync worker, so the interruption is armed there.
+  await inSyncWorker(context, () => {
     const transact = IDBDatabase.prototype.transaction,
       put = IDBObjectStore.prototype.put,
       interrupted = new WeakSet();
-    let armed = true;
+    let armed = false;
+    self.armPreflight = () => (armed = true);
     IDBDatabase.prototype.transaction = function (...args) {
       const tx = transact.apply(this, args);
       if (tx.mode === 'readwrite' && tx.objectStoreNames.contains('sync'))
@@ -104,7 +105,7 @@ test('a generation change after the sent journal commits but before folder launc
           'complete',
           () => {
             if (!interrupted.has(tx)) return;
-            window.preflightInterrupted = true;
+            self.preflightInterrupted = true;
             const next = transact.call(this, 'sync', 'readwrite'),
               q = next.objectStore('sync').get('private-local-v1');
             q.onsuccess = () =>
@@ -132,9 +133,12 @@ test('a generation change after the sent journal commits but before folder launc
       return put.call(this, value, ...args);
     };
   });
+  const mock = await setup(page, context);
+  await mutate(page, 'seed', 1);
+  await syncWorker(page).evaluate(() => self.armPreflight());
   const start = mock.calls.length;
   await synchronize(page);
-  expect(await page.evaluate(() => window.preflightInterrupted)).toBe(true);
+  expect(await syncWorker(page).evaluate(() => self.preflightInterrupted)).toBe(true);
   let data = await state(page);
   expect(account(data).namespaceJob.submitted).toBe(false);
   expect(account(data).pending).toBe(true);

@@ -14,6 +14,16 @@ import type {Setlist} from '../domain/setlist.ts';
 import {readSongbookFilter, saveSongbookFilter} from '../storage/songbook-filter.ts';
 import {byField, type FileField, type LibraryFiles, type LibrarySnapshot, type songStorage} from '../storage/songs.ts';
 
+/** Venter til det som er tegnet, er vist. En skjult side tegner ikke, og venter bare et øyeblikk. */
+const shownFrame = () =>
+  new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, 100);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      setTimeout(resolve);
+    });
+  });
+
 export type SongLibrary = ReturnType<typeof startSongLibrary>;
 
 /**
@@ -120,31 +130,77 @@ export function startSongLibrary(
     options.changed(files);
     draw();
   }
+  /** Radene i listen, slik hver av dem sist ble tegnet. */
+  const drawn = new Map<string, {song: Song; shown: string; row: HTMLLIElement; main: HTMLButtonElement}>();
+  /** Raden til sangen. Den tegnes bare på nytt når det den viser, er endret (#282). */
+  function rowOf(song: Song, personal: Parameters<typeof songDetails>[1]) {
+    const details = songDetails(song, personal),
+      statuses = rowStatuses(song, options.published(song.id)),
+      shown = JSON.stringify([song.title, details, statuses]),
+      known = drawn.get(song.id);
+    if (known?.shown === shown) {
+      known.song = song;
+      known.main.disabled = options.importing();
+      return known.row;
+    }
+    const {row, main} = listRow({
+      title: song.title,
+      details,
+      choose: () => options.open(entry.song, listReturn(main.id)),
+      statuses,
+      // #200–#202, #206: en egen sang har radmeny med Last ned, Flytt til sangbok, Kopier til sangbok og
+      // Slett; en importert har Last ned og Kopier til sangbok.
+      menu: (opener: HTMLButtonElement) => openMenu(opener, entry.song),
+    });
+    const entry = {song, shown, row, main};
+    main.id = `song-row-${song.id}`;
+    main.dataset.songId = song.id;
+    main.disabled = options.importing();
+    known?.row.replaceWith(row);
+    drawn.set(song.id, entry);
+    return row;
+  }
+  /** Setter radene inn i listen i rekkefølge; de som alt står riktig, røres ikke. */
+  function place(rows: HTMLLIElement[]) {
+    let next = list.firstElementChild;
+    for (const row of rows)
+      if (row === next) next = next.nextElementSibling;
+      else list.insertBefore(row, next);
+  }
+  /** Sangene i valgt sangbok, i listens rekkefølge. */
+  const listedSongs = (songs: Song[]) =>
+    songs
+      .sort((a, b) => a.title.localeCompare(b.title, 'nb') || a.origin.importedAt.localeCompare(b.origin.importedAt))
+      .filter(song => selectedBook === null || song.songbookId === selectedBook);
+  /**
+   * Tegner nye og endrede rader før biblioteket tas i bruk, noen om gangen, så skjermen svarer også når
+   * en synk har hentet mange sanger (#282).
+   */
+  async function prepare(snapshot: LibrarySnapshot, current: () => boolean) {
+    const personal = new Map(snapshot.personal.map(state => [state.songId, state])),
+      rows: HTMLLIElement[] = [];
+    let begun = performance.now();
+    for (const song of listedSongs(snapshot.songs)) {
+      rows.push(rowOf(song, personal.get(song.id)));
+      if (performance.now() - begun < 16) continue;
+      place(rows);
+      await shownFrame();
+      if (!current()) return;
+      begun = performance.now();
+    }
+  }
   function draw() {
     const songs = files.songs;
-    list.replaceChildren();
     status.dataset.error = 'false';
     const bookName = filterBooks().find(book => book.id === selectedBook)?.name ?? 'Alle';
     libraryFilter.render();
-    songs.sort(
-      (a, b) => a.title.localeCompare(b.title, 'nb') || a.origin.importedAt.localeCompare(b.origin.importedAt),
-    );
-    const visible = songs.filter(song => selectedBook === null || song.songbookId === selectedBook);
-    for (const song of visible) {
-      const {row, main} = listRow({
-        title: song.title,
-        details: songDetails(song, listPersonal.get(song.id)),
-        choose: () => options.open(song, listReturn(main.id)),
-        statuses: rowStatuses(song, options.published(song.id)),
-        // #200–#202, #206: en egen sang har radmeny med Last ned, Flytt til sangbok, Kopier til sangbok og
-        // Slett; en importert har Last ned og Kopier til sangbok.
-        menu: (opener: HTMLButtonElement) => openMenu(opener, song),
-      });
-      main.id = `song-row-${song.id}`;
-      main.dataset.songId = song.id;
-      main.disabled = options.importing();
-      list.append(row);
-    }
+    const visible = listedSongs(songs),
+      rows = visible.map(song => rowOf(song, listPersonal.get(song.id))),
+      kept = new Set<Element>(rows);
+    for (const row of [...list.children]) if (!kept.has(row)) row.remove();
+    place(rows);
+    const ids = new Set(songs.map(song => song.id));
+    for (const id of drawn.keys()) if (!ids.has(id)) drawn.delete(id);
     status.textContent = visible.length
       ? ''
       : songs.length
@@ -283,6 +339,8 @@ export function startSongLibrary(
     try {
       if (read.status === 'rejected') throw read.reason;
       const snapshot = read.value;
+      await prepare(snapshot, () => generation === readGeneration);
+      if (generation !== readGeneration) return false;
       const bookId = selectedBook;
       if (
         bookId &&

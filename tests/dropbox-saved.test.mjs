@@ -15,6 +15,11 @@ function store(values = new Map()) {
       else values.set(name, value);
       return changed;
     },
+    async replace(name, expected, value) {
+      if ((values.get(name) ?? null) !== expected) return false;
+      values.set(name, value);
+      return true;
+    },
   };
 }
 /** Channels between parts of the app, as BroadcastChannel delivers them: never to the sender. */
@@ -334,4 +339,43 @@ test('the other tabs hear only of a change, not of the same value saved again (#
   await here.set('auth', null);
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(heard, ['auth', 'auth']);
+});
+
+test('a renewed access never brings back a connection removed elsewhere meanwhile (#282)', async () => {
+  const shared = store(new Map([['auth', 'old']])),
+    channel = channels(),
+    worker = savedConnection(shared, channel(), {auth: 'old'}),
+    screen = savedConnection(shared, channel(), {auth: 'old'});
+  assert.equal(await worker.read('auth'), 'old');
+  await screen.set('auth', null);
+  assert.equal(await worker.replace('auth', 'old', 'renewed'), false);
+  assert.equal(shared.values.has('auth'), false);
+  // Uendret: den nye verdien lagres, gjelder her, og de andre får vite det.
+  await screen.set('auth', 'new');
+  assert.equal(await worker.replace('auth', 'new', 'renewed'), true);
+  assert.equal(worker.get('auth'), 'renewed');
+  await new Promise(resolve => setTimeout(resolve));
+  assert.equal(screen.get('auth'), 'renewed');
+  // Fjernet i samme del av appen mens den nye verdien lagres: den blir ikke hentet tilbake.
+  const replacing = worker.replace('auth', 'renewed', 'again');
+  await worker.set('auth', null);
+  await replacing;
+  assert.equal(worker.get('auth'), null);
+  assert.equal(shared.values.has('auth'), false);
+});
+
+test('a value the sync worker saved is read here and told to the other tabs, without being a change here (#282)', async () => {
+  const shared = store(new Map([['auth', 'old']])),
+    channel = channels(),
+    screen = savedConnection(shared, channel(), {auth: 'old'}),
+    tab = savedConnection(shared, channel(), {auth: 'old'}),
+    heard = [];
+  screen.changed(() => heard.push('screen'));
+  tab.changed(() => heard.push('tab'));
+  shared.values.set('auth', 'renewed');
+  await screen.told('auth');
+  await new Promise(resolve => setTimeout(resolve));
+  assert.equal(screen.get('auth'), 'renewed');
+  assert.equal(tab.get('auth'), 'renewed');
+  assert.deepEqual(heard, ['tab']);
 });

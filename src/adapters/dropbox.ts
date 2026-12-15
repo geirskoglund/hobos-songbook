@@ -349,12 +349,15 @@ export function dropboxAdapter(
         releaseFence,
       );
       if (rejected) await rejected.guard();
-      value = credentials(await saved.read('auth'));
+      const stored = await saved.read('auth');
+      value = credentials(stored);
       if (epoch !== invalidated || value?.refreshToken !== previous)
         throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
       value.accessToken = next.accessToken;
       value.expires = Date.now() + next.expiresIn * 1000;
-      await saved.set('auth', JSON.stringify(value));
+      // The screen may disconnect while the sync worker saves: the removed connection stays removed (#282).
+      if (!(await saved.replace('auth', stored!, JSON.stringify(value))))
+        throw new DeferredSync('connection', 'Dropbox-tilkoblingen er endret.');
       return value.accessToken;
     });
   }

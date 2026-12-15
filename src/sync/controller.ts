@@ -2,6 +2,7 @@ import {dropboxAdapter, type SharingConsent} from '../adapters/dropbox.ts';
 import type {SavedConnection} from '../adapters/dropbox-saved.ts';
 import type {songStorage} from '../storage/songs.ts';
 import {syncEngine, PausedSync} from './engine.ts';
+import {engineThread} from './engine-thread.ts';
 import {syncStorage} from './store.ts';
 import type {ApiEvent} from '../core/sync-model.ts';
 import {offeredConflict, type Conflict, type Resolution, type SyncState} from './state.ts';
@@ -50,8 +51,6 @@ export function syncController(
     requestManual = false;
   let requestGeneration: number | null = null;
   let captureAccessLoss: ((failure: SyncFailure) => void) | undefined;
-  /** A sync run is under way, and controls the local storage itself before each step (#269). */
-  let controlled = false;
   const adapter = dropboxAdapter(
     env,
     saved,
@@ -60,8 +59,6 @@ export function syncController(
       if (navigator.onLine === false) throw new DeferredSync('connection', 'Venter på nett.');
       const allowed = () => !paused && !hooks.busy() && requestEpoch === epoch && requestAccount === account()?.id;
       if (!allowed() || !requestAccount) throw new PausedSync();
-      // The sync controls the local storage itself, once before each step that changes Dropbox (#269).
-      if (controlled) return;
       const snapshot = await syncStore.status();
       if (!allowed() || Object.keys(snapshot.journal.sessions).length) throw new PausedSync();
       if (requestGeneration !== null && snapshot.journal.generation !== requestGeneration)
@@ -69,16 +66,32 @@ export function syncController(
       if (snapshot.journal.recoveryRequired && !requestManual)
         throw new DeferredSync('recovery', 'Lagrede endringer etter avbrudd venter på Synkroniser.');
     },
-    event => {
-      timing.request(event);
-      if (!logging) {
-        operationTotals[event.operation] = (operationTotals[event.operation] ?? 0) + 1;
-        events.push(event);
-        if (events.length > 30) events.shift();
-      }
-    },
+    event => requested(event),
     failure => captureAccessLoss?.(failure),
   );
+  function requested(event: ApiEvent, ended?: number) {
+    timing.request(event, ended);
+    if (!logging) {
+      operationTotals[event.operation] = (operationTotals[event.operation] ?? 0) + 1;
+      events.push(event);
+      if (events.length > 30) events.shift();
+    }
+  }
+  /** The worker the engine of an ordinary sync runs in (#282). */
+  const thread = engineThread({
+    request: (event, ended) => requested(event, ended - performance.timeOrigin),
+    saved: name => saved.told(name),
+    busy: hooks.busy,
+  });
+  /** Stops the run under way for good: a song is opened, or the connection has changed. */
+  function invalidate() {
+    epoch++;
+    thread.stop();
+  }
+  function cancelPending() {
+    adapter.cancelPending();
+    thread.cancel();
+  }
   let paused = false,
     epoch = 0,
     running = false,
@@ -93,6 +106,11 @@ export function syncController(
     syncingPublication = false;
   let activeManual = false,
     activeEpoch = -1;
+  /**
+   * What tried to start a run while one was under way. A run that was paused ends a moment after the pause,
+   * since it runs in the worker: what ended the pause meanwhile starts the next run (#282).
+   */
+  let missed: string | undefined;
   /**
    * The last run stopped while this device holds the lock and waits for a job at Dropbox (#264). Only then
    * does a timer start a run, about a minute later, and so does the app becoming visible again.
@@ -136,6 +154,7 @@ export function syncController(
   };
   let ready: Promise<void>;
   if (navigator.locks) {
+    thread.start();
     let acquired!: () => void;
     ready = new Promise<void>(resolve => {
       acquired = resolve;
@@ -243,6 +262,7 @@ export function syncController(
       !account() ||
       navigator.onLine === false
     ) {
+      if (running && !paused && !hooks.busy()) missed = trigger;
       notify();
       return;
     }
@@ -252,19 +272,21 @@ export function syncController(
     const previousFailure = error,
       previousEntry = errorEntry;
     let completed = false,
+      /** The run stopped because a song was open or the user was leaving a page. */
+      pausedRun = false,
       /** The run stopped while Dropbox has not finished a job (#264). */
       jobPending = false,
       /** Why the run was deferred, for the timing log. */
       deferred: string | undefined,
       /** The run waits for another device's lock: milliseconds until the device looks again (#265). */
       foreign: number | undefined;
-    const received = syncStore.received(),
-      /** Kjøringen har tatt inn noe fra Dropbox, også en automatisk kjøring med et valg i konfliktdialogen. */
-      fetched = () => syncStore.received() !== received;
+    /** Kjøringen har tatt inn noe fra Dropbox, også en automatisk kjøring med et valg i konfliktdialogen. */
+    let fetched = false;
     activeManual = wasManual;
     activeEpoch = ticket;
     requestedManual = false;
     running = true;
+    missed = undefined;
     changedDuringRun = false;
     changedDuringPopup = false;
     error = null;
@@ -303,16 +325,21 @@ export function syncController(
         for (let attempt = 0; attempt < 3; attempt++) {
           let idle = false;
           timing.phase('synk');
-          controlled = true;
           try {
-            state = await syncEngine(syncStore, adapter.files, user.id, {
-              valid: () => ticket === epoch && !paused && !hooks.busy() && account()?.id === user.id,
-              changed: notify,
-              failed,
-              idle: () => {
-                idle = true;
+            state = await thread.run(
+              {accountId: user.id, manual: wasManual, resolution, first: attempt === 0},
+              {
+                valid: () => ticket === epoch && !paused && account()?.id === user.id,
+                changed: notify,
+                failed,
+                idle: () => {
+                  idle = true;
+                },
+                received: () => {
+                  fetched = true;
+                },
               },
-            }).run(wasManual, resolution);
+            );
             completed = !idle;
             if (idle) deferred = 'Ingen lokale endringer å sende.';
             break;
@@ -325,7 +352,8 @@ export function syncController(
                 cause,
               );
           } finally {
-            controlled = false;
+            // What the worker saved of the connection is known here before the outcome is handled.
+            await Promise.allSettled([saved.read('auth'), saved.read('rate')]);
             timing.phase('synk');
           }
         }
@@ -337,7 +365,7 @@ export function syncController(
         timing.phase('importliste');
       }
       // Sanger og setlister vises slik de er lagret etter hver kjøring som har hentet noe (K13).
-      if (wasManual || fetched()) {
+      if (wasManual || fetched) {
         timing.phase('visning');
         await hooks.downloaded();
         await refresh();
@@ -345,7 +373,10 @@ export function syncController(
       }
       channel.postMessage('changed');
     } catch (cause) {
-      if (cause instanceof DeferredSync) deferred = cause.message;
+      if (cause instanceof DeferredSync) {
+        deferred = cause.message;
+        pausedRun = cause.reason === 'session' || ticket !== epoch;
+      }
       if (cause instanceof JobPending) jobPending = true;
       if (cause instanceof ForeignLock) foreign = cause.after;
       if (cause instanceof DeferredSync) {
@@ -358,7 +389,7 @@ export function syncController(
           clearFailure();
       } else failed(cause);
       try {
-        if (fetched()) await hooks.downloaded();
+        if (fetched) await hooks.downloaded();
         await refresh();
       } catch {
         /* Keep the actual failure visible. */
@@ -395,15 +426,17 @@ export function syncController(
       if (wasManual) requestedManual = true;
       else if (state.conflicts.length) immediate = true;
     }
-    const rerun = changedDuringRun && !paused && !hooks.busy(),
+    const after = pausedRun ? missed : undefined,
+      rerun = (changedDuringRun || after !== undefined) && !paused && !hooks.busy(),
       // An interrupted automatic run leaves the conflict dialog to the new run that takes up the change,
       // also when it carried a choice from the dialog (#198).
       handedOn = rerun && !completed && !wasManual;
     if (rerun) {
+      const trigger = changedDuringRun ? 'lokal endring under forrige kjøring' : after!;
       changedDuringRun = false;
       if (handedOn && resolution) immediate = true;
       queueMicrotask(() => {
-        void execute('lokal endring under forrige kjøring');
+        void execute(trigger);
       });
     }
     if (
@@ -664,7 +697,7 @@ export function syncController(
     if (content) void manual('sletting av import');
   }
   function localChanged() {
-    adapter.cancelPending();
+    cancelPending();
     if (running || workingWithDropbox) changedDuringRun = true;
     localPending = true;
     notify();
@@ -676,15 +709,15 @@ export function syncController(
     void execute('nett tilbake');
   }
   function offline() {
-    adapter.cancelPending();
+    cancelPending();
     notify();
   }
   /** Another tab or worker changed the saved Dropbox connection. */
   saved.changed(name => {
     if (name === 'auth') {
-      epoch++;
+      invalidate();
       waiting = false;
-      adapter.cancelPending();
+      cancelPending();
       requestedManual = false;
       clearFailure();
       void refresh();
@@ -694,8 +727,8 @@ export function syncController(
     if (event.data === 'session-started') {
       // A song opened in another tab stops the run here at once, as one opened in this tab does (#269).
       if (running && activeManual && activeEpoch === epoch) requestedManual = true;
-      epoch++;
-      adapter.cancelPending();
+      invalidate();
+      cancelPending();
     }
     void refresh();
     if (event.data === 'session-ended' && requestedManual) void execute('sang lukket i annen fane');
@@ -760,8 +793,8 @@ export function syncController(
   function begin(songId: string, edited = false) {
     if (running && activeManual && activeEpoch === epoch) requestedManual = true;
     paused = true;
-    epoch++;
-    adapter.cancelPending();
+    invalidate();
+    cancelPending();
     notify();
     if (!navigator.locks) return Promise.resolve();
     opening = opening
@@ -779,7 +812,7 @@ export function syncController(
     await opening;
     if (navigator.locks) await syncStore.session(owner, null);
     paused = false;
-    epoch++;
+    invalidate();
     immediate = edited;
     notify();
     channel.postMessage('session-ended');
@@ -790,7 +823,7 @@ export function syncController(
   }
   /** Disconnecting never shows a message; the saved connection is always removed locally. */
   async function disconnect() {
-    epoch++;
+    invalidate();
     waiting = false;
     requestedManual = false;
     clearFailure();
@@ -835,9 +868,12 @@ export function syncController(
     visible: () => {
       if (waiting) void execute('app synlig');
     },
+    /** The user has begun an import: the sync waits until `resume`. */
+    busyChanged: thread.busyChanged,
     /** `trigger`: what the user finished, for the timing log. */
     resume: (trigger = 'navigering') => {
-      if (localPending || requestedManual || immediate) void execute(trigger);
+      thread.busyChanged();
+      if (localPending || requestedManual || immediate || running) void execute(trigger);
     },
     manual,
     disconnect,

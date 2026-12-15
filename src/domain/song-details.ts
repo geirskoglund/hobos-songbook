@@ -1,8 +1,24 @@
-import {parseChordPro} from './chordpro.ts';
+import {parseChordPro, type ParsedSong} from './chordpro.ts';
 import {gripKey} from './personal.ts';
 import {maxTempo} from './tempo.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import {importedSong} from './song.ts';
+
+type SongText = Pick<Song, 'id' | 'original' | 'title'>;
+type SongHead = Pick<ParsedSong, 'title' | 'key' | 'time' | 'tempo'>;
+const heads = new Map<string, {original: string; title: string; head: SongHead}>();
+/**
+ * Det listene viser fra sangteksten. Teksten tolkes bare når sangen er ny eller endret: en hel sangsamling
+ * tolket på nytt etter hver synk stanser skjermen på en treg telefon (#282).
+ */
+export function songHead({id, original, title}: SongText): SongHead {
+  const known = heads.get(id);
+  if (known?.original === original && known.title === title) return known.head;
+  const parsed = parseChordPro(original, title),
+    head = {title: parsed.title, key: parsed.key, time: parsed.time, tempo: parsed.tempo};
+  heads.set(id, {original, title, head});
+  return head;
+}
 
 /** Tempo slik det vises på sangraden og i pillen. */
 export function tempoText(tempo: number): string {
@@ -33,10 +49,10 @@ export function personalTempoAllowed(song: number | null, imported: boolean): bo
  * grepstoneart, alternativ stemming, takt og tempo. Capo 0, standard stemming og manglende tempo vises ikke.
  */
 export function songDetails(
-  song: Pick<Song, 'original' | 'title' | 'origin'>,
+  song: Pick<Song, 'id' | 'original' | 'title' | 'origin'>,
   personal: Pick<SongPersonal, 'capo' | 'tuning' | 'tempo'> | undefined,
 ): string[] {
-  const parsed = parseChordPro(song.original, song.title);
+  const parsed = songHead(song);
   const details = parsed.key ? [parsed.key] : [];
   if (personal?.capo) {
     const key = gripKey(parsed.key, personal.capo);
