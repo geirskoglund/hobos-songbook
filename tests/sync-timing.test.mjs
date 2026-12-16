@@ -96,3 +96,15 @@ test('the log keeps the last ten runs across reloads', () =>
     assert.equal(text.match(/ms, 0 kall,/g).length, 10);
     assert.match(text, /automatisk failed/);
   }));
+
+test('a call made in the sync worker is placed by when it ended there, not by when the screen heard of it (#282)', () =>
+  withStorage(values => {
+    let time = 0;
+    const timing = syncTiming(environment('test', 'f'.repeat(40)), () => time);
+    timing.begin(true, 'Synkroniser');
+    time = 500;
+    timing.request({operation: 'files/download', status: 200, durationMs: 100}, 300);
+    timing.end('ok');
+    const [run] = JSON.parse(values.get('hobos-songbook-test:sync-timing-v1'));
+    assert.deepEqual(run.steps, [{at: 200, ms: 100, name: 'files/download', status: 200}]);
+  }));

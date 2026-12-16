@@ -6,6 +6,7 @@ import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/
 import {importedSong} from '../domain/song.ts';
 import {songDownload} from '../domain/download.ts';
 import {downloadFile} from './download.ts';
+import {shortTurns} from './turns.ts';
 import {deleteDialog} from './delete-dialog.ts';
 import {confirmCopy, confirmMove} from './dialog.ts';
 import type {OpenFiles} from './open-files.ts';
@@ -71,7 +72,9 @@ export function startSongLibrary(
   let reading = false;
   let selectedBook: string | null = null,
     ready = false,
-    readGeneration = 0;
+    readGeneration = 0,
+    /** Antall endringer brukeren har gjort i filene, lagret eller slettet. */
+    edits = 0;
   /** En publisert sangbok som er valgt i filteret uten å ligge lokalt. */
   let remoteFilterBook: Songbook | undefined;
   let lastUsedBook: string | null = null;
@@ -120,37 +123,100 @@ export function startSongLibrary(
     options.changed(files);
     draw();
   }
-  function draw() {
+  /** Radene i listen, slik hver av dem sist ble tegnet. */
+  const drawn = new Map<string, {song: Song; shown: string; row: HTMLLIElement; main: HTMLButtonElement}>();
+  /** Raden til sangen. Den tegnes bare på nytt når det den viser, er endret (#282). */
+  function rowOf(song: Song, personal: Parameters<typeof songDetails>[1]) {
+    const details = songDetails(song, personal),
+      statuses = rowStatuses(song, options.published(song.id)),
+      shown = JSON.stringify([song.title, details, statuses]),
+      known = drawn.get(song.id);
+    if (known?.shown === shown) {
+      known.song = song;
+      known.main.disabled = options.importing();
+      return known.row;
+    }
+    const {row, main} = listRow({
+      title: song.title,
+      details,
+      choose: () => options.open(entry.song, listReturn(main.id)),
+      statuses,
+      // #200–#202, #206: en egen sang har radmeny med Last ned, Flytt til sangbok, Kopier til sangbok og
+      // Slett; en importert har Last ned og Kopier til sangbok.
+      menu: (opener: HTMLButtonElement) => openMenu(opener, entry.song),
+    });
+    const entry = {song, shown, row, main};
+    main.id = `song-row-${song.id}`;
+    main.dataset.songId = song.id;
+    main.disabled = options.importing();
+    known?.row.replaceWith(row);
+    drawn.set(song.id, entry);
+    return row;
+  }
+  /** Setter radene inn i listen i rekkefølge; de som alt står riktig, røres ikke. */
+  function place(rows: HTMLLIElement[]) {
+    let next = list.firstElementChild;
+    for (const row of rows)
+      if (row === next) next = next.nextElementSibling;
+      else list.insertBefore(row, next);
+  }
+  /** Sangene i valgt sangbok, i listens rekkefølge. */
+  const listedSongs = (songs: Song[]) =>
+    songs
+      .sort((a, b) => a.title.localeCompare(b.title, 'nb') || a.origin.importedAt.localeCompare(b.origin.importedAt))
+      .filter(song => selectedBook === null || song.songbookId === selectedBook);
+  /** Nummeret på siste tegning; en eldre som ikke er ferdig, gir seg. */
+  let drawing = 0,
+    filled: Promise<void> = Promise.resolve();
+  /**
+   * Viser sangene slik de er nå. Radene som alt er tegnet, og radene til `first`, sangene brukeren nettopp
+   * endret, er på plass med en gang. Resten tegnes noen om gangen, så skjermen svarer også når en synk har
+   * hentet mange sanger (#282).
+   */
+  function draw(first: readonly Song[] = []) {
     const songs = files.songs;
-    list.replaceChildren();
     status.dataset.error = 'false';
     const bookName = filterBooks().find(book => book.id === selectedBook)?.name ?? 'Alle';
     libraryFilter.render();
-    songs.sort(
-      (a, b) => a.title.localeCompare(b.title, 'nb') || a.origin.importedAt.localeCompare(b.origin.importedAt),
-    );
-    const visible = songs.filter(song => selectedBook === null || song.songbookId === selectedBook);
+    const visible = listedSongs(songs),
+      now = new Set(first.map(song => song.id)),
+      rows: HTMLLIElement[] = [];
     for (const song of visible) {
-      const {row, main} = listRow({
-        title: song.title,
-        details: songDetails(song, listPersonal.get(song.id)),
-        choose: () => options.open(song, listReturn(main.id)),
-        statuses: rowStatuses(song, options.published(song.id)),
-        // #200–#202, #206: en egen sang har radmeny med Last ned, Flytt til sangbok, Kopier til sangbok og
-        // Slett; en importert har Last ned og Kopier til sangbok.
-        menu: (opener: HTMLButtonElement) => openMenu(opener, song),
-      });
-      main.id = `song-row-${song.id}`;
-      main.dataset.songId = song.id;
-      main.disabled = options.importing();
-      list.append(row);
+      const known = drawn.get(song.id);
+      if (now.has(song.id)) rows.push(rowOf(song, listPersonal.get(song.id)));
+      else if (known) {
+        known.song = song;
+        rows.push(known.row);
+      }
     }
+    const kept = new Set<Element>(rows);
+    for (const row of [...list.children]) if (!kept.has(row)) row.remove();
+    place(rows);
+    const ids = new Set(songs.map(song => song.id));
+    for (const id of drawn.keys()) if (!ids.has(id)) drawn.delete(id);
     status.textContent = visible.length
       ? ''
       : songs.length
         ? `Ingen sanger i ${bookName}. Velg en annen sangbok, eller bruk Legg til sang for å opprette eller importere en sang.`
         : 'Ingen sanger ennå. Bruk Legg til sang for å opprette eller importere din første sang.';
     status.classList.toggle('empty-library', !visible.length);
+    filled = fill(visible, ++drawing);
+  }
+  async function fill(visible: readonly Song[], turn: number) {
+    const turns = shortTurns(),
+      rows: HTMLLIElement[] = [];
+    for (const song of visible) {
+      rows.push(rowOf(song, listPersonal.get(song.id)));
+      if (!turns.over()) continue;
+      place(rows);
+      await turns.next();
+      if (turn !== drawing) return;
+    }
+    place(rows);
+  }
+  /** Alle radene er tegnet, også når listen tegnes på nytt imens. */
+  async function allDrawn() {
+    for (let seen; seen !== filled;) await (seen = filled);
   }
   function openMenu(opener: HTMLButtonElement, song: Song) {
     const downloadItem = {name: 'Last ned', icon: 'eksporter', run: () => download(song)};
@@ -189,9 +255,10 @@ export function startSongLibrary(
       if (plan.matches.length && !(await confirmMove('same-title', opener))) return;
       const moved = await options.files().edit(song.id, () => storage.moveSong(song.id, target, plan));
       const known = files.songs;
+      edits++;
       files = {...files, songs: [...known.filter(item => item.id !== song.id), moved]};
       options.changed({songs: [moved]});
-      draw();
+      draw([moved]);
       const menu = document
         .getElementById(`song-row-${song.id}`)
         ?.closest('.list-row')
@@ -218,10 +285,11 @@ export function startSongLibrary(
       if (plan.matches.length && !(await confirmCopy(opener))) return;
       const id = crypto.randomUUID();
       const copied = await options.files().edit(id, () => storage.copySong(song.id, id, target, plan));
+      edits++;
       files = {...files, songs: [...files.songs, copied.song]};
       if (copied.personal) listPersonal.set(id, copied.personal);
       options.changed({songs: [copied.song]});
-      draw();
+      draw([copied.song]);
       const menu = document
         .getElementById(`song-row-${song.id}`)
         ?.closest('.list-row')
@@ -263,6 +331,7 @@ export function startSongLibrary(
   /** En fil er slettet. */
   function deleted(field: FileField, id: string) {
     const known = files[field] as {id: string}[];
+    edits++;
     files = {...files, [field]: known.filter(item => item.id !== id)};
     options.changed({});
     draw();
@@ -271,18 +340,23 @@ export function startSongLibrary(
    * Leser biblioteket på nytt, sanger og setlister sammen i én lesing (#180 8). Et eldre svar som kommer
    * etter et nyere, forkastes.
    */
-  async function refresh(): Promise<boolean> {
+  async function read(): Promise<boolean> {
     const generation = ++readGeneration;
     retry.hidden = true;
     reading = true;
     readError = undefined;
     options.changed({});
-    const [read] = await Promise.allSettled([storage.library()]);
-    if (generation !== readGeneration) return false;
+    let result: PromiseSettledResult<LibrarySnapshot>, seen: number;
+    do {
+      // Endrer brukeren noe mens biblioteket leses, kan svaret være eldre enn endringen.
+      seen = edits;
+      [result] = await Promise.allSettled([storage.library()]);
+      if (generation !== readGeneration) return false;
+    } while (seen !== edits);
     reading = false;
     try {
-      if (read.status === 'rejected') throw read.reason;
-      const snapshot = read.value;
+      if (result.status === 'rejected') throw result.reason;
+      const snapshot = result.value;
       const bookId = selectedBook;
       if (
         bookId &&
@@ -304,6 +378,7 @@ export function startSongLibrary(
       ready = false;
       readError = error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.';
       filter.disabled = add.disabled = true;
+      drawing++;
       list.replaceChildren();
       status.classList.remove('empty-library');
       status.textContent = readError;
@@ -311,6 +386,12 @@ export function startSongLibrary(
       options.changed({});
       return false;
     }
+  }
+  /** Leser biblioteket på nytt, og svarer når sanglisten viser det. */
+  async function refresh(): Promise<boolean> {
+    if (!(await read())) return false;
+    await allDrawn();
+    return true;
   }
   const suggested = () => suggestedSongbook(songbooks, lastUsedBook, selectedBook);
   /** Husker sangboken brukeren sist lagret i, og viser den i filteret. */
@@ -329,7 +410,7 @@ export function startSongLibrary(
    */
   async function chooseNew(title: string, opener: HTMLElement, accepted: (id: string) => void) {
     if (options.blocked() || options.importing()) return;
-    if (!(await refresh())) return;
+    if (!(await read())) return;
     chooseBook(title, opener, accepted);
   }
   /**
@@ -349,7 +430,7 @@ export function startSongLibrary(
         useBook(songbookId);
         return saved;
       } catch (cause) {
-        if (!(cause instanceof MissingSongbookError) || !(await refresh())) throw cause;
+        if (!(cause instanceof MissingSongbookError) || !(await read())) throw cause;
         const chosen = await new Promise<string | null>(resolve =>
           chooseBook('Velg sangbok', opener(), resolve, () => resolve(null)),
         );
@@ -365,7 +446,7 @@ export function startSongLibrary(
     selected: () => selectedBook,
     select: selectFilter,
     accept,
-    draw,
+    draw: () => draw(),
     refresh,
     find: (id: string) => files.songs.find(song => song.id === id),
     /** Undertekst på sangraden, som i Sanger; brukes også av setlisten (#119 F08). */
@@ -387,10 +468,11 @@ export function startSongLibrary(
      */
     saved<K extends FileField>(field: K, file: LibraryFiles[K][number], personal?: SongPersonal) {
       const known = files[field] as {id: string}[];
+      edits++;
       files = {...files, [field]: [...known.filter(item => item.id !== file.id), file]};
       if (personal) listPersonal.set(file.id, personal);
       options.changed({[field]: [file]});
-      draw();
+      draw(files.songs.filter(song => song.id === file.id));
     },
     deleted,
     /** Publiseringssiden har lest sangbøkene på nytt. */

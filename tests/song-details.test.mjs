@@ -1,6 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {personalTempoAllowed, rowStatuses, shownTempo, songDetails, tempoText} from '../src/domain/song-details.ts';
+import {
+  personalTempoAllowed,
+  rowStatuses,
+  shownTempo,
+  songDetails,
+  songHead,
+  tempoText,
+} from '../src/domain/song-details.ts';
 
 const own = {kind: 'local', filename: 't.cho', importedAt: '2026-01-01'},
   external = {kind: 'external'};
@@ -72,4 +79,14 @@ test('#196: a published own song or setlist is marked published', () => {
 test('#196: a private own song or setlist, also one read from a file, has no mark', () => {
   assert.deepEqual(rowStatuses({origin: own}, false), []);
   assert.deepEqual(rowStatuses({}, false), []);
+});
+
+test('the head of a song is read once, and again when the song changes (#282)', () => {
+  const song = {id: 'a', title: 'A', original: '{key: D}\n{time: 3/4}\n{tempo: 90}\nOrd'},
+    head = songHead(song);
+  assert.deepEqual(head, {title: 'A', key: 'D', time: '3/4', tempo: 90});
+  assert.equal(songHead({...song}), head);
+  assert.equal(songHead({...song, original: '{key: E}\nOrd'}).key, 'E');
+  assert.equal(songHead({...song, title: 'B'}).title, 'B');
+  assert.equal(songHead({...song, id: 'b'}).key, 'D');
 });

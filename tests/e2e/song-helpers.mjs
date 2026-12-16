@@ -1,4 +1,5 @@
 import {expect} from '@playwright/test';
+import {moveClock} from './sync-thread.mjs';
 export const original =
   '\uFEFF{title: Samme tittel}\r\n{key: D}\r\n{comment: Rolig <b>tekst</b>}\r\n[D]Hei på [A/C#]deg\r\n[Solo] beholdes\r\n{soc}\r\n[G]Syng med\r\n{eoc}\r\n{chorus}\r\n{chorus}\r\n{x_future: behold}\r\n<img src=x onerror="window.injected=true">\r\n';
 async function importSong(page, name = 'sang.CHO', content = original, book) {
@@ -170,12 +171,12 @@ export async function beginCreate(page) {
 }
 /**
  * A job Dropbox does not finish: the app asks about it for about two minutes before it gives up (#263).
- * Moves the clock installed with `page.clock.install()` on until `done` holds.
+ * Moves the clock installed with `page.clock.install()`, and the sync worker's with `workerClock`, on until `done` holds.
  */
 export async function outlastJob(page, done) {
   for (let i = 0; i < 3000; i++) {
     if (await done()) return;
-    await page.clock.runFor(100);
+    await moveClock(page, 100);
   }
   throw Error('The app still waits for the Dropbox job.');
 }

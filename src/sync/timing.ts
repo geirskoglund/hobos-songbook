@@ -66,12 +66,15 @@ export function syncTiming(env: AppEnvironment, now: () => number = () => perfor
         run: {started: new Date().toISOString(), manual, trigger, outcome: 'ok', totalMs: 0, steps: []},
       };
     },
-    /** A Dropbox call; the adapter reports it when the reply has arrived. */
-    request(event: ApiEvent) {
+    /**
+     * A Dropbox call; the adapter reports it when the reply has arrived. `ended`: when that was, for a call
+     * the sync worker made and the screen hears of later (#282).
+     */
+    request(event: ApiEvent, ended = now()) {
       if (!current) return;
       const ms = Math.round(event.durationMs);
       push({
-        at: Math.max(0, Math.round(now() - current.start - ms)),
+        at: Math.max(0, Math.round(Math.min(ended, now()) - current.start - ms)),
         ms,
         name: event.operation,
         status: event.status,

@@ -13,6 +13,7 @@ import {
   beginCreate,
   outlastJob,
 } from './song-helpers.mjs';
+import {workerClock} from './sync-thread.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 const url = '/hobos-songbook/test/';
 test.beforeEach(async ({request}) => {
@@ -2689,6 +2690,7 @@ test('#185: a publication Dropbox has not confirmed shows the message in Setlist
 }) => {
   // The clock is moved through about two minutes of questions about the job, more than once (#263).
   test.setTimeout(180_000);
+  await workerClock(context);
   const mock = await publishedSetlist(page, context);
   await page.clock.install();
   const shared = '/Songbooks/Standard/Shared/Øving.setlist';

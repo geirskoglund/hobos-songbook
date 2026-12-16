@@ -12,6 +12,7 @@ import {
   beginImport,
   outlastJob,
 } from './song-helpers.mjs';
+import {moveClock, workerClock} from './sync-thread.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 const url = '/hobos-songbook/test/';
 async function syncPage(page) {
@@ -576,6 +577,7 @@ test('#171 18 / #265: a device waits for a stalled device’s lock without a dia
   context,
 }) => {
   const mock = await dropboxMock(context);
+  await workerClock(context);
   await page.clock.install();
   await page.goto(url);
   await importAndOpenSong(page, 'en.cho', '{t: Første}\nOrd');
@@ -598,12 +600,12 @@ test('#171 18 / #265: a device waits for a stalled device’s lock without a dia
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
-  await page.clock.fastForward(2 * 60_000);
+  await moveClock(page, 2 * 60_000, 'fastForward');
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   expect(lock().owner).toBe('00000000-0000-4000-8000-0000000000aa');
   expect(Object.keys(library().songs)).toHaveLength(1);
   // #265: after 3 minutes the device looks again by itself, takes over and finishes, without a dialog.
-  await page.clock.fastForward(60_000);
+  await moveClock(page, 60_000, 'fastForward');
   await expect.poll(() => Object.keys(library().songs).length).toBe(2);
   await expect.poll(() => lock().owner).toBe(null);
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
@@ -625,6 +627,7 @@ test('#171 18/23 / #265: Synkroniser waits for another device’s unfinished fir
   context,
 }) => {
   const mock = await dropboxMock(context);
+  await workerClock(context);
   await page.clock.install();
   await page.goto(url);
   await importAndOpenSong(page, 'en.cho', '{t: Første}\nOrd');
@@ -641,13 +644,13 @@ test('#171 18/23 / #265: Synkroniser waits for another device’s unfinished fir
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('#sync-status')).not.toContainText('Feilkode');
-  await page.clock.fastForward(2 * 60_000);
+  await moveClock(page, 2 * 60_000, 'fastForward');
   await page.locator('#dropbox-sync').click();
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(claims()).toEqual([id]);
   // #265: after 3 minutes Synkroniser places the song where the claim says and finishes, without a dialog.
-  await page.clock.fastForward(60_000);
+  await moveClock(page, 60_000, 'fastForward');
   await page.locator('#dropbox-sync').click();
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   await expect(page.locator('#sync-status')).toContainText('Sist synkronisert:');
@@ -666,6 +669,7 @@ test('#171 18/23 / #265: Synkroniser waits for another device’s unfinished fir
 const waitingText = 'Synkroniserer… Venter på Dropbox';
 async function waitingForDropbox(page, context) {
   const mock = await dropboxMock(context);
+  await workerClock(context);
   await page.clock.install();
   await page.goto(url);
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
@@ -702,11 +706,11 @@ test('#264: a device that waits for a job at Dropbox shows «Synkroniserer… Ve
   await expect(button).toHaveAttribute('data-syncing', '');
   // Nothing is asked of Dropbox until about a minute has passed.
   let calls = mock.calls.length;
-  await page.clock.runFor(50_000);
+  await moveClock(page, 50_000);
   expect(mock.calls.length).toBe(calls);
   await expect(status).toHaveText(waitingText);
   // Still not finished at Dropbox: the device asks again after about a minute and goes on waiting.
-  await page.clock.runFor(15_000);
+  await moveClock(page, 15_000);
   await expect.poll(() => mock.calls.length).toBeGreaterThan(calls);
   await outlastJob(
     page,
@@ -725,7 +729,7 @@ test('#264: a device that waits for a job at Dropbox shows «Synkroniserer… Ve
   expect(lock().owner).toBe(null);
   // No other run is started by a timer.
   calls = mock.calls.length;
-  await page.clock.runFor(5 * 60_000);
+  await moveClock(page, 5 * 60_000);
   expect(mock.calls.length).toBe(calls);
   await expect(status).toHaveText(before);
 });
@@ -757,7 +761,7 @@ test('#264: without network the waiting status stays until the network is back a
   const status = page.locator('#sync-status');
   await context.setOffline(true);
   finishJobs(mock);
-  await page.clock.runFor(3 * 60_000);
+  await moveClock(page, 3 * 60_000);
   await expect(status).toHaveText(waitingText);
   expect(Object.keys(library().songs)).toHaveLength(0);
   await context.setOffline(false);

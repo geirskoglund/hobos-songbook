@@ -1,5 +1,6 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {test, expect} from './fixtures.mjs';
+import {workerClock} from './sync-thread.mjs';
 import {dropboxMock, savedValue, saveValue} from './dropbox-mock.mjs';
 import {goSongs, importAndOpenSong, openMenu, outlastJob, savedSongs, importListChecked} from './song-helpers.mjs';
 import {jobDelays} from '../../src/sync/job-wait.ts';
@@ -451,6 +452,7 @@ test('F61/AK39-03: a publication still in progress keeps the job, and ordinary s
 }) => {
   // The clock is moved through about two minutes of questions about the job, more than once (#263).
   test.setTimeout(180_000);
+  await workerClock(context);
   const mock = await seed(page, context);
   await page.clock.install();
   await go(page, 'Publisering');

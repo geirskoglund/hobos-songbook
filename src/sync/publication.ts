@@ -1,4 +1,4 @@
-import {parseChordPro} from '../domain/chordpro.ts';
+import {songHead} from '../domain/song-details.ts';
 import type {Song} from '../core/song.ts';
 import type {SyncSnapshot} from './store.ts';
 import {DeferredSync, failureCodes, failureInfo, PublicationInProgress} from '../core/failure.ts';
@@ -91,7 +91,7 @@ export function publicationView(source: SyncSnapshot, identities = syncIdentitie
       stored && stored.rev === entry?.rev && !localEdit
         ? stored
         : local
-          ? parseChordPro(local.original, local.title)
+          ? songHead({...local, id: songId(id)})
           : {title: filename.replace(/\.cho$/i, ''), key: null, time: null};
     return {
       id: songId(id),

@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
+import {inSyncWorker, syncWorker} from './sync-thread.mjs';
 import {openMenu, importListChecked} from './song-helpers.mjs';
 
 // #269: den lokale lagringen åpnes én gang per synkkjøring, og synken kontrollerer én gang før hvert steg
@@ -15,7 +16,7 @@ test.beforeEach(async ({request}) => {
 /** Teller åpninger av den lokale lagringen og kontroller: lesingene av journalen som avgjør om synken kan fortsette. */
 function counting() {
   const counts = {opens: 0, checks: 0};
-  window.syncCounts = counts;
+  globalThis.syncCounts = counts;
   const open = indexedDB.open.bind(indexedDB);
   indexedDB.open = (...args) => {
     const request = open(...args);
@@ -79,6 +80,7 @@ test('#269: synk av 51 sanger åpner den lokale lagringen én gang og kontroller
 }) => {
   const mock = await dropboxMock(context);
   await page.addInitScript(counting);
+  await inSyncWorker(context, counting);
   await page.goto(url);
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
   await openMenu(page);
@@ -87,7 +89,9 @@ test('#269: synk av 51 sanger åpner den lokale lagringen én gang og kontroller
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   // Sangene legges inn uten melding til appen, så bare Synkroniser starter synken.
   await seed(page, 51);
-  await page.evaluate(() => Object.assign(window.syncCounts, {opens: 0, checks: 0}));
+  const threads = [page, syncWorker(page)];
+  for (const thread of threads)
+    await thread.evaluate(() => Object.assign(globalThis.syncCounts, {opens: 0, checks: 0}));
   const start = mock.calls.length;
   await page.locator('#dropbox-sync').click();
   await expect(page.locator('#dropbox-sync')).not.toHaveAttribute('data-syncing', {timeout: slow});
@@ -95,7 +99,9 @@ test('#269: synk av 51 sanger åpner den lokale lagringen én gang og kontroller
   await expect
     .poll(() => Object.keys(JSON.parse(mock.find('/.app/library.json')?.text ?? '{"songs":{}}').songs).length)
     .toBe(51);
-  const counts = await page.evaluate(() => ({...window.syncCounts})),
+  const [screen, worker] = await Promise.all(
+      threads.map(thread => thread.evaluate(() => ({...globalThis.syncCounts}))),
+    ),
     calls = mock.calls.slice(start),
     // The steps that change Dropbox: an upload session's content goes with its start, in one step.
     changing = calls.filter(
@@ -104,13 +110,18 @@ test('#269: synk av 51 sanger åpner den lokale lagringen én gang og kontroller
           call.endpoint.includes(part),
         ) && !call.endpoint.endsWith('/append_batch'),
     );
-  const measured = {...counts, calls: calls.length, changing: changing.length};
+  const measured = {screen, worker, calls: calls.length, changing: changing.length};
   test.info().annotations.push({type: 'måling', description: JSON.stringify(measured)});
   console.log('#269 måling', JSON.stringify(measured));
-  expect(counts.opens).toBe(1);
-  // One control when the run starts and one before each step that changes Dropbox. The app reads the sync
-  // status four times besides: before the run, after it, and twice to see whether a conflict waits.
-  expect(counts.checks).toBeLessThanOrEqual(changing.length + 1 + 4);
+  // The screen and the worker the sync runs in (#282) each open the storage once.
+  expect(screen.opens).toBe(1);
+  expect(worker.opens).toBe(1);
+  // One control when the run starts and one before each step that changes Dropbox.
+  expect(worker.checks).toBeGreaterThan(0);
+  expect(worker.checks).toBeLessThanOrEqual(changing.length + 1);
+  // The screen reads the sync status four times: before the run, after it, and twice to see whether a
+  // conflict waits.
+  expect(screen.checks).toBeLessThanOrEqual(4);
 });
 
 test('#269: en sang som åpnes i en annen fane, stopper synken straks, også mens den henter sanger', async ({

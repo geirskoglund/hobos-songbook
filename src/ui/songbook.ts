@@ -174,6 +174,7 @@ export function startSongbook(saved: SavedConnection) {
   const importer = startSongImport(storage, library, {
     create: id => void songPage.create(id),
     imported: () => navigate('library'),
+    started: () => cloud.busyChanged(),
     resume: () => cloud.resume('import'),
   });
   byId('header-actions').append(library.filterButton, setlists.filterButton, setlists.modeButton, songPage.editButton);

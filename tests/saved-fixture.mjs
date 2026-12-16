@@ -14,6 +14,11 @@ export function storageSaved(environment) {
       if (value === null) globalThis.localStorage.removeItem(key(name));
       else globalThis.localStorage.setItem(key(name), value);
     },
+    async replace(name, expected, value) {
+      if (get(name) !== expected) return false;
+      globalThis.localStorage.setItem(key(name), value);
+      return true;
+    },
     changed() {},
   };
 }
