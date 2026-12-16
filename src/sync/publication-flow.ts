@@ -347,8 +347,9 @@ export async function withSharedFolder(
       );
     }
     const target = {id: shared.id, path: shared.path};
+    // Creating the link changes something in Dropbox, so the control comes right before it, as in a sync (#269).
     const verifyTarget = async () => {
-      await s.check();
+      await s.control();
       const actual = await s.rawFiles.locateFolder(target.id);
       await s.check();
       if (actual?.id !== target.id || pathKey(actual.path) !== pathKey(target.path)) {

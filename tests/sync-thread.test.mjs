@@ -74,7 +74,7 @@ const hooks = (log, busy = () => false) => ({
   saved: async name => void log.push(['saved', name]),
   busy,
 });
-const request = {accountId: 'a', manual: true, first: true};
+const request = {operation: 'sync', accountId: 'a', manual: true, first: true};
 
 test('a run is sent with what the screen knows, and its answers reach the caller', async () => {
   const log = [],
@@ -133,6 +133,35 @@ test('a worker that fails ends the run with a failure, and the next run gets a n
   assert.equal(workers[0].ended, true);
   const next = thread.run(request, callbacks);
   assert.equal(workers.length, 2);
-  workers[1].answer({type: 'ended', run: 2, received: false, idle: false, state: {accountId: 'a'}});
+  workers[1].answer({type: 'ended', run: 2, received: false, idle: false, result: {accountId: 'a'}});
   assert.deepEqual(await next, {accountId: 'a'});
+});
+
+test('#283: publishing and sharing get their result, and the screen hears that Dropbox took away the access', async () => {
+  const {workers, open} = standIn(),
+    thread = engineThread(hooks([]), open),
+    lost = [],
+    callbacks = {valid: () => true, lost: failure => lost.push(failure)};
+  const choices = [{id: 'one', published: true}],
+    publish = {operation: 'publish', accountId: 'a', first: true, choices, canRetry: true},
+    publishing = thread.run(publish, callbacks),
+    result = {view: {songs: [], setlists: [], books: []}, completed: ['one'], moved: ['one']};
+  assert.deepEqual(workers[0].sent[0], {type: 'run', run: 1, ...publish, stopped: false, busy: false});
+  workers[0].answer({type: 'changed', run: 1});
+  workers[0].answer({type: 'ended', run: 1, received: true, idle: false, result});
+  assert.deepEqual(await publishing, result);
+  assert.deepEqual(lost, []);
+  const failure = {
+      ...sentError(new SyncFailure({code: 'SYNC-004', stage: 'dropbox.token', signal: 'reconnect'}, 'Avvist')),
+      id: 1,
+    },
+    sharing = thread.run({operation: 'share', accountId: 'a', first: true, bookId: 'standard'}, callbacks);
+  workers[0].answer({type: 'ended', run: 2, received: false, idle: false, error: failure, lost: failure});
+  const thrown = await sharing.then(
+    () => null,
+    error => error,
+  );
+  assert.equal(thrown.info.signal, 'reconnect');
+  assert.equal(lost.length, 1);
+  assert.equal(lost[0], thrown);
 });

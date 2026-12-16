@@ -1,8 +1,8 @@
 import {dropboxAdapter, type SharingConsent} from '../adapters/dropbox.ts';
 import type {SavedConnection} from '../adapters/dropbox-saved.ts';
 import type {songStorage} from '../storage/songs.ts';
-import {syncEngine, PausedSync} from './engine.ts';
-import {engineThread} from './engine-thread.ts';
+import {PausedSync} from './session.ts';
+import {engineThread, type EngineRequest, type EngineResults, type EngineWork} from './engine-thread.ts';
 import {syncStorage} from './store.ts';
 import type {ApiEvent} from '../core/sync-model.ts';
 import {offeredConflict, type Conflict, type Resolution, type SyncState} from './state.ts';
@@ -77,12 +77,23 @@ export function syncController(
       if (events.length > 30) events.shift();
     }
   }
-  /** The worker the engine of an ordinary sync runs in (#282). */
+  /** The worker the sync engine runs in (#282, #283). */
   const thread = engineThread({
     request: (event, ended) => requested(event, ended - performance.timeOrigin),
     saved: name => saved.told(name),
     busy: hooks.busy,
   });
+  async function inThread<Request extends EngineRequest>(
+    request: Request,
+    callbacks: Parameters<typeof thread.run>[1],
+  ): Promise<EngineResults[Request['operation']]> {
+    try {
+      return await thread.run(request, callbacks);
+    } finally {
+      // What the worker saved of the connection is known here before the outcome is handled.
+      await Promise.allSettled([saved.read('auth'), saved.read('rate')]);
+    }
+  }
   /** Stops the run under way for good: a song is opened, or the connection has changed. */
   function invalidate() {
     epoch++;
@@ -326,8 +337,8 @@ export function syncController(
           let idle = false;
           timing.phase('synk');
           try {
-            state = await thread.run(
-              {accountId: user.id, manual: wasManual, resolution, first: attempt === 0},
+            state = await inThread(
+              {operation: 'sync', accountId: user.id, manual: wasManual, resolution, first: attempt === 0},
               {
                 valid: () => ticket === epoch && !paused && account()?.id === user.id,
                 changed: notify,
@@ -352,8 +363,6 @@ export function syncController(
                 cause,
               );
           } finally {
-            // What the worker saved of the connection is known here before the outcome is handled.
-            await Promise.allSettled([saved.read('auth'), saved.read('rate')]);
             timing.phase('synk');
           }
         }
@@ -480,7 +489,10 @@ export function syncController(
     await execute(trigger, true);
   }
   async function withDropbox<T>(
-    work: (engine: ReturnType<typeof syncEngine>, canRetry: boolean) => Promise<T>,
+    work: (
+      engine: <Work extends EngineWork>(work: Work) => Promise<EngineResults[Work['operation']]>,
+      canRetry: boolean,
+    ) => Promise<T>,
     publication = false,
   ) {
     const user = account(),
@@ -512,8 +524,19 @@ export function syncController(
         try {
           for (let attempt = 0; ; attempt++) {
             try {
-              const engine = syncEngine(syncStore, adapter.files, user.id, {valid, changed: () => {}});
-              const result = await work(engine, attempt < 2);
+              const result = await work(
+                <Work extends EngineWork>(work: Work) =>
+                  inThread(
+                    {...work, accountId: user.id, first: attempt === 0},
+                    {
+                      valid,
+                      lost: failure => {
+                        lost = failure as SyncFailure;
+                      },
+                    },
+                  ) as Promise<EngineResults[Work['operation']]>,
+                attempt < 2,
+              );
               if (!valid()) throw new PausedSync();
               return result;
             } catch (error) {
@@ -545,15 +568,14 @@ export function syncController(
   }
   async function readPublication() {
     try {
-      return {view: await withDropbox(engine => engine.refreshPublication(), true)};
+      return {view: await withDropbox(engine => engine({operation: 'publication'}), true)};
     } catch (error) {
       return {view: await cachedPublication(), message: publicationError(error)};
     }
   }
   async function publish(choices: PublicationChoice[]): Promise<PublicationResult> {
-    const moved = new Set<string>();
     try {
-      const result = await withDropbox((engine, canRetry) => engine.executePublication(choices, canRetry, moved), true);
+      const result = await withDropbox((engine, canRetry) => engine({operation: 'publish', choices, canRetry}), true);
       channel.postMessage('changed');
       return result;
     } catch (error) {
@@ -573,7 +595,7 @@ export function syncController(
       await adapter.connect(bookId);
       return undefined;
     }
-    return withDropbox(engine => engine.withSharedFolder(bookId, adapter.sharedLink));
+    return withDropbox(engine => engine({operation: 'share', bookId}));
   }
   // Imports are stored with cloud book IDs; the app shows and chooses local ones.
   const localBook = (id: string) =>
