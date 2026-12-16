@@ -1,21 +1,35 @@
 import type {SavedName} from '../adapters/dropbox-saved.ts';
 import type {ApiEvent} from '../core/sync-model.ts';
+import type {PublicationChoice, PublicationResult, PublicationView} from './model.ts';
 import type {Resolution, SyncState} from './state.ts';
 import {receivedError, type SentError} from './thread-errors.ts';
 
 /**
- * Den vanlige synken kjører synkmotoren i en egen arbeidstråd, så den ikke kan stoppe skjermen (#282).
+ * Synkmotoren kjører i en egen arbeidstråd, så den ikke kan stoppe skjermen: vanlig synk (#282),
+ * publisering og deling (#283).
  * Skjermen eier køen mellom fanene, statusen, feilmeldingene, konfliktvalgene og tidsloggen;
  * arbeidstråden (engine-worker.ts) eier kjøringen av motoren, med sin egen forbindelse til Dropbox og
  * til den lokale lagringen.
  */
-export interface EngineRequest {
-  accountId: string;
-  manual: boolean;
-  resolution?: Resolution;
-  /** Første forsøk i synkkjøringen; de neste deler ventetiden mot Dropbox med det. */
-  first: boolean;
+export type EngineWork =
+  | {operation: 'sync'; manual: boolean; resolution?: Resolution}
+  /** Visningen av hva som kan publiseres. */
+  | {operation: 'publication'}
+  /** `canRetry`: et nytt forsøk følger hvis Dropbox-versjonen er endret. */
+  | {operation: 'publish'; choices: PublicationChoice[]; canRetry: boolean}
+  /** Delingslenken til sangboken. */
+  | {operation: 'share'; bookId: string};
+export interface EngineResults {
+  sync: SyncState;
+  publication: PublicationView;
+  publish: PublicationResult;
+  share: string;
 }
+export type EngineRequest = EngineWork & {
+  accountId: string;
+  /** Første forsøk; de neste deler ventetiden mot Dropbox med det. */
+  first: boolean;
+};
 export type ToEngine =
   | ({type: 'run'; run: number; stopped: boolean; busy: boolean} & EngineRequest)
   /** Kjøringen skal ikke fortsette: en sang er åpnet, eller tilkoblingen er endret. */
@@ -43,8 +57,10 @@ export type FromEngine =
       received: boolean;
       /** Det var ingen lokale endringer å sende. */
       idle: boolean;
-      state?: SyncState;
+      result?: EngineResults[keyof EngineResults];
       error?: NumberedError;
+      /** Dropbox har avvist den lagrede tilgangen underveis. */
+      lost?: NumberedError;
     };
 type EngineWorker = Pick<Worker, 'postMessage' | 'terminate'> & {
   onmessage: ((event: MessageEvent) => void) | null;
@@ -53,10 +69,11 @@ type EngineWorker = Pick<Worker, 'postMessage' | 'terminate'> & {
 };
 interface RunHooks {
   valid(): boolean;
-  changed(): void;
-  failed(error: unknown): void;
-  idle(): void;
-  received(): void;
+  changed?(): void;
+  failed?(error: unknown): void;
+  idle?(): void;
+  received?(): void;
+  lost?(failure: unknown): void;
 }
 
 export function engineThread(
@@ -90,7 +107,10 @@ export function engineThread(
       current?.lost(new Error('Arbeidstråden for synk stoppet.'));
     };
   }
-  async function run(request: EngineRequest, callbacks: RunHooks): Promise<SyncState> {
+  async function run<Request extends EngineRequest>(
+    request: Request,
+    callbacks: RunHooks,
+  ): Promise<EngineResults[Request['operation']]> {
     start();
     const run = ++runs,
       errors = new Map<number, unknown>();
@@ -99,18 +119,19 @@ export function engineThread(
       return errors.get(sent.id);
     };
     try {
-      return await new Promise<SyncState>((resolve, reject) => {
+      return await new Promise<EngineResults[Request['operation']]>((resolve, reject) => {
         current = {
           run,
           lost: reject,
           hear(message) {
-            if (message.type === 'changed') callbacks.changed();
-            else if (message.type === 'failed') callbacks.failed(received(message.error));
+            if (message.type === 'changed') callbacks.changed?.();
+            else if (message.type === 'failed') callbacks.failed?.(received(message.error));
             else if (message.type === 'ended') {
-              if (message.received) callbacks.received();
-              if (message.idle) callbacks.idle();
+              if (message.received) callbacks.received?.();
+              if (message.idle) callbacks.idle?.();
+              if (message.lost) callbacks.lost?.(received(message.lost));
               if (message.error) reject(received(message.error));
-              else resolve(message.state!);
+              else resolve(message.result as EngineResults[Request['operation']]);
             }
           },
         };

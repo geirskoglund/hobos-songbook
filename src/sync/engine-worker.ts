@@ -7,7 +7,8 @@ import type {EngineRequest, FromEngine, NumberedError, ToEngine} from './engine-
 import {syncStorage} from './store.ts';
 import {sentError} from './thread-errors.ts';
 
-/** Arbeidstråden den vanlige synken kjører i (#282). Skjermens side er engine-thread.ts. */
+/** Arbeidstråden synkmotoren kjører i (#282, #283). Skjermens side er engine-thread.ts. */
+type Adapter = ReturnType<typeof dropboxAdapter>;
 const env = __APP_ENV__,
   post = (message: FromEngine) => postMessage(message);
 const storage = songStorage(env.namespace),
@@ -16,7 +17,11 @@ let accountId: string | undefined,
   /** Skjermen har stoppet kjøringen. */
   stopped = false,
   /** En import pågår. */
-  busy = false;
+  busy = false,
+  /** Dropbox har avvist den lagrede tilgangen i denne kjøringen. */
+  lost: unknown,
+  /** Det publiseringen har flyttet, også i tidligere forsøk. */
+  moved = new Set<string>();
 let cancelPending = () => {};
 const connection = openSavedConnection(env.namespace, name => post({type: 'saved', name})).then(saved => {
   const adapter = dropboxAdapter(
@@ -29,13 +34,29 @@ const connection = openSavedConnection(env.namespace, name => post({type: 'saved
       if (!valid()) throw new PausedSync();
     },
     event => post({type: 'request', event, ended: performance.timeOrigin + performance.now()}),
+    failure => {
+      lost = failure;
+    },
   );
   const valid = () => !stopped && !busy && accountId !== undefined && adapter.account()?.id === accountId;
   cancelPending = adapter.cancelPending;
   return {saved, adapter, valid};
 });
 
-async function execute(run: number, {manual, resolution, first}: EngineRequest) {
+async function perform(engine: ReturnType<typeof syncEngine>, request: EngineRequest, adapter: Adapter) {
+  switch (request.operation) {
+    case 'sync':
+      return engine.run(request.manual, request.resolution);
+    case 'publication':
+      return engine.refreshPublication();
+    case 'publish':
+      return engine.executePublication(request.choices, request.canRetry, moved);
+    case 'share':
+      return engine.withSharedFolder(request.bookId, adapter.sharedLink);
+  }
+}
+
+async function execute(run: number, request: EngineRequest) {
   const received = store.received(),
     ids = new Map<unknown, number>();
   const numbered = (error: unknown): NumberedError => {
@@ -43,28 +64,39 @@ async function execute(run: number, {manual, resolution, first}: EngineRequest) 
     return {...sentError(error), id: ids.get(error)!};
   };
   let idle = false,
-    outcome: Pick<Extract<FromEngine, {type: 'ended'}>, 'state' | 'error'>;
+    outcome: Pick<Extract<FromEngine, {type: 'ended'}>, 'result' | 'error'>;
+  lost = undefined;
   try {
     const {saved, adapter, valid} = await connection;
     // Det skjermen eller en annen fane sist lagret, før meldingen om det er kommet hit.
     await saved.read('auth');
     await saved.read('rate');
-    if (first) adapter.beginRun();
-    const state = await storage.hold(() =>
-      syncEngine(store, adapter.files, accountId!, {
-        valid,
-        changed: () => post({type: 'changed', run}),
-        failed: error => post({type: 'failed', run, error: numbered(error)}),
-        idle: () => {
-          idle = true;
-        },
-      }).run(manual, resolution),
-    );
-    outcome = {state};
+    if (request.first) {
+      adapter.beginRun();
+      moved = new Set();
+    }
+    const engine = syncEngine(store, adapter.files, accountId!, {
+      valid,
+      changed: () => post({type: 'changed', run}),
+      failed: error => post({type: 'failed', run, error: numbered(error)}),
+      idle: () => {
+        idle = true;
+      },
+    });
+    outcome = {result: await storage.hold(() => perform(engine, request, adapter))};
   } catch (error) {
     outcome = {error: numbered(error)};
   }
-  post({type: 'ended', run, received: store.received() !== received, idle, ...outcome});
+  // Skjermen leser tilkoblingen når kjøringen er over: fjerningen av den er lagret først.
+  if (lost) await connection.then(({saved}) => saved.read('auth')).catch(() => {});
+  post({
+    type: 'ended',
+    run,
+    received: store.received() !== received,
+    idle,
+    ...outcome,
+    ...(lost ? {lost: numbered(lost)} : {}),
+  });
 }
 
 addEventListener('message', (event: MessageEvent<ToEngine>) => {

@@ -386,3 +386,19 @@ test('AK39-05: check the actual Shared path before handing a URL back to the cal
   );
   assert.equal(JSON.parse(f.entries.get('/.app/mutation.json').text).owner, null);
 });
+
+test('#283: a local change during the link lookup stops the sharing before a link is created', async () => {
+  const f = fixture();
+  await f.run();
+  let created = false;
+  await assert.rejects(
+    engine(f).withSharedFolder('standard', async (folder, verifyTarget) => {
+      f.change(() => {});
+      await verifyTarget();
+      created = true;
+      return 'https://www.dropbox.com/scl/fo/example/Shared';
+    }),
+    error => error.reason === 'changed',
+  );
+  assert.equal(created, false);
+});

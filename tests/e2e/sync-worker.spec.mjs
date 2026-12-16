@@ -17,12 +17,9 @@ async function syncPage(page) {
   await importListChecked(page);
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
 }
-const synced = page => expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /, {timeout: 60_000});
-
-test('#282: Synkroniser og den automatiske synken kjører synkmotoren i arbeidstråden', async ({page, context}) => {
-  const mock = await dropboxMock(context);
-  // Kallene til Dropbox fra siden selv; motoren kaller Dropbox fra tråden den kjører i.
-  await page.addInitScript(() => {
+/** Kallene til Dropbox fra siden selv; motoren kaller Dropbox fra tråden den kjører i. */
+const countPageCalls = page =>
+  page.addInitScript(() => {
     const own = window.fetch.bind(window);
     window.pageCalls = [];
     window.fetch = (input, init) => {
@@ -31,6 +28,11 @@ test('#282: Synkroniser og den automatiske synken kjører synkmotoren i arbeidst
       return own(input, init);
     };
   });
+const synced = page => expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /, {timeout: 60_000});
+
+test('#282: Synkroniser og den automatiske synken kjører synkmotoren i arbeidstråden', async ({page, context}) => {
+  const mock = await dropboxMock(context);
+  await countPageCalls(page);
   await page.goto(url);
   const library = () => JSON.parse(mock.find('/.app/library.json')?.text ?? '{"songs":{}}');
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
@@ -48,6 +50,42 @@ test('#282: Synkroniser og den automatiske synken kjører synkmotoren i arbeidst
   // Bare siden leser om importlisten er endret; alt annet er motorens.
   const own = (await page.evaluate(() => window.pageCalls)).filter(path => !path.endsWith('/files/get_metadata'));
   expect(own).toEqual([]);
+});
+
+test('#283: publisering, visningen av hva som kan publiseres, og Kopier delingslenke kjører i arbeidstråden', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context, {sharing: true});
+  await countPageCalls(page);
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  await importAndOpenSong(page, 'en.cho', '{t: Første}\nOrd');
+  await syncPage(page);
+  await page.locator('#dropbox-sync').click();
+  await synced(page);
+  await page.evaluate(() => (window.pageCalls.length = 0));
+  const pageCalls = () => page.evaluate(() => window.pageCalls);
+  // Visningen av hva som kan publiseres.
+  const before = mock.calls.length;
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Publisering', exact: true}).click();
+  await page.getByRole('button', {name: 'Velg alle', exact: true}).click();
+  expect(mock.calls.length).toBeGreaterThan(before);
+  expect(await pageCalls()).toEqual([]);
+  // Publisering.
+  await page.getByRole('button', {name: 'Utfør', exact: true}).click();
+  await expect(page.locator('.publication-actions p')).toHaveText('1 fil ble publisert');
+  expect(mock.find('/Songbooks/Standard/Shared/en.cho')).toBeTruthy();
+  expect(await pageCalls()).toEqual([]);
+  // Kopier delingslenke.
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Sangbøker', exact: true}).click();
+  await page.getByRole('button', {name: 'Handlinger for Standard', exact: true}).click();
+  await page.getByRole('menuitem', {name: 'Kopier delingslenke', exact: true}).click();
+  await expect.poll(() => mock.links.size).toBe(1);
+  await expect(page.locator('#songbooks-status')).not.toHaveText('Henter delingslenke fra Dropbox…');
+  expect(await pageCalls()).toEqual([]);
 });
 
 test('#282: en synk som står fast, låser ikke appen', async ({page, context}) => {
