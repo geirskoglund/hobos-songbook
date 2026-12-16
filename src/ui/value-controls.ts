@@ -205,6 +205,7 @@ export function numericValue(options: {
     }
   });
   element.append(less, number, more);
+  preventTapZoom(element, number);
   show();
   return {
     element,
@@ -220,6 +221,49 @@ export function numericValue(options: {
 
 /** Samme varighet som de andre lange trykkene i appen. */
 const holdTime = 450;
+
+/** Så langt kan fingeren gli, i piksler, og fortsatt regnes som et trykk, omtrent som i nettleserne. */
+const tapSlop = 15;
+
+/**
+ * Raske trykk skal ikke zoome (#286); noen mobilnettlesere zoomer ved dobbelttrykk tross touch-action.
+ * Å stoppe standardhandlingen hindrer også nettleserens klikk, så knappen klikkes herfra. Lange trykk,
+ * drag og flere fingre er ikke dobbelttrykk og overlates til nettleseren.
+ */
+function preventTapZoom(element: HTMLElement, focus: HTMLElement) {
+  let tap: {x: number; y: number; time: number} | undefined;
+  element.addEventListener(
+    'touchstart',
+    event => {
+      const [touch] = event.touches;
+      tap = event.touches.length === 1 ? {x: touch.clientX, y: touch.clientY, time: event.timeStamp} : undefined;
+    },
+    {passive: true},
+  );
+  element.addEventListener('touchcancel', () => {
+    tap = undefined;
+  });
+  element.addEventListener(
+    'touchend',
+    event => {
+      const started = tap,
+        [touch] = event.changedTouches;
+      tap = undefined;
+      if (
+        !started ||
+        !event.cancelable ||
+        event.timeStamp - started.time >= holdTime ||
+        Math.hypot(touch.clientX - started.x, touch.clientY - started.y) > tapSlop
+      )
+        return;
+      event.preventDefault();
+      // Nettleseren flytter ikke lenger fokus hit; piltastene skal virke etter et trykk.
+      if (!element.contains(document.activeElement)) focus.focus({preventScroll: true});
+      (event.target as Element).closest('button')?.click();
+    },
+    {passive: false},
+  );
+}
 
 /** Kaller `run` når et trykk med finger eller venstre museknapp holdes i `holdTime`. */
 function onHold(target: HTMLElement, run: () => void, down?: () => void) {

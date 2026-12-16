@@ -952,6 +952,7 @@ body:has(#update-notice:not([hidden])) {
   align-items: center;
   justify-content: center;
   text-align: center;
+  touch-action: manipulation;
 }
 .numeric-value button {
   min-height: 44px;
