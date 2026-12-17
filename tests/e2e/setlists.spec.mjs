@@ -602,6 +602,20 @@ test('deleting under a book filter focuses the next visible row', async ({page})
   }
 });
 
+test('#295: two quick presses on Ny setliste open one songbook choice', async ({page}) => {
+  await seedLists(page, [{id: 'band', name: 'Band'}], []);
+  await goSetlists(page);
+  await page.locator('#add-setlist').evaluate(add => {
+    add.click();
+    add.disabled = false;
+    add.click();
+  });
+  const choice = page.getByRole('dialog', {name: 'Opprett i sangbok', exact: true, includeHidden: true});
+  await expect(choice.first()).toBeVisible();
+  await expect(page.locator('#add-setlist')).toBeEnabled();
+  await expect(choice).toHaveCount(1);
+});
+
 test('a read error stays visible when the book filter changes elsewhere', async ({page}) => {
   await seedLists(page, [{id: 'band', name: 'Band'}], [list('a', 'A', 1, 'standard')]);
   await page.evaluate(() => {

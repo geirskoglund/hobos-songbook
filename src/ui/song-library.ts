@@ -91,6 +91,8 @@ export function startSongLibrary(
   let selectedBook: string | null = null,
     ready = false,
     readGeneration = 0,
+    /** Den nyeste lesingen. */
+    latestRead = Promise.resolve(false),
     /** Antall endringer brukeren har gjort i filene, lagret eller slettet. */
     edits = 0;
   /** En publisert sangbok som er valgt i filteret uten å ligge lokalt. */
@@ -359,10 +361,13 @@ export function startSongLibrary(
   }
   /**
    * Leser biblioteket på nytt, sanger og setlister sammen i én lesing (#180 8). Et eldre svar som kommer
-   * etter et nyere, forkastes. Mislykkes lesingen, prøver appen igjen i omtrent ett sekund før den sier fra
-   * på listens plass (#295).
+   * etter et nyere, forkastes, og den som ventet på det, får svaret fra det nyere. Mislykkes lesingen,
+   * prøver appen igjen i omtrent ett sekund før den sier fra på listens plass (#295).
    */
-  async function read(): Promise<boolean> {
+  function read(): Promise<boolean> {
+    return (latestRead = readOnce());
+  }
+  async function readOnce(): Promise<boolean> {
     const generation = ++readGeneration;
     reading = true;
     options.changed({});
@@ -372,12 +377,12 @@ export function startSongLibrary(
       // Endrer brukeren noe mens biblioteket leses, kan svaret være eldre enn endringen.
       seen = edits;
       [result] = await Promise.allSettled([storage.library()]);
-      if (generation !== readGeneration) return false;
+      if (generation !== readGeneration) return latestRead;
       if (result.status === 'fulfilled' ? seen === edits : !pauses.length) break;
       if (result.status === 'fulfilled') continue;
       const pause = pauses.shift();
       await new Promise(resolve => setTimeout(resolve, pause));
-      if (generation !== readGeneration) return false;
+      if (generation !== readGeneration) return latestRead;
     }
     reading = false;
     try {
@@ -391,7 +396,7 @@ export function startSongLibrary(
         !snapshot.songbooks.some(book => book.id === bookId)
       ) {
         const cached = await options.cachedPublication().catch(() => undefined);
-        if (generation !== readGeneration) return false;
+        if (generation !== readGeneration) return latestRead;
         if (bookId === selectedBook) remoteFilterBook = cached?.books.find(book => book.id === bookId);
       }
       ready = true;
@@ -401,7 +406,7 @@ export function startSongLibrary(
       accept(snapshot);
       return true;
     } catch (error) {
-      if (generation !== readGeneration) return false;
+      if (generation !== readGeneration) return latestRead;
       ready = false;
       readError = unreadable(error);
       filter.disabled = add.disabled = true;
@@ -435,7 +440,9 @@ export function startSongLibrary(
    */
   async function chooseNew(title: string, opener: HTMLElement, accepted: (id: string) => void) {
     if (options.blocked() || options.importing()) return;
-    if (!(await read())) return;
+    // Har en nyere lesing tatt over, har brukeren trykket igjen eller gått videre.
+    const asked = read();
+    if (!(await asked) || asked !== latestRead) return;
     chooseBook(title, opener, accepted);
   }
   /**
