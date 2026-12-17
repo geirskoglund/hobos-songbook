@@ -116,7 +116,8 @@ export function startSongbooks(
   }
   function accept(next: LibrarySnapshot) {
     snapshot = next;
-    if (currentPage() === 'songbooks') draw();
+    // En lesefeil fjernes også når en annen side er åpen, så den ikke vises når brukeren kommer hit.
+    if (currentPage() === 'songbooks' || status.classList.contains('empty-library')) draw();
   }
   async function refresh(render = currentPage() === 'songbooks') {
     add.disabled = true;
@@ -125,25 +126,29 @@ export function startSongbooks(
     if (read) status.textContent = '';
     return read;
   }
+  /** Meldingen om delingslenken. Den erstatter ikke årsaken til at biblioteket ikke kan leses. */
+  function notify(text: string) {
+    if (!options.readError()) status.textContent = text;
+  }
   async function copyShare(id: string, authorized = true) {
     if (!authorized) {
-      status.textContent = 'Dropbox ga ikke tilgang til delingslenker. Velg Kopier delingslenke for å prøve igjen.';
+      notify('Dropbox ga ikke tilgang til delingslenker. Velg Kopier delingslenke for å prøve igjen.');
       return;
     }
     const account = options.account();
     if (!account || sharing || !navigator.onLine) return;
     sharing = true;
     const stillHere = () => options.account() === account && currentPage() === 'songbooks';
-    status.textContent = 'Henter delingslenke fra Dropbox…';
+    notify('Henter delingslenke fra Dropbox…');
     try {
       const url = await options.shareBook(id);
       if (!stillHere() || !url) return;
       try {
         await copyText(url, document.getElementById('songbooks')!);
-        status.textContent = 'Delingslenken er kopiert.';
+        notify('Delingslenken er kopiert.');
       } catch {
         if (!stillHere()) return;
-        status.textContent = '';
+        notify('');
         const box = dialogFrame('Delingslenke', 'name-dialog');
         const heading = controlHeading('Kopier delingslenken', 'status-delt');
         const content = document.createElement('div');
@@ -163,14 +168,15 @@ export function startSongbooks(
       }
     } catch (error) {
       if (stillHere())
-        status.textContent =
+        notify(
           error instanceof SyncFailure && /^(dropbox\.sharing-|publication\.shared-folder)/.test(error.info.stage)
             ? error.message
             : navigator.onLine
               ? 'Kunne ikke hente delingslenken fra Dropbox. Prøv igjen.'
-              : 'Uten nett. Delingslenken krever forbindelse til Dropbox.';
+              : 'Uten nett. Delingslenken krever forbindelse til Dropbox.',
+        );
     } finally {
-      if (options.account() !== account) status.textContent = '';
+      if (options.account() !== account) notify('');
       sharing = false;
     }
   }

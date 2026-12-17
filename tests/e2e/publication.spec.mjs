@@ -2,7 +2,15 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import {test, expect} from './fixtures.mjs';
 import {workerClock} from './sync-thread.mjs';
 import {dropboxMock, savedValue, saveValue} from './dropbox-mock.mjs';
-import {goSongs, importAndOpenSong, openMenu, outlastJob, savedSongs, importListChecked} from './song-helpers.mjs';
+import {
+  goSongs,
+  importAndOpenSong,
+  openMenu,
+  outlastJob,
+  savedSongs,
+  importListChecked,
+  unreadable,
+} from './song-helpers.mjs';
 import {jobDelays} from '../../src/sync/job-wait.ts';
 
 const url = '/hobos-songbook/test/';
@@ -575,6 +583,40 @@ for (const operation of ['share link', 'publish'])
     expect([rejected, refreshes]).toEqual([1, 1]);
     expect(mock.find('/Songbooks/Band/Private/bela.cho')).toBeTruthy();
   });
+
+test('#295: a share link that arrives while the library cannot be read leaves the read error on Sangbøker', async ({
+  page,
+  context,
+}) => {
+  await seed(page, context, {sharing: true});
+  let release;
+  const held = new Promise(resolve => (release = resolve));
+  await context.route('https://api.dropboxapi.com/2/sharing/list_shared_links', async route => {
+    await held;
+    return route.fulfill({status: 500, body: ''});
+  });
+  await go(page, 'Sangbøker');
+  await action(page, 'Handlinger for Standard').click();
+  await page.getByRole('menuitem', {name: 'Kopier delingslenke', exact: true}).click();
+  const status = page.locator('#songbooks-status');
+  await expect(status).toHaveText('Henter delingslenke fra Dropbox…');
+  await page.evaluate(() => {
+    const getAll = IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll = function (...args) {
+      const request = getAll.apply(this, args);
+      if (this.name === 'setlists' && this.transaction.mode === 'readonly') this.transaction.abort();
+      return request;
+    };
+  });
+  await go(page, 'Sanger');
+  await go(page, 'Sangbøker');
+  await expect(status).toHaveText(unreadable.other);
+  const answered = page.waitForResponse('https://api.dropboxapi.com/2/sharing/list_shared_links');
+  release();
+  await answered;
+  await page.waitForTimeout(1000);
+  await expect(status).toHaveText(unreadable.other);
+});
 
 test('AK39-03: a terminal per-file Dropbox write lock acknowledges successes and frees the mutation fence', async ({
   page,
