@@ -328,3 +328,57 @@ for (const again of ['no', 'the network', 'a local change'])
     await page.waitForTimeout(500);
     await expect(dialog).toHaveCount(0);
   });
+
+test('a conflict found by an automatic run where a file failed is shown when the new run is done, and the choice is carried out', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context),
+    path = '/Songbooks/Standard/Private/Øving.setlist',
+    file = () => JSON.parse(mock.find(path).text),
+    dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true}),
+    calls = endpoint => mock.calls.filter(call => call.endpoint.endsWith(endpoint)).length;
+  await page.goto(url);
+  await expect.poll(async () => (await runs(page)).length).toBe(1);
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Setlister', exact: true}).click();
+  await page.locator('#add-setlist').click();
+  await page.getByRole('button', {name: 'Fortsett', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Øving');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect(page.locator('#page-title')).toHaveText('Øving');
+  await page.locator('#back').click();
+  await expect.poll(() => mock.find(path) && file().name).toBe('Øving');
+  await goSongs(page);
+  // A song whose upload fails until the conflict is there, so each run tries it again.
+  mock.fault('/upload_session/start', 500, 0, {repeat: 1000});
+  await addSong(page, 'Første');
+  await expect.poll(async () => (await runs(page)).at(-1).outcome).toBe('failed');
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Setlister', exact: true}).click();
+  await page.waitForTimeout(1000);
+  await expect(syncing(page)).toHaveCount(0);
+  expect(songs(mock)).toBe(0);
+  mock.put(path, JSON.stringify({...file(), name: 'Fra Dropbox'}));
+  const before = (await runs(page)).length,
+    first = mock.hold('/upload_session/start');
+  mock.calls.length = 0;
+  await page.locator('#setlist-list .row-menu').click();
+  await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
+  await page.getByLabel('Navn', {exact: true}).fill('Lokal');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect.poll(() => calls('/upload_session/start')).toBe(1);
+  await networkBack(page);
+  mock.fault('/upload_session/start', 500);
+  const second = mock.hold('/upload_session/start');
+  first();
+  await expect.poll(() => calls('/upload_session/start')).toBe(2);
+  await page.waitForTimeout(500);
+  await expect(dialog).toHaveCount(0);
+  second();
+  await expect(dialog).toBeVisible();
+  expect((await runs(page)).slice(before)).toMatchObject([{outcome: 'failed'}, {trigger: 'nett tilbake'}]);
+  await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
+  await expect.poll(() => file().name).toBe('Lokal');
+  await expect(dialog).toHaveCount(0);
+});

@@ -472,9 +472,9 @@ export function syncController(
       // The user asked for this run, or for the one it follows after the network came back.
       byUser = wasManual || dialogDue,
       // An interrupted automatic run leaves the conflict dialog to the new run that takes up the change,
-      // also when it carried a choice from the dialog (#198). After the network came back, so does a
-      // Synkroniser: a choice made during a run is not taken up (#289).
-      handedOn = rerun && (byUser ? afterNetwork || dialogDue : !completed);
+      // also when it carried a choice from the dialog (#198). After the network came back, every run
+      // does, also a Synkroniser: a choice made during a run is not taken up (#289).
+      handedOn = rerun && (afterNetwork || (byUser ? dialogDue : !completed));
     if (rerun) {
       changedDuringRun = false;
       if (handedOn && resolution) immediate = true;
