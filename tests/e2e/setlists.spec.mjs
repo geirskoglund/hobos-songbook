@@ -2306,25 +2306,21 @@ test('#180 7: a new song is not uploaded while it is open after its first save, 
   await expect.poll(uploads).toBeGreaterThan(before);
 });
 
-// #180 5: a failed save leaves the change on the page, with the same message and Prøv lagring igjen,
-// for a song and a setlist alike, because both pages save through the same saver.
-/** The next write to `store` is aborted, once, or every write until `restoreWrites` is called. */
-async function failNextWrite(page, store, always = false) {
-  await page.evaluate(
-    ({store, always}) => {
-      const put = IDBObjectStore.prototype.put;
-      window.restoreWrites = () => (IDBObjectStore.prototype.put = put);
-      IDBObjectStore.prototype.put = function (...args) {
-        const result = put.apply(this, args);
-        if (this.name === store) {
-          this.transaction.abort();
-          if (!always) window.restoreWrites();
-        }
-        return result;
-      };
-    },
-    {store, always},
-  );
+// #180 5: a failed save leaves the change on the page, for a song and a setlist alike, because both pages
+// save through the same saver.
+/** The next write to `store` is aborted. */
+async function failNextWrite(page, store) {
+  await page.evaluate(store => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const result = put.apply(this, args);
+      if (this.name === store) {
+        this.transaction.abort();
+        IDBObjectStore.prototype.put = put;
+      }
+      return result;
+    };
+  }, store);
 }
 test('#180 5: a song whose save fails keeps the change, and Prøv lagring igjen saves it', async ({page}) => {
   await seedSongs(page, [seededSong('hold', 'Hold On', 'standard', 'Am')], []);
@@ -2344,67 +2340,289 @@ test('#180 5: a song whose save fails keeps the change, and Prøv lagring igjen 
   await page.locator('#song-list .row-choice').click();
   await expect(page.locator('#song-content').getByText('Capo 1: G#m', {exact: true})).toBeVisible();
 });
-test('#180 5: a setlist whose save fails keeps the change, and Prøv lagring igjen saves it', async ({page}) => {
+// #299: errors from saving an open setlist are shown in the message box, and the app tries again by itself.
+const saveErrors = {
+  full: 'Kunne ikke lagre setlisten. Hvis du frigjør plass på enheten, prøver jeg igjen.',
+  blocked: 'Kunne ikke lagre setlisten. Hvis du lukker de andre app-fanene, prøver jeg igjen.',
+  other: 'Kunne ikke lagre setlisten. Hvis du restarter, må du gjøre den siste endringen på nytt.',
+};
+const saveError = (page, cause) => errorMessages(page).filter({hasText: saveErrors[cause]});
+const restartButton = page => page.getByRole('button', {name: 'Restart appen', exact: true});
+const openRows = page => page.locator('#setlist-items .row-title');
+const storedItems = async page => (await read(page)).setlists[0].items.map(item => item.songId ?? item.type);
+/** The setlist Øving with Ola and Hold On, open in Rediger. */
+async function openOving(page) {
+  const song = id => ({id, type: 'song', songId: id, title: id, key: null});
   await seedSongs(
     page,
     [seededSong('ola', 'Ola', 'standard', 'G'), seededSong('hold', 'Hold On', 'standard', 'Am')],
     [],
   );
   await goSetlists(page);
-  await chooseBook(page, 'Standard');
-  await page.getByLabel('Navn', {exact: true}).fill('Øving');
-  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-  const dialog = await openAddSongs(page);
-  const choices = dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option');
-  for (const title of ['Ola', 'Hold On']) await choices.filter({hasText: title}).click();
-  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
-  const rows = page.locator('#setlist-items .row-title');
-  await expect(rows).toHaveText(['Ola', 'Hold On']);
-  await failNextWrite(page, 'setlists');
+  await create(page, 'Øving');
+  const [setlist] = (await read(page)).setlists;
+  await replaceStored(page, 'setlists', {...setlist, items: [song('ola'), song('hold')]});
+  await goSongs(page);
+  await goSetlists(page);
+  await expect(page.locator('#setlist-list .row-choice')).toContainText('2 sanger');
+  await page.locator('#setlist-list .row-choice').click();
+  await page.locator('#setlist-mode').click();
+  await expect(openRows(page)).toHaveText(['Ola', 'Hold On']);
+}
+async function removeFirst(page) {
   await page.locator('#setlist-items .row-menu').first().click();
   await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
-  await expect(page.locator('#setlist-status')).toHaveText(
-    'Kunne ikke lagre setlisten. Prøv igjen; endringen er beholdt.',
+}
+async function addPause(page) {
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
+  await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
+}
+/**
+ * The next `times` writes to the setlists fail, or every write until `restoreWrites`: as on a full device with
+ * `full`, else for an unknown reason. Only the setlists fail, not the sync's pause. Counts them in `window.failed`.
+ */
+async function failSaves(page, {times = Infinity, full = false} = {}) {
+  await page.evaluate(
+    ({times, full}) => {
+      const put = IDBObjectStore.prototype.put;
+      window.failed = 0;
+      window.restoreWrites = () => (IDBObjectStore.prototype.put = put);
+      IDBObjectStore.prototype.put = function (...args) {
+        const result = put.apply(this, args);
+        if (this.name !== 'setlists' || window.failed >= times) return result;
+        window.failed++;
+        if (full)
+          Object.defineProperty(this.transaction, 'error', {get: () => new DOMException('', 'QuotaExceededError')});
+        this.transaction.abort();
+        return result;
+      };
+    },
+    {times, full},
   );
-  await expect(rows).toHaveText(['Hold On']);
-  expect((await read(page)).setlists[0].items.map(item => item.songId)).toEqual(['ola', 'hold']);
-  await page.getByRole('button', {name: 'Prøv lagring igjen', exact: true}).click();
-  await expect.poll(async () => (await read(page)).setlists[0].items.map(item => item.songId)).toEqual(['hold']);
-  await expect(page.getByRole('button', {name: 'Prøv lagring igjen', exact: true})).toBeHidden();
-  await page.reload();
-  await goSetlists(page);
-  await page.locator('#setlist-list .row-choice').click();
-  await expect(rows).toHaveText(['Hold On']);
+}
+const failedSaves = page => page.evaluate(() => window.failed);
+test('#299: a setlist save that fails a few times is saved by the app itself, without a message', async ({page}) => {
+  await openOving(page);
+  await page.evaluate(() => {
+    window.shownErrors = 0;
+    new MutationObserver(() => {
+      if (document.querySelector('.message[data-kind="error"]')) window.shownErrors++;
+    }).observe(document.querySelector('.messages'), {childList: true, subtree: true, attributes: true});
+  });
+  await failSaves(page, {times: 3});
+  await removeFirst(page);
+  await expect(openRows(page)).toHaveText(['Hold On']);
+  await expect.poll(() => storedItems(page)).toEqual(['hold']);
+  expect(await failedSaves(page)).toBe(3);
+  expect(await page.evaluate(() => window.shownErrors)).toBe(0);
 });
-test('#180 5: Tilbake from a setlist whose save keeps failing asks before leaving, and Lagre og gå ut saves it', async ({
+test('#299: a setlist that cannot be saved says so in the message box, and Restart appen opens it again without the change and without asking', async ({
   page,
 }) => {
-  await seedSongs(
-    page,
-    [seededSong('ola', 'Ola', 'standard', 'G'), seededSong('hold', 'Hold On', 'standard', 'Am')],
-    [],
-  );
-  await goSetlists(page);
-  await chooseBook(page, 'Standard');
-  await page.getByLabel('Navn', {exact: true}).fill('Øving');
-  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-  const dialog = await openAddSongs(page);
-  const choices = dialog.getByRole('listbox', {name: 'Sanger'}).getByRole('option');
-  for (const title of ['Ola', 'Hold On']) await choices.filter({hasText: title}).click();
-  await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
-  await expect(dialog).toHaveCount(0);
-  await failNextWrite(page, 'setlists', true);
-  await page.locator('#setlist-items .row-menu').first().click();
-  await page.getByRole('menuitem', {name: 'Fjern', exact: true}).click();
-  await expect(page.locator('#setlist-status')).toContainText('Kunne ikke lagre');
+  await openOving(page);
+  const dialogs = [];
+  page.on('dialog', dialog => {
+    dialogs.push(dialog.type());
+    void dialog.accept();
+  });
+  await failSaves(page);
+  const began = Date.now();
+  await removeFirst(page);
+  await expect(saveError(page, 'other')).toBeVisible();
+  expect(Date.now() - began).toBeGreaterThan(900);
+  expect(await failedSaves(page)).toBeGreaterThan(2);
+  await expect(errorMessages(page)).toHaveCount(1);
+  await expect(page.getByRole('button', {name: /Prøv/})).toHaveCount(0);
+  await expect(page.locator('#setlist .song-error')).toHaveCount(0);
+  await expect(page.locator('#setlist-status')).toHaveText('');
+  await expect(openRows(page)).toHaveText(['Hold On']);
+  expect(await storedItems(page)).toEqual(['ola', 'hold']);
+  await page.evaluate(() => (window.beforeRestart = true));
+  await restartButton(page).click();
+  await expect.poll(() => page.evaluate(() => window.beforeRestart)).toBeUndefined();
+  await expect(page.locator('#page-title')).toHaveText('Øving');
+  await expect(openRows(page)).toHaveText(['Ola', 'Hold On']);
+  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Visning');
+  await expect(errorMessages(page)).toHaveCount(0);
+  expect(dialogs).toEqual([]);
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
+});
+test('#299: Restart appen from Innstillinger over the setlist returns there, and Tilbake goes to the setlist', async ({
+  page,
+}) => {
+  await openOving(page);
+  await failSaves(page);
+  await removeFirst(page);
+  await expect(saveError(page, 'other')).toBeVisible();
+  await openSettings(page);
+  await page.evaluate(() => (window.beforeRestart = true));
+  await restartButton(page).click();
+  await expect.poll(() => page.evaluate(() => window.beforeRestart)).toBeUndefined();
+  await expect(page.locator('#settings')).toBeVisible();
+  await closeSettings(page);
+  await expect(openRows(page)).toHaveText(['Ola', 'Hold On']);
+});
+test('#299: a new change that is saved also saves the first, and the error goes by itself', async ({page}) => {
+  await openOving(page);
+  await failSaves(page);
+  await removeFirst(page);
+  await expect(saveError(page, 'other')).toBeVisible();
+  await page.evaluate(() => window.restoreWrites());
+  await addPause(page);
+  await expect.poll(() => storedItems(page)).toEqual(['hold', 'pause']);
+  await expect(errorMessages(page)).toHaveCount(0);
+});
+test('#299: a full device is told at once without a button, and the app saves when the user comes back', async ({
+  page,
+}) => {
+  await openOving(page);
+  await failSaves(page, {full: true});
+  await removeFirst(page);
+  await expect(saveError(page, 'full')).toBeVisible();
+  expect(await failedSaves(page)).toBe(1);
+  await expect(page.locator('.message-action')).toHaveCount(0);
+  // Still full: the same message stands. Closed, it does not come back by the app's own attempts.
+  await returnToApp(page);
+  await expect.poll(() => failedSaves(page)).toBe(2);
+  await expect(errorMessages(page)).toHaveCount(1);
+  await page.locator('.message').getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(errorMessages(page)).toHaveCount(0);
+  await returnToApp(page);
+  await expect.poll(() => failedSaves(page)).toBe(3);
+  await addPause(page);
+  await expect(saveError(page, 'full')).toBeVisible();
+  await page.evaluate(() => window.restoreWrites());
+  await returnToApp(page);
+  await expect.poll(() => storedItems(page)).toEqual(['hold', 'pause']);
+  await expect(errorMessages(page)).toHaveCount(0);
+});
+test('#299: another tab that blocks the storage is told at once without a button, and the change is saved when the user comes back', async ({
+  page,
+}) => {
+  await openOving(page);
+  // The storage answers as while another tab holds an older version of it.
+  await page.evaluate(() => {
+    const open = indexedDB.open;
+    window.held = [];
+    indexedDB.open = function (...args) {
+      const request = new EventTarget();
+      window.held.push(() => {
+        const real = open.apply(indexedDB, args);
+        real.onsuccess = () => {
+          request.result = real.result;
+          request.onsuccess?.();
+        };
+      });
+      setTimeout(() => request.onblocked?.());
+      return request;
+    };
+    window.unblock = () => {
+      indexedDB.open = open;
+      for (const release of window.held) release();
+    };
+  });
+  await removeFirst(page);
+  await expect(saveError(page, 'blocked')).toBeVisible();
+  await expect(page.locator('.message-action')).toHaveCount(0);
+  // A new change while it is blocked gets the same answer.
+  await page.locator('.message').getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(errorMessages(page)).toHaveCount(0);
+  await addPause(page);
+  await expect(saveError(page, 'blocked')).toBeVisible();
+  await page.evaluate(() => window.unblock());
+  // The other tab can let go a moment after it is closed.
+  await expect
+    .poll(async () => {
+      await returnToApp(page);
+      return storedItems(page);
+    })
+    .toEqual(['hold', 'pause']);
+  await expect(errorMessages(page)).toHaveCount(0);
+});
+test('#299: closing the error keeps the change; Tilbake asks once, and Lagre og gå ut saves it', async ({page}) => {
+  await openOving(page);
+  await failSaves(page);
+  await removeFirst(page);
+  await expect(saveError(page, 'other')).toBeVisible();
+  await page.locator('.message').getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(errorMessages(page)).toHaveCount(0);
+  await expect(openRows(page)).toHaveText(['Hold On']);
+  // The app tries again before it asks; a second press and a press on the page do nothing meanwhile.
+  await page.locator('#back').click();
+  await page.locator('#back').click();
+  const leave = page.getByRole('dialog', {name: 'Ulagrede endringer', exact: true});
+  await expect(leave).toBeVisible();
+  await expect(leave).toHaveCount(1);
+  await page.evaluate(() => window.restoreWrites());
+  await leave.getByRole('button', {name: 'Lagre og gå ut', exact: true}).click();
+  await expect(page.locator('#setlists')).toBeVisible();
+  await expect(leave).toHaveCount(0);
+  expect(await storedItems(page)).toEqual(['hold']);
+  await expect(errorMessages(page)).toHaveCount(0);
+});
+test('#299: Forkast endringer removes the error and the change, also when the app is returned to while it asks', async ({
+  page,
+}) => {
+  await openOving(page);
+  await failSaves(page, {full: true});
+  await removeFirst(page);
+  await expect(saveError(page, 'full')).toBeVisible();
   await page.locator('#back').click();
   const leave = page.getByRole('dialog', {name: 'Ulagrede endringer', exact: true});
   await expect(leave).toBeVisible();
   await page.evaluate(() => window.restoreWrites());
-  await leave.getByRole('button', {name: 'Lagre og gå ut', exact: true}).click();
+  await returnToApp(page);
+  await leave.getByRole('button', {name: 'Forkast endringer', exact: true}).click();
   await expect(page.locator('#setlists')).toBeVisible();
-  expect((await read(page)).setlists[0].items.map(item => item.songId)).toEqual(['hold']);
+  await expect(errorMessages(page)).toHaveCount(0);
+  expect(await storedItems(page)).toEqual(['ola', 'hold']);
+});
+test('#299: the change is saved when the user came back while the app asked and chooses Fortsett redigering', async ({
+  page,
+}) => {
+  await openOving(page);
+  await failSaves(page, {full: true});
+  await removeFirst(page);
+  await expect(saveError(page, 'full')).toBeVisible();
+  await page.locator('#back').click();
+  await expect(page.getByRole('dialog', {name: 'Ulagrede endringer', exact: true})).toBeVisible();
+  await page.evaluate(() => window.restoreWrites());
+  await returnToApp(page);
+  await page.getByRole('button', {name: 'Fortsett redigering', exact: true}).click();
+  await expect.poll(() => storedItems(page)).toEqual(['hold']);
+  await expect(errorMessages(page)).toHaveCount(0);
+  await expect(page.locator('#setlist')).toBeVisible();
+});
+test('#299: a sync pause that cannot be stored gives no message when a setlist is opened or changed', async ({
+  page,
+}) => {
+  await openOving(page);
+  await page.locator('#back').click();
+  await sessionClosed(page);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    window.failedPauses = 0;
+    IDBObjectStore.prototype.put = function (...args) {
+      const result = put.apply(this, args);
+      // The pause is written alone; a saved setlist writes to the same store in its own transaction.
+      if (this.name === 'sync' && this.transaction.objectStoreNames.length === 1) {
+        window.failedPauses++;
+        this.transaction.abort();
+      }
+      return result;
+    };
+  });
+  await page.locator('#setlist-list .row-choice').click();
+  await expect.poll(() => page.evaluate(() => window.failedPauses)).toBe(1);
+  await page.locator('#setlist-mode').click();
+  await removeFirst(page);
+  await expect.poll(() => page.evaluate(() => window.failedPauses)).toBe(2);
+  await expect.poll(() => storedItems(page)).toEqual(['hold']);
+  await expect(openRows(page)).toHaveText(['Hold On']);
+  await expect(page.locator('#setlist')).not.toContainText('Kunne ikke');
+  await expect(page.locator('.message')).toHaveCount(0);
 });
 
 // K13 (#180): after Dropbox is chosen in the conflict dialog that follows an automatic run, the app
@@ -2511,10 +2729,7 @@ test('#180 K13: a setlist stored anew while it is open is not written over by th
   await page.locator('#add-setlist-item').click();
   await page.getByRole('menuitem', {name: 'Pause', exact: true}).click();
   await page.getByRole('dialog', {name: 'Pause', exact: true}).getByRole('button', {name: 'Legg til'}).click();
-  await expect(page.locator('#setlist-status')).toHaveText(
-    'Setlisten er endret i en annen fane. Utkastet er beholdt; åpne setlisten på nytt før videre lagring.',
-  );
-  await expect(page.getByRole('button', {name: 'Prøv lagring igjen', exact: true})).toBeVisible();
+  await expect(saveError(page, 'other')).toBeVisible();
   expect((await read(page)).setlists[0].items.map(item => item.type)).toEqual(['reminder']);
 });
 

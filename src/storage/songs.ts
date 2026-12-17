@@ -190,7 +190,9 @@ export function songStorage(namespace: string) {
           }
           unblock();
           reject(
-            new Error('Kunne ikke åpne sanglageret. Kontroller at nettleseren tillater lokal lagring, og prøv igjen.'),
+            new Error('Kunne ikke åpne sanglageret. Kontroller at nettleseren tillater lokal lagring, og prøv igjen.', {
+              cause: request.error,
+            }),
           );
         };
         request.onsuccess = () => {
@@ -410,8 +412,10 @@ export function songStorage(namespace: string) {
           connection.done(db);
           resolve(saved);
         };
-        tx.onabort = tx.onerror = () => {
+        tx.onabort = tx.onerror = event => {
           connection.done(db);
+          // Nettleserens årsak, så den som viser feilen, kan skille ut en full enhet (#299).
+          problem.cause ??= tx.error ?? (event.target as IDBRequest | IDBTransaction).error;
           reject(problem);
         };
       } catch {
@@ -473,6 +477,8 @@ export function songStorage(namespace: string) {
     change: (items: SetlistItem[]) => SetlistItem[],
     baseline: Setlist,
   ): Promise<Setlist> {
+    // En ny åpning ville stått i kø bak den sperrede uten å svare.
+    if (blocked) throw blockedStorage();
     const [saved] = await writeFile<StoredSetlist>('setlists', id, {
       problem: 'Kunne ikke lagre setlisten. Prøv igjen; endringen er beholdt.',
       next(current, {refuse, replaced}) {

@@ -70,6 +70,8 @@ export function startSetlists(
     publish: (choices: PublicationChoice[]) => Promise<PublicationResult>;
     /** #196: den egne setlisten ligger i Shared og Dropbox er tilkoblet. */
     published: (id: string) => boolean;
+    /** Laster appen på nytt uten endringen i åpen setliste som ikke er lagret (#299). */
+    restart: () => void;
   },
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -99,6 +101,8 @@ export function startSetlists(
     books: options.localBooks,
     open: item => void play(item),
     files: options.files,
+    messages,
+    restart: options.restart,
   });
   /** Endre info og Slett endrer setlisten fra oversikten, i den felles økten (#180). */
   const editing = <T>(id: string, work: () => Promise<T>) => options.files().edit(id, work);

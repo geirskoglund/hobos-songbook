@@ -95,6 +95,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
     publication: () => cloud.cachedPublication(),
     publish: choices => cloud.publish(choices),
     published: id => published.has(id),
+    restart: () => void restart(),
   });
   const entryPage = setlistEntryPage();
   /**
@@ -286,7 +287,22 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
     if (left && page === 'publication') void publication.open();
   }
   startDisplaySettings();
+  /**
+   * #299: laster appen på nytt fra feilen om at setlisten ikke kan lagres, uten å spørre om endringen som
+   * ikke er lagret. Brukeren kommer tilbake til samme sted som etter en oppdatering.
+   */
+  let restarting = false;
+  async function restart() {
+    if (restarting) return;
+    restarting = true;
+    const focusId = document.activeElement?.id || null;
+    // En sang som vises fra setlisten, fullfører lagringen sin først.
+    await songPage.file.settle().catch(() => {});
+    saveUpdateView(__APP_ENV__.namespace, focusId, files.view(), settingsReturn);
+    location.reload();
+  }
   window.addEventListener('beforeunload', event => {
+    if (restarting) return;
     if (files.dirty() || bookManager.dirty()) {
       event.preventDefault();
       event.returnValue = '';

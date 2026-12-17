@@ -4,6 +4,8 @@ import type {SongLibrary} from './song-library.ts';
 import type {OpenFiles} from './open-files.ts';
 import type {SongPersonal} from '../core/song.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
+import {SyncFailure} from '../core/failure.ts';
+import type {Messages} from './messages.ts';
 import type {FileField, LibraryFiles} from '../storage/songs.ts';
 
 /** Utkastet til en åpen fil, sang eller setliste, slik den felles lagringen ser det. */
@@ -16,6 +18,28 @@ export interface FileDraft<S> {
   markSaved(snapshot: S): void;
 }
 
+/** Pausene før lagringen prøves på nytt når den mislykkes (#299). */
+const retryPauses = [200, 300, 500];
+/**
+ * Hva brukeren kan gjøre når lagringen mislykkes: frigjøre plass, lukke den andre fanen, eller ingen av
+ * delene. De to første hjelper det ikke å prøve på nytt for før brukeren har vært ute av appen.
+ */
+function failureCause(error: unknown): 'full' | 'blocked' | 'other' {
+  if (error instanceof SyncFailure && error.info.action === 'close-tabs') return 'blocked';
+  return error instanceof Error && error.cause instanceof DOMException && error.cause.name === 'QuotaExceededError'
+    ? 'full'
+    : 'other';
+}
+
+/** Feilen fra lagringen i meldingsboksen, og det appen trenger for å prøve på nytt selv (#299). */
+interface SaveMessage {
+  messages: Messages;
+  /** Filtypen i teksten, som «setlisten». */
+  name: string;
+  /** Laster appen på nytt uten endringen som ikke er lagret. */
+  restart: () => void;
+}
+
 /**
  * Det lagringen av utkastet skiller på mellom filtypene (#180 5): navnet filen er åpen under, hvordan
  * utkastet skrives gjennom den felles lagringen, og hvor feilen vises. Resten er felles.
@@ -25,7 +49,9 @@ export interface DraftKind<D extends FileDraft<S>, S, K extends FileField> {
   /** Navnet siden åpner filen under i den felles økten. */
   holder: string;
   /** Statusfeltet i skjermbildet, som får feilen og Prøv lagring igjen. */
-  status: HTMLElement;
+  status?: HTMLElement;
+  /** Feilen vises i meldingsboksen i stedet, og appen prøver lagringen på nytt selv. */
+  message?: SaveMessage;
   /** Feilen når siden fortsatt har noe ulagret før appen lastes på nytt. */
   unsaved: string;
   /**
@@ -46,7 +72,9 @@ export interface DraftKind<D extends FileDraft<S>, S, K extends FileField> {
 /**
  * Lagrer utkastet til den åpne filen, sang eller setliste, med Prøv lagring igjen ved feil, og
  * biblioteket får den lagrede filen (#180 5). Bare én lagring kjører om gangen; et nytt kall mens en
- * lagring pågår, venter på den. En mislykket lagring lar utkastet stå.
+ * lagring pågår, venter på den. En mislykket lagring lar utkastet stå. Med `message` prøver appen på nytt
+ * selv i omtrent ett sekund før feilen vises, og når brukeren kommer tilbake til appen hvis enheten er
+ * full eller en annen fane sperrer (#299).
  */
 export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>(
   kind: DraftKind<D, S, K>,
@@ -67,56 +95,113 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
   const status = kind.status;
   const rawOpen = () => Boolean(options.rawOpen?.());
   let saving: Promise<boolean> | undefined;
+  /** Brukeren har endret noe eller går ut, så en lagring som mislykkes, skal vises. */
+  let tell = false,
+    /** Lagringen venter på at enheten får plass eller den andre fanen lukkes. */
+    waiting = false,
+    /** Brukeren går ut av filen. */
+    asking = false;
+  /** Årsaken i feilen som sist ble vist. */
+  let told: ReturnType<typeof failureCause> | undefined;
+  const message = kind.message?.messages.begin(`save:${kind.holder}`);
   const retry = element('button', 'Prøv lagring igjen');
   retry.type = 'button';
   retry.hidden = true;
-  const errorBar = element('div', undefined, 'song-error');
-  status.before(errorBar);
-  errorBar.append(status, retry);
+  if (status) {
+    const errorBar = element('div', undefined, 'song-error');
+    status.before(errorBar);
+    errorBar.append(status, retry);
+  }
   retry.addEventListener('click', () => {
     void flush();
   });
   function notify(message: string, error = false) {
+    if (!status) return;
     status.textContent = message;
     status.dataset.error = String(error);
   }
-  async function flush(rawCommit = false): Promise<boolean> {
+  /** Lagringen mislyktes. Har brukeren lukket feilen, viser ikke appens egne forsøk den igjen. */
+  function failed(error: unknown) {
+    if (!kind.message || !message) return;
+    const cause = failureCause(error),
+      {name, restart} = kind.message;
+    waiting = cause !== 'other';
+    if (!tell && (!message.open() || cause === told)) return;
+    told = cause;
+    if (cause === 'full')
+      message.error(`Kunne ikke lagre ${name}. Hvis du frigjør plass på enheten, prøver jeg igjen.`);
+    else if (cause === 'blocked')
+      message.error(`Kunne ikke lagre ${name}. Hvis du lukker de andre app-fanene, prøver jeg igjen.`);
+    else
+      message.error(`Kunne ikke lagre ${name}. Hvis du restarter, må du gjøre den siste endringen på nytt.`, {
+        label: 'Restart appen',
+        run: restart,
+      });
+  }
+  /** Appens eget forsøk, ikke mens brukeren går ut: da avgjør brukeren om endringen skal lagres. */
+  function retryWaiting() {
+    if (waiting && !asking) void flush(false, true);
+  }
+  if (kind.message) {
+    const returned = () => {
+      if (document.visibilityState === 'visible') retryWaiting();
+    };
+    document.addEventListener('visibilitychange', returned);
+    window.addEventListener('focus', returned);
+  }
+  /** `own`: appen prøver på nytt selv, uten at brukeren har gjort noe. */
+  async function flush(rawCommit = false, own = false): Promise<boolean> {
     const submitting = options.draft();
     if (!submitting || (rawOpen() && !rawCommit)) return false;
+    if (!own) tell = true;
     if (saving) return saving;
     saving = (async () => {
+      let pauses = [...retryPauses];
+      const saveOnce = async () => {
+        let snapshot = submitting.snapshot();
+        const write = async () => {
+          snapshot = submitting.snapshot();
+          return kind.write(submitting, snapshot);
+        };
+        // En ny fil lagres i sangboken brukeren valgte, med bokvalget igjen hvis den er slettet.
+        const created = kind.created,
+          book = created?.book(submitting, snapshot);
+        const saved =
+          created && book
+            ? await library.saveInBook(
+                book,
+                () => (rawOpen() ? byId('original-text') : retry),
+                id => {
+                  if (id !== created.book(submitting, submitting.snapshot())) created.assign(submitting, id);
+                  return write();
+                },
+              )
+            : await write();
+        if (!saved) throw new MissingSongbookError();
+        submitting.markSaved(snapshot);
+        library.saved(kind.field, saved.file, saved.personal);
+      };
       try {
         while (submitting.dirty()) {
-          let snapshot = submitting.snapshot();
-          const write = async () => {
-            snapshot = submitting.snapshot();
-            return kind.write(submitting, snapshot);
-          };
-          // En ny fil lagres i sangboken brukeren valgte, med bokvalget igjen hvis den er slettet.
-          const created = kind.created,
-            book = created?.book(submitting, snapshot);
-          const saved =
-            created && book
-              ? await library.saveInBook(
-                  book,
-                  () => (rawOpen() ? byId('original-text') : retry),
-                  id => {
-                    if (id !== created.book(submitting, submitting.snapshot())) created.assign(submitting, id);
-                    return write();
-                  },
-                )
-              : await write();
-          if (!saved) throw new MissingSongbookError();
-          submitting.markSaved(snapshot);
-          library.saved(kind.field, saved.file, saved.personal);
+          try {
+            await saveOnce();
+            pauses = [...retryPauses];
+          } catch (error) {
+            const pause = kind.message && failureCause(error) === 'other' ? pauses.shift() : undefined;
+            if (pause === undefined) throw error;
+            await new Promise(resolve => setTimeout(resolve, pause));
+          }
         }
         retry.hidden = true;
         notify('');
+        waiting = false;
+        message?.end();
         options.saved?.();
         return true;
       } catch (error) {
         notify(error instanceof Error ? error.message : 'Kunne ikke lagre. Prøv igjen.', true);
         retry.hidden = false;
+        failed(error);
         return false;
       }
     })();
@@ -124,6 +209,7 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
       return await saving;
     } finally {
       saving = undefined;
+      tell = false;
     }
   }
   /**
@@ -150,10 +236,20 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
      * skal lagres. Gir false hvis brukeren blir.
      */
     async leave(): Promise<boolean> {
-      await finish(true);
-      if (!options.dirty()) return true;
-      const choice = await confirmLeave();
-      return choice === 'discard' || (choice === 'save' && (await flush()));
+      asking = true;
+      try {
+        await finish(true);
+        if (!options.dirty()) return true;
+        const choice = await confirmLeave();
+        // Det brukeren forkaster, lagrer ikke appen selv senere.
+        if (choice === 'discard') waiting = false;
+        if (choice !== 'cancel') return choice === 'discard' || (await flush());
+      } finally {
+        asking = false;
+      }
+      // Kom brukeren tilbake til appen mens den spurte, prøver den nå.
+      retryWaiting();
+      return false;
     },
     /** Før appen lastes på nytt: lagringen fullføres; kaster hvis noe fortsatt er ulagret. */
     async settle() {
@@ -164,6 +260,8 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     reset() {
       notify('');
       retry.hidden = true;
+      waiting = false;
+      message?.end();
     },
   };
 }
