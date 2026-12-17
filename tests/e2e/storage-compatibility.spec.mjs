@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures.mjs';
-import {openMenu, importAndOpenSong, goSongs, tool, fillValue} from './song-helpers.mjs';
+import {openMenu, importAndOpenSong, goSongs, tool, fillValue, returnToApp, unreadable} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const song = {
   id: 'preserved-song',
@@ -115,12 +115,12 @@ test('the previously published v4 database upgrades without downgrade, replaceme
     };
   });
   await page.goto(url);
-  await expect(page.locator('#retry-storage')).toBeVisible();
+  await expect(page.locator('#library-status')).toHaveText(unreadable.other);
   expect(await snapshot(page)).toEqual(seeded);
   await page.evaluate(() => window.restoreMigration());
-  await page.locator('#retry-storage').click();
+  await returnToApp(page);
   await expect(page.locator('#song-list .row-choice')).toHaveText('Behold sangenDCapo 2: CStemming: DADGAD4/4');
-  await expect(page.locator('#retry-storage')).toBeHidden();
+  await expect(page.locator('#library-status')).toBeEmpty();
   // v5 (#180 6): a setlist stored before setlists belonged to a songbook is in Standard, as a song.
   const before = {...seeded, version: 5, setlists: [{...setlist, songbookId: 'standard'}]};
   expect(await snapshot(page)).toEqual(before);
@@ -180,12 +180,18 @@ for (const [version, incompatible] of [
   }) => {
     const before = await seed(page, version, incompatible);
     await page.goto(url);
-    await expect(page.locator('#retry-storage')).toBeVisible();
-    await expect(page.locator('#library-status')).toContainText('nyere apputgave');
-    await expect(page.locator('#library-status')).not.toContainText('nettleseren tillater');
+    await expect(page.locator('#library-status')).toHaveText(unreadable.newer);
     await expect(page.locator('#add-song')).toBeDisabled();
     expect(await snapshot(page)).toEqual(before);
-    await page.locator('#retry-storage').click();
-    await expect(page.locator('#retry-storage')).toBeVisible();
+    await returnToApp(page);
+    for (const [name, status] of [
+      ['Setlister', '#setlists-status'],
+      ['Sangbøker', '#songbooks-status'],
+      ['Sanger', '#library-status'],
+    ]) {
+      await openMenu(page);
+      await page.getByRole('button', {name, exact: true}).click();
+      await expect(page.locator(status)).toHaveText(unreadable.newer);
+    }
     expect(await snapshot(page)).toEqual(before);
   });

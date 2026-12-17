@@ -199,7 +199,6 @@ test('#190: a songbook chosen again during the import is used for the rest; canc
   const cancelled = steps({save: async () => null});
   assert.deepEqual(await importFiles([file('a.cho'), file('b.cho')], 'band', cancelled), {
     saved: 0,
-    cancelled: true,
   });
 });
 

@@ -45,9 +45,7 @@
             aria-label="Importer sangfiler"
             hidden
           />
-          <p id="filter-status" class="hint" role="status"></p>
-          <p id="library-status" role="status">Åpner sanglageret…</p>
-          <button id="retry-storage" type="button" hidden>Prøv sanglageret igjen</button>
+          <p id="library-status" class="empty-library" role="status">Åpner sanglageret…</p>
           <ul id="song-list" class="song-list"></ul>
         </section>
         <section id="reader" aria-labelledby="song-title" hidden>
@@ -79,7 +77,6 @@
         <section id="setlists" aria-labelledby="setlists-title" hidden>
           <h1 id="setlists-title" class="sr-only" tabindex="-1">Setlister</h1>
           <p id="setlists-status" role="status"></p>
-          <button id="retry-setlists" type="button" hidden>Prøv igjen</button>
           <ul id="setlist-list" class="song-list"></ul>
         </section>
         <section id="setlist" aria-labelledby="setlist-title" hidden>
@@ -89,7 +86,6 @@
         <section id="songbooks" aria-labelledby="songbooks-title" hidden>
           <h1 id="songbooks-title" class="sr-only" tabindex="-1">Sangbøker</h1>
           <p id="songbooks-status" role="status"></p>
-          <button id="retry-songbooks" type="button" hidden>Prøv igjen</button>
           <ul id="songbook-list" class="song-list"></ul>
         </section>
         <section id="sync" aria-labelledby="sync-title" hidden>

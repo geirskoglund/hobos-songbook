@@ -2,6 +2,7 @@ import {icon} from './controls.ts';
 import {byId} from './dom.ts';
 import {navigation} from './navigation.ts';
 import {currentPage, showPage, type Page} from './layout.ts';
+import type {Messages} from './messages.ts';
 import {
   captureView,
   saveUpdateView,
@@ -32,9 +33,9 @@ import type {SetlistItem} from '../domain/setlist.ts';
  * Starter appen: setter sammen sidene og synkroniseringen, eier navigasjonen mellom sidene
  * og gjenoppretter visningen etter en oppdatering.
  */
-export function startSongbook(saved: SavedConnection) {
+export function startSongbook(saved: SavedConnection, messages: Messages) {
   const storage = songStorage(__APP_ENV__.namespace);
-  const library = startSongLibrary(storage, {
+  const library = startSongLibrary(storage, messages, {
     cachedPublication: () => cloud.cachedPublication(),
     accepted: snapshot => {
       bookManager.accept(snapshot);
@@ -44,6 +45,7 @@ export function startSongbook(saved: SavedConnection) {
     },
     changed: files => {
       setlists.shown();
+      if (library.readError()) bookManager.unreadable();
       // #119 F23: setlistene husker tittel og toneart til sangene som er lest eller lagret.
       if (files.songs) void setlists.songsChanged(files.songs);
     },
@@ -55,13 +57,14 @@ export function startSongbook(saved: SavedConnection) {
     importing: () => importer.importing(),
     blocked: () => songPage.blocked(),
     add: action => void importer.choose(action),
-    reload: () => void load(),
     chooseTarget: (...choice) => bookManager.chooseTarget(...choice),
     published: id => published.has(id),
     files: () => files,
   });
   const bookManager = startSongbooks(storage, {
     changed: library.accept,
+    read: library.read,
+    readError: library.readError,
     account: () => cloud.account()?.id,
     shareBook: id => cloud.shareBook(id),
     imports: () => cloud.imports(),
@@ -166,12 +169,18 @@ export function startSongbook(saved: SavedConnection) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') cloud.visible();
   });
+  /** #295: brukeren er tilbake i appen; et bibliotek som ikke kunne leses, leses på nytt. */
+  const readAgain = () => {
+    if (document.visibilityState === 'visible' && library.readError()) void library.refresh();
+  };
+  document.addEventListener('visibilitychange', readAgain);
+  window.addEventListener('focus', readAgain);
   window.addEventListener('offline', cloud.offline);
   const songPage = startSongPage(storage, library, files, nav);
   // Setlistesiden før sangsiden: en sang som vises fra setlisten, åpnes over den.
   files.page(setlists.file);
   files.page(songPage.file);
-  const importer = startSongImport(storage, library, {
+  const importer = startSongImport(storage, library, messages, {
     create: id => void songPage.create(id),
     imported: () => navigate('library'),
     started: () => cloud.busyChanged(),
@@ -284,7 +293,6 @@ export function startSongbook(saved: SavedConnection) {
     }
   });
   async function load() {
-    library.hideRetry();
     const resume = pendingUpdateView;
     pendingUpdateView = null;
     try {
@@ -306,7 +314,7 @@ export function startSongbook(saved: SavedConnection) {
         if (restoredId === null) await restoreUpdateView(resume, () => files.activeId() === null);
       }
     } catch (error) {
-      library.failed(error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.');
+      messages.begin('library').error(error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.');
     } finally {
       if (resume) {
         app.style.removeProperty('visibility');

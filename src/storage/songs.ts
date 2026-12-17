@@ -113,14 +113,25 @@ interface FileWrite<T> {
   ): T | null | undefined;
 }
 
+/** Sanglageret er lagret av en nyere versjon av appen. */
+export class NewerStorage extends Error {}
+
 export function songStorage(namespace: string) {
   if (!['hobos-songbook-production', 'hobos-songbook-test'].includes(namespace))
     throw new Error('Ugyldig lagringsmiljø.');
+  const blockedStorage = () =>
+    new SyncFailure(
+      {code: failureCodes.storage, stage: 'app.storage', action: 'close-tabs'},
+      'Sanglageret er blokkert. Lukk andre faner med appen og prøv igjen.',
+    );
+  /** Finnes mens en annen fane sperrer åpningen, og er ferdig når den ikke lenger gjør det. */
+  let blocked: Promise<void> | undefined;
   async function connect(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
-      let failed = false;
+      let failed = false,
+        unblock = () => {};
       const newerDatabase = () =>
-        new Error(
+        new NewerStorage(
           'Sanglageret er opprettet av en nyere apputgave som denne utgaven ikke støtter. Lagrede data er beholdt. Åpne apputgaven som opprettet lageret.',
         );
       function connect(existingVersion = false) {
@@ -162,12 +173,14 @@ export function songStorage(namespace: string) {
         };
         request.onblocked = () => {
           failed = true;
-          reject(
-            new SyncFailure(
-              {code: failureCodes.storage, stage: 'app.storage', action: 'close-tabs'},
-              'Sanglageret er blokkert. Lukk andre faner med appen og prøv igjen.',
-            ),
-          );
+          reject(blockedStorage());
+          const waiting = new Promise<void>(resolve => {
+            unblock = () => {
+              if (blocked === waiting) blocked = undefined;
+              resolve();
+            };
+          });
+          blocked = waiting;
         };
         request.onerror = event => {
           if (!failed && !existingVersion && request.error?.name === 'VersionError') {
@@ -175,6 +188,7 @@ export function songStorage(namespace: string) {
             connect(true);
             return;
           }
+          unblock();
           reject(
             new Error('Kunne ikke åpne sanglageret. Kontroller at nettleseren tillater lokal lagring, og prøv igjen.'),
           );
@@ -183,6 +197,7 @@ export function songStorage(namespace: string) {
           const db = request.result;
           if (failed) {
             db.close();
+            unblock();
             return;
           }
           {
@@ -709,7 +724,11 @@ export function songStorage(namespace: string) {
     changeSetlistItems,
     rememberSetlistSongs,
     updatePersonal,
+    /** Ferdig når en annen fane ikke lenger sperrer sanglageret; ingen når det ikke er sperret. */
+    blocked: () => blocked,
     async library(): Promise<LibrarySnapshot> {
+      // En ny åpning ville stått i kø bak den sperrede uten å svare.
+      if (blocked) throw blockedStorage();
       const db = await open();
       return new Promise((resolve, reject) => {
         const problem = () => new Error('Kunne ikke lese sanglisten og metadata. Prøv igjen; lagrede data er beholdt.');

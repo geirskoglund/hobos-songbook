@@ -13,6 +13,8 @@ import {
   beginCreate,
   outlastJob,
   updateButton,
+  returnToApp,
+  unreadable,
 } from './song-helpers.mjs';
 import {workerClock} from './sync-thread.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
@@ -222,10 +224,9 @@ test('aborted create, rename, delete and read keep drafts and committed data; re
   await injectAbort(page, 'getAll');
   await goSongs(page);
   await goSetlistsWithoutReady(page);
-  await expect(page.locator('#retry-setlists')).toBeVisible();
-  await expect(page.locator('#setlists-status')).not.toContainText('Ingen setlister');
+  await expect(page.locator('#setlists-status')).toHaveText(unreadable.other);
   await page.evaluate(() => window.restoreSetlistStorage());
-  await page.locator('#retry-setlists').click();
+  await returnToApp(page);
   await expect(page.locator('#add-setlist')).toBeEnabled();
   expect(await stored(page)).toEqual(before);
 });
@@ -614,20 +615,17 @@ test('a read error stays visible when the book filter changes elsewhere', async 
   });
   await openMenu(page);
   await page.getByRole('button', {name: 'Setlister', exact: true}).click();
-  await expect(page.locator('#retry-setlists')).toBeVisible();
+  await expect(page.locator('#setlists-status')).toHaveText(unreadable.other);
   await expect(page.locator('#setlist-songbook-filter')).toBeDisabled();
-  const message = await page.locator('#setlists-status').textContent();
-  expect(message).toContain('Kunne ikke lese sanglisten');
   // #180 8: Sanger reads the same library, so its filter is closed and it shows the error too, as for
   // a song; the overview keeps the error when it is drawn again.
   await expect(page.locator('#songbook-filter')).toBeDisabled();
   await openMenu(page);
   await page.getByRole('button', {name: 'Sanger', exact: true}).click();
-  await expect(page.locator('#retry-storage')).toBeVisible();
+  await expect(page.locator('#library-status')).toHaveText(unreadable.other);
   await openMenu(page);
   await page.getByRole('button', {name: 'Setlister', exact: true}).click();
-  await expect(page.locator('#setlists-status')).toHaveText(message);
-  await expect(page.locator('#retry-setlists')).toBeVisible();
+  await expect(page.locator('#setlists-status')).toHaveText(unreadable.other);
 });
 
 test('a book removed before the name is saved reopens the book choice and keeps the name', async ({page}) => {

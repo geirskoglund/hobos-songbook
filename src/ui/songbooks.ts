@@ -21,6 +21,10 @@ export function startSongbooks(
   storage: ReturnType<typeof songStorage>,
   options: {
     changed: (snapshot: LibrarySnapshot) => void;
+    /** Leser biblioteket på nytt, med sangene og setlistene; det leste kommer gjennom `accept`. */
+    read: () => Promise<boolean>;
+    /** Hvorfor biblioteket ikke kan leses, til det er lest. */
+    readError: () => string | undefined;
     openBook: (id: string) => void;
     account: () => string | undefined;
     shareBook: (id: string) => Promise<string | undefined>;
@@ -30,10 +34,8 @@ export function startSongbooks(
 ) {
   const list = document.getElementById('songbook-list')!,
     status = document.getElementById('songbooks-status')!;
-  const retry = document.getElementById('retry-songbooks') as HTMLButtonElement;
   let snapshot: LibrarySnapshot = {songs: [], songbooks: [], personal: [], setlists: []},
-    generation = 0;
-  let writing: Promise<void> | undefined,
+    writing: Promise<void> | undefined,
     nameEditor: ReturnType<typeof nameDialog> | undefined,
     sharing = false;
   const add = floatingAction('Ny sangbok', () => edit(add));
@@ -54,6 +56,17 @@ export function startSongbooks(
   };
   function draw() {
     list.replaceChildren();
+    const error = options.readError();
+    if (error) {
+      status.classList.add('empty-library');
+      status.textContent = error;
+      add.disabled = true;
+      return;
+    }
+    if (status.classList.contains('empty-library')) {
+      status.classList.remove('empty-library');
+      status.textContent = '';
+    }
     for (const book of books()) {
       const {row, main, more} = listRow({
         title: book.name,
@@ -106,27 +119,12 @@ export function startSongbooks(
     if (currentPage() === 'songbooks') draw();
   }
   async function refresh(render = currentPage() === 'songbooks') {
-    const reading = ++generation;
-    retry.hidden = true;
     add.disabled = true;
-    try {
-      const next = await storage.library();
-      if (reading !== generation) return false;
-      accept(next);
-      if (render && currentPage() !== 'songbooks') draw();
-      options.changed(next);
-      status.textContent = '';
-      return true;
-    } catch (cause) {
-      if (reading !== generation) return false;
-      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke lese sangbøkene. Prøv igjen.';
-      retry.hidden = false;
-      return false;
-    }
+    const read = await options.read();
+    if (render && currentPage() !== 'songbooks') draw();
+    if (read) status.textContent = '';
+    return read;
   }
-  retry.addEventListener('click', () => {
-    void refresh();
-  });
   async function copyShare(id: string, authorized = true) {
     if (!authorized) {
       status.textContent = 'Dropbox ga ikke tilgang til delingslenker. Velg Kopier delingslenke for å prøve igjen.';
@@ -374,6 +372,8 @@ export function startSongbooks(
   }
   return {
     accept,
+    /** Biblioteket kan ikke leses: listen er tom, med årsaken på listens plass. */
+    unreadable: draw,
     refresh,
     chooseTarget,
     targetControl,

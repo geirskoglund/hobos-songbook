@@ -1,5 +1,13 @@
 import {test, expect} from './fixtures.mjs';
-import {beginImport, importAndOpenSong, savedSongs, original, setDisplay} from './song-helpers.mjs';
+import {
+  beginImport,
+  importAndOpenSong,
+  savedSongs,
+  original,
+  setDisplay,
+  errorMessages,
+  unreadable,
+} from './song-helpers.mjs';
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
 });
@@ -105,8 +113,7 @@ test('invalid files, transaction abort, unavailable database and unavailable pre
   ]) {
     await beginImport(page);
     await page.locator('#song-file').setInputFiles({name, mimeType: 'text/plain', buffer});
-    await expect(page.locator('#library-status')).not.toContainText('Sangen er lagret');
-    await expect(page.locator('#library-status')).not.toBeEmpty();
+    await expect(errorMessages(page)).toHaveText(`Innholdet i ${name} kunne ikke leses`);
     expect(await savedSongs(page)).toEqual(before);
   }
   await page.locator('#song-file').setInputFiles([]);
@@ -121,7 +128,7 @@ test('invalid files, transaction abort, unavailable database and unavailable pre
   await page
     .locator('#song-file')
     .setInputFiles({name: 'uleselig.txt', mimeType: 'text/plain', buffer: Buffer.from('tekst')});
-  await expect(page.locator('#library-status')).toHaveText('Innholdet i uleselig.txt kunne ikke leses');
+  await expect(errorMessages(page)).toHaveText('Innholdet i uleselig.txt kunne ikke leses');
   expect(await savedSongs(page)).toEqual(before);
   await page.evaluate(() => {
     File.prototype.arrayBuffer = window.originalRead;
@@ -137,7 +144,7 @@ test('invalid files, transaction abort, unavailable database and unavailable pre
   await page
     .locator('#song-file')
     .setInputFiles({name: 'gyldig.txt', mimeType: '', buffer: Buffer.from('Gyldig tekst')});
-  await expect(page.locator('#library-status')).toContainText('utilgjengelig');
+  await expect(errorMessages(page)).toContainText('utilgjengelig');
   expect(await savedSongs(page)).toEqual(before);
   await page.reload();
   await importAndOpenSong(page, 'igjen.txt', 'Gyldig tekst');
@@ -160,8 +167,7 @@ test('invalid files, transaction abort, unavailable database and unavailable pre
     };
   });
   await page.reload();
-  await expect(page.locator('#library-status')).not.toContainText('Ingen sanger');
-  await expect(page.locator('#retry-storage')).toBeVisible();
+  await expect(page.locator('#library-status')).toHaveText(unreadable.other);
 });
 
 test('missing chorus is understandable and malformed blocks never swallow following text', async ({page}) => {

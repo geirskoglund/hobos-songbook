@@ -72,8 +72,7 @@ export function startSetlists(
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const list = query('setlist-list'),
-    status = query('setlists-status'),
-    retry = query<HTMLButtonElement>('retry-setlists');
+    status = query('setlists-status');
   let selected: string | undefined, returnView: UpdateView | undefined;
   /** #124: elementet i åpen setliste som vises i sangvisningen eller på elementsiden. */
   let playing: string | undefined;
@@ -132,14 +131,13 @@ export function startSetlists(
     filter.render();
     const all = options.setlists(),
       error = options.readError();
-    retry.hidden = !error;
     filter.button.disabled = !all;
     add.disabled = !all || options.reading();
     if (!all) {
       // En lesing som mislyktes, viser feilen til setlistene er lest.
       list.replaceChildren();
       drawn = '';
-      status.classList.remove('empty-library');
+      status.classList.add('empty-library');
       status.textContent = error ?? '';
       return;
     }
@@ -252,9 +250,6 @@ export function startSetlists(
       draw();
     }
   }
-  retry.addEventListener('click', () => {
-    void options.refresh();
-  });
   /** Biblioteket har lest setlistene på nytt, eller en er lagret: oversikten og åpen setliste viser dem. */
   function shown() {
     draw();

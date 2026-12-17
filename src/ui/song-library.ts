@@ -9,13 +9,33 @@ import {downloadFile} from './download.ts';
 import {shortTurns} from './turns.ts';
 import {deleteDialog} from './delete-dialog.ts';
 import {confirmCopy, confirmMove} from './dialog.ts';
+import type {Messages} from './messages.ts';
 import type {OpenFiles} from './open-files.ts';
+import {SyncFailure} from '../core/failure.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Setlist} from '../domain/setlist.ts';
 import {readSongbookFilter, saveSongbookFilter} from '../storage/songbook-filter.ts';
-import {byField, type FileField, type LibraryFiles, type LibrarySnapshot, type songStorage} from '../storage/songs.ts';
+import {
+  byField,
+  NewerStorage,
+  type FileField,
+  type LibraryFiles,
+  type LibrarySnapshot,
+  type songStorage,
+} from '../storage/songs.ts';
 
 export type SongLibrary = ReturnType<typeof startSongLibrary>;
+
+/** Pausene før biblioteket leses på nytt når lesingen mislykkes (#295). */
+const retryPauses = [200, 300, 500];
+/** Teksten på listens plass når biblioteket ikke kan leses. */
+function unreadable(cause: unknown) {
+  if (cause instanceof NewerStorage)
+    return 'Sangene er lagret av en nyere versjon av appen. De er trygge, men kan ikke åpnes i denne versjonen.';
+  return cause instanceof SyncFailure && cause.info.action === 'close-tabs'
+    ? 'Kunne ikke åpne sanglageret. Hvis du lukker de andre app-fanene, prøver jeg igjen.'
+    : 'Kunne ikke åpne sanglageret. Lukk appen helt og åpne den igjen.';
+}
 
 /**
  * Sanglisten med sangbokfilteret (D10) og Legg til sang. Eier filene, sanger og setlister, sangbøkene
@@ -24,6 +44,7 @@ export type SongLibrary = ReturnType<typeof startSongLibrary>;
  */
 export function startSongLibrary(
   storage: ReturnType<typeof songStorage>,
+  messages: Messages,
   options: {
     cachedPublication: () => Promise<{books: Songbook[]} | undefined>;
     accepted: (snapshot: LibrarySnapshot) => void;
@@ -39,7 +60,6 @@ export function startSongLibrary(
     /** Sangsiden er i ferd med å opprette en sang eller gå ut. */
     blocked: () => boolean;
     add: (action: 'create' | 'import') => void;
-    reload: () => void;
     /** #196: den egne sangen ligger i Shared og Dropbox er tilkoblet. */
     published: (id: string) => boolean;
     /** Bokvalget D10 med forslaget som startverdi; `exclude` kan ikke velges. */
@@ -59,14 +79,12 @@ export function startSongLibrary(
   },
 ) {
   const list = byId('song-list'),
-    status = byId('library-status'),
-    filterStatus = byId('filter-status');
-  const retry = byId<HTMLButtonElement>('retry-storage');
+    status = byId('library-status');
   /** Filene, hver filtype under sitt felt, slik de sist ble lest eller lagret. */
   let files: LibraryFiles = byField(() => []) as unknown as LibraryFiles,
     songbooks: Songbook[] = [],
     listPersonal = new Map<string, Pick<SongPersonal, 'songId' | 'capo' | 'tuning' | 'tempo'>>();
-  /** Feilen fra siste lesing av biblioteket. */
+  /** Hvorfor biblioteket ikke kunne leses. Står til det er lest (#295). */
   let readError: string | undefined;
   /** En lesing av biblioteket pågår. */
   let reading = false;
@@ -82,7 +100,7 @@ export function startSongLibrary(
   try {
     selectedBook = readSongbookFilter(__APP_ENV__.namespace);
   } catch {
-    filterStatus.textContent = 'Sangbokvalget kunne ikke hentes. Viser alle sanger.';
+    messages.begin('songbook-filter').error('Sangbokvalget kunne ikke hentes. Viser alle sanger.');
   }
   const libraryFilter = songbookFilter('songbook-filter', 'library', filterBooks, () => selectedBook, selectFilter);
   const filter = libraryFilter.button;
@@ -98,17 +116,16 @@ export function startSongLibrary(
   add.setAttribute('aria-haspopup', 'menu');
   add.setAttribute('aria-expanded', 'false');
   byId('library').append(add);
-  retry.addEventListener('click', () => options.reload());
 
   function selectFilter(id: string | null, book?: Songbook) {
     selectedBook = id;
     const known = book ?? remoteFilterBook;
     remoteFilterBook = known?.id === id && !songbooks.some(local => local.id === id) ? known : undefined;
+    const message = messages.begin('songbook-filter');
     try {
       saveSongbookFilter(__APP_ENV__.namespace, id);
-      filterStatus.textContent = '';
     } catch {
-      filterStatus.textContent = 'Filteret er endret, men sangbokvalget kunne ikke lagres til neste oppstart.';
+      message.error('Filteret er endret, men sangbokvalget kunne ikke lagres til neste oppstart.');
     }
     draw();
     options.filterChanged();
@@ -174,8 +191,14 @@ export function startSongLibrary(
    * hentet mange sanger (#282).
    */
   function draw(first: readonly Song[] = []) {
+    if (readError) {
+      drawing++;
+      list.replaceChildren();
+      status.textContent = readError;
+      status.classList.add('empty-library');
+      return;
+    }
     const songs = files.songs;
-    status.dataset.error = 'false';
     const bookName = filterBooks().find(book => book.id === selectedBook)?.name ?? 'Alle';
     libraryFilter.render();
     const visible = listedSongs(songs),
@@ -250,6 +273,7 @@ export function startSongLibrary(
       options.chooseTarget('Flytt til sangbok', opener, null, resolve, () => resolve(null), song.songbookId),
     );
     if (!target) return;
+    const message = messages.begin(`move:${song.id}`);
     try {
       const plan = await storage.prepareTransfer(song.songbookId, target, undefined, {songId: song.id});
       if (plan.matches.length && !(await confirmMove('same-title', opener))) return;
@@ -265,9 +289,7 @@ export function startSongLibrary(
         ?.querySelector<HTMLElement>('.row-menu');
       (menu ?? list.querySelector<HTMLElement>('.row-choice') ?? add).focus({preventScroll: true});
     } catch (cause) {
-      status.classList.remove('empty-library');
-      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke flytte sangen. Prøv igjen.';
-      status.dataset.error = 'true';
+      message.error(cause instanceof Error ? cause.message : 'Kunne ikke flytte sangen. Prøv igjen.');
     }
   }
   /**
@@ -280,6 +302,7 @@ export function startSongLibrary(
       options.chooseTarget('Kopier til sangbok', opener, null, resolve, () => resolve(null), song.songbookId),
     );
     if (!target) return;
+    const message = messages.begin(`copy:${song.id}`);
     try {
       const plan = await storage.prepareTransfer(song.songbookId, target, undefined, {songId: song.id});
       if (plan.matches.length && !(await confirmCopy(opener))) return;
@@ -296,9 +319,7 @@ export function startSongLibrary(
         ?.querySelector<HTMLElement>('.row-menu');
       (menu ?? list.querySelector<HTMLElement>('.row-choice') ?? add).focus({preventScroll: true});
     } catch (cause) {
-      status.classList.remove('empty-library');
-      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke kopiere sangen. Prøv igjen.';
-      status.dataset.error = 'true';
+      message.error(cause instanceof Error ? cause.message : 'Kunne ikke kopiere sangen. Prøv igjen.');
     }
   }
   /**
@@ -338,21 +359,26 @@ export function startSongLibrary(
   }
   /**
    * Leser biblioteket på nytt, sanger og setlister sammen i én lesing (#180 8). Et eldre svar som kommer
-   * etter et nyere, forkastes.
+   * etter et nyere, forkastes. Mislykkes lesingen, prøver appen igjen i omtrent ett sekund før den sier fra
+   * på listens plass (#295).
    */
   async function read(): Promise<boolean> {
     const generation = ++readGeneration;
-    retry.hidden = true;
     reading = true;
-    readError = undefined;
     options.changed({});
     let result: PromiseSettledResult<LibrarySnapshot>, seen: number;
-    do {
+    const pauses = [...retryPauses];
+    for (;;) {
       // Endrer brukeren noe mens biblioteket leses, kan svaret være eldre enn endringen.
       seen = edits;
       [result] = await Promise.allSettled([storage.library()]);
       if (generation !== readGeneration) return false;
-    } while (seen !== edits);
+      if (result.status === 'fulfilled' ? seen === edits : !pauses.length) break;
+      if (result.status === 'fulfilled') continue;
+      const pause = pauses.shift();
+      await new Promise(resolve => setTimeout(resolve, pause));
+      if (generation !== readGeneration) return false;
+    }
     reading = false;
     try {
       if (result.status === 'rejected') throw result.reason;
@@ -369,6 +395,7 @@ export function startSongLibrary(
         if (bookId === selectedBook) remoteFilterBook = cached?.books.find(book => book.id === bookId);
       }
       ready = true;
+      readError = undefined;
       filter.disabled = false;
       add.disabled = options.importing();
       accept(snapshot);
@@ -376,14 +403,12 @@ export function startSongLibrary(
     } catch (error) {
       if (generation !== readGeneration) return false;
       ready = false;
-      readError = error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.';
+      readError = unreadable(error);
       filter.disabled = add.disabled = true;
-      drawing++;
-      list.replaceChildren();
-      status.classList.remove('empty-library');
-      status.textContent = readError;
-      retry.hidden = false;
+      draw();
       options.changed({});
+      // Appen kan være fremme når den andre fanen lukkes, så den leser også uten at brukeren kommer tilbake.
+      void storage.blocked()?.then(() => (readError ? read() : undefined));
       return false;
     }
   }
@@ -446,7 +471,7 @@ export function startSongLibrary(
     selected: () => selectedBook,
     select: selectFilter,
     accept,
-    draw: () => draw(),
+    read,
     refresh,
     find: (id: string) => files.songs.find(song => song.id === id),
     /** Undertekst på sangraden, som i Sanger; brukes også av setlisten (#119 F08). */
@@ -458,7 +483,7 @@ export function startSongLibrary(
     saveInBook,
     /** Setlistene slik de sist ble lest; ingen når lesingen mislyktes eller ikke er gjort. */
     setlists: () => (ready ? (files.setlists as readonly Setlist[]) : undefined),
-    /** Feilen fra siste lesing av biblioteket. */
+    /** Hvorfor biblioteket ikke kan leses, til det er lest. */
     readError: () => readError,
     /** En lesing av biblioteket pågår. */
     reading: () => reading,
@@ -493,18 +518,6 @@ export function startSongLibrary(
     lockImport(importing: boolean) {
       add.disabled = importing || !ready;
       for (const row of list.querySelectorAll<HTMLButtonElement>('[data-song-id]')) row.disabled = importing;
-    },
-    message(text: string, error = false) {
-      status.classList.remove('empty-library');
-      status.textContent = text;
-      status.dataset.error = String(error);
-    },
-    failed(text: string) {
-      status.textContent = text;
-      retry.hidden = false;
-    },
-    hideRetry() {
-      retry.hidden = true;
     },
   };
 }

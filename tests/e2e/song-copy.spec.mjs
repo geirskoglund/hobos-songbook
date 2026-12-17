@@ -4,6 +4,7 @@ import {dropboxMock} from './dropbox-mock.mjs';
 import {
   beginImport,
   editSong,
+  errorMessages,
   goSongs,
   importAndOpenSong,
   importListChecked,
@@ -275,4 +276,35 @@ test('#202 1, 5, 7: an imported song has a row menu with Last ned and Kopier til
   await offered.click();
   await page.getByRole('button', {name: 'Utfør', exact: true}).click();
   await expect.poll(() => Boolean(mock.find('/Songbooks/Band/Shared/Alfa.cho'))).toBe(true);
+});
+
+test('#295: a failed copy shows its error in the message box, and the next try on the same song removes it', async ({
+  page,
+}) => {
+  await page.goto(url);
+  const song = await importAndOpenSong(page, 'egen.cho', '{t: Egen}\nOrd\n');
+  await go(page, 'Sangbøker');
+  await page.locator('#add-songbook').click();
+  await page.getByLabel('Navn', {exact: true}).fill('Band');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect(page.locator('#songbook-list li')).toHaveCount(2);
+  await goSongs(page);
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      const request = add.apply(this, args);
+      if (this.name === 'songs') this.transaction.abort();
+      return request;
+    };
+    window.restoreAdd = () => (IDBObjectStore.prototype.add = add);
+  });
+  await openCopy(page, song.id);
+  await copyTo(page, 'Band');
+  await expect(errorMessages(page)).toContainText('Kunne ikke kopiere sangen.');
+  await expect(page.locator('#library-status')).toBeEmpty();
+  await page.evaluate(() => window.restoreAdd());
+  await openCopy(page, song.id);
+  await copyTo(page, 'Band');
+  await expect(page.locator('.message')).toHaveCount(0);
+  await expect.poll(async () => (await savedSongs(page)).filter(item => item.songbookId !== 'standard').length).toBe(1);
 });

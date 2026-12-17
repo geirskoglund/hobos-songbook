@@ -10,6 +10,7 @@ import {
   tool,
   fillValue,
   updateButton,
+  errorMessages,
 } from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const song = id => ({
@@ -614,7 +615,7 @@ test('stale empty-book deletion rereads songs and setlists and requires a target
   });
   await button(box, 'Slett').click();
   await expect(box).toHaveCount(0);
-  await expect(page.locator('#filter-status')).toContainText('kunne ikke lagres');
+  await expect(errorMessages(page)).toContainText('kunne ikke lagres');
   await goSongs(page);
   await expect(page.locator('#songbook-filter')).toHaveText('Alle');
   expect((await savedSongs(page))[0].songbookId).toBe('standard');
@@ -754,7 +755,7 @@ test('failed and cancelled imports keep the suggestion; filename-copy confirmati
   await page
     .locator('#song-file')
     .setInputFiles({name: 'feil.txt', mimeType: 'text/plain', buffer: Buffer.from([0xff, 0xfe])});
-  await expect(page.locator('#library-status')).toHaveText('Innholdet i feil.txt kunne ikke leses');
+  await expect(errorMessages(page)).toHaveText('Innholdet i feil.txt kunne ikke leses');
   expect(await savedSongs(page)).toEqual([]);
   let step = await newStep(page);
   await expect(step.getByRole('button', {name: 'Sangbok: Standard', exact: true})).toBeVisible();
