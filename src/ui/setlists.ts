@@ -12,6 +12,7 @@ import {setSetlistPlay, showPage} from './layout.ts';
 import {setlistPage} from './setlist-page.ts';
 import {listReturn, returnToList, restoreUpdateView, type UpdateView} from './update-view.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
+import type {Messages} from './messages.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {PublicationChoice, PublicationResult, PublicationView} from '../sync/model.ts';
 import {publicationError} from '../sync/publication.ts';
@@ -22,6 +23,7 @@ import {publicationError} from '../sync/publication.ts';
  */
 export function startSetlists(
   storage: ReturnType<typeof songStorage>,
+  messages: Messages,
   options: {
     /** Bøkene filteret viser, og valget det deler med Sanger og Publisering. */
     books: () => {id: string; name: string}[];
@@ -81,12 +83,11 @@ export function startSetlists(
   let drawn = '';
   let writing: Promise<void> | undefined, nameEditor: ReturnType<typeof nameDialog> | undefined;
   /**
-   * #185: meldingen fra siste Publiser eller Avpubliser, valget den gjelder, og om en publisering
-   * pågår. Meldingen står til valget er fullført, også når Synkroniser fullfører det.
+   * #185: valgene i Publiser og Avpubliser som mislyktes, etter setlistens ID, med feilmeldingen. Feilen
+   * forsvinner når valget er fullført, også når Synkroniser fullfører det, eller setlisten er slettet.
    */
-  let notice = '',
-    unfinished: {id: string; published: boolean} | undefined,
-    publishing = false,
+  const unfinished = new Map<string, {published: boolean; message: ReturnType<Messages['begin']>}>();
+  let publishing = false,
     opening = false;
   const filter = songbookFilter('setlist-songbook-filter', 'setlists', options.books, options.selected, options.select);
   const add = floatingAction('Ny setliste', () => {
@@ -128,6 +129,7 @@ export function startSetlists(
     window.scrollTo(0, 0);
   }
   function draw() {
+    void settle();
     filter.render();
     const all = options.setlists(),
       error = options.readError();
@@ -137,14 +139,8 @@ export function startSetlists(
       // En lesing som mislyktes, viser feilen til setlistene er lest.
       list.replaceChildren();
       drawn = '';
-      status.classList.add('empty-library');
       status.textContent = error ?? '';
       return;
-    }
-    // #185: meldingen om en setliste som ikke lenger finnes, forsvinner med den.
-    if (unfinished && !all.some(item => item.id === unfinished!.id)) {
-      unfinished = undefined;
-      notice = '';
     }
     const book = options.selected();
     const visible = [...all]
@@ -168,11 +164,10 @@ export function startSetlists(
     }
     const bookName = options.books().find(known => known.id === book)?.name ?? 'Alle';
     status.textContent = visible.length
-      ? notice
+      ? ''
       : all.length
         ? `Ingen setlister i ${bookName}. Velg en annen sangbok, eller bruk plussknappen for å opprette en setliste.`
         : 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.';
-    status.classList.toggle('empty-library', !visible.length);
   }
   /** En rad i oversikten. */
   function row(item: Setlist, details: string[], statuses: ReturnType<typeof rowStatuses>) {
@@ -231,41 +226,47 @@ export function startSetlists(
   }
   /**
    * #128 F02, F17: Publiser og Avpubliser utføres med en gang, gjennom samme publisering som
-   * Publisering. Kan den ikke bekreftes, står meldingen i statuslinjen øverst.
+   * Publisering. Kan den ikke bekreftes, vises feilen i meldingsboksen.
    */
   async function publish(item: Setlist, published: boolean) {
     if (publishing) return;
     publishing = true;
-    notice = '';
-    unfinished = undefined;
-    draw();
+    unfinished.delete(item.id);
+    const message = messages.begin(`publish:${item.id}`);
+    let failure: string | undefined;
     try {
-      const result = await options.publish([{id: item.id, published, field: 'setlists'}]);
-      notice = result.message ?? '';
+      failure = (await options.publish([{id: item.id, published, field: 'setlists'}])).message;
     } catch (cause) {
-      notice = publicationError(cause, 'setlists');
-    } finally {
-      if (notice) unfinished = {id: item.id, published};
-      publishing = false;
-      draw();
+      failure = publicationError(cause, 'setlists');
+    }
+    if (failure && !(await fulfilled(item.id, published))) {
+      message.error(failure);
+      unfinished.set(item.id, {published, message});
+    }
+    publishing = false;
+    draw();
+  }
+  /** Setlisten har publiseringsstatusen valget gjaldt, eller finnes ikke lenger. */
+  async function fulfilled(id: string, published: boolean) {
+    const view = await options.publication().catch(() => undefined),
+      all = options.setlists();
+    return (
+      Boolean(all && !all.some(item => item.id === id)) ||
+      view?.setlists.find(setlist => setlist.id === id)?.published === published
+    );
+  }
+  /** Fjerner feilene om valg som er fullført. */
+  async function settle() {
+    for (const [id, waiting] of [...unfinished]) {
+      if (!(await fulfilled(id, waiting.published)) || unfinished.get(id) !== waiting) continue;
+      unfinished.delete(id);
+      waiting.message.end();
     }
   }
   /** Biblioteket har lest setlistene på nytt, eller en er lagret: oversikten og åpen setliste viser dem. */
   function shown() {
     draw();
     showOpen();
-    void settled();
-  }
-  /** Meldingen forsvinner når setlisten har fått publiseringsstatusen valget gjaldt. */
-  async function settled() {
-    const waiting = unfinished;
-    if (!waiting || publishing) return;
-    const view = await options.publication().catch(() => undefined);
-    const done = view?.setlists.find(setlist => setlist.id === waiting.id)?.published === waiting.published;
-    if (!done || unfinished !== waiting) return;
-    unfinished = undefined;
-    notice = '';
-    draw();
   }
   /** Åpen setliste viser lagret innhold og bibliotekets gjeldende sanger. */
   function showOpen() {
@@ -345,14 +346,16 @@ export function startSetlists(
    * Oversikten ruller til toppen, der kopien står, og kopien får fokus.
    */
   async function duplicate(item: Setlist) {
-    const id = crypto.randomUUID();
+    const id = crypto.randomUUID(),
+      message = messages.begin(`duplicate:${item.id}`);
     try {
       const saved = await editing(id, () => storage.duplicateSetlist(item.id, id));
       options.library.saved('setlists', saved);
       window.scrollTo(0, 0);
-      query(`setlist-${id}`).focus({preventScroll: true});
+      // Sangbokfilteret kan være endret imens, og da står ikke kopien i oversikten.
+      document.getElementById(`setlist-${id}`)?.focus({preventScroll: true});
     } catch (cause) {
-      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke duplisere setlisten. Prøv igjen.';
+      message.error(cause instanceof Error ? cause.message : 'Kunne ikke duplisere setlisten. Prøv igjen.');
     }
   }
   function remove(opener: HTMLElement, item: Setlist) {

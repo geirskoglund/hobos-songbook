@@ -73,7 +73,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
       void navigate('library');
     },
   });
-  const setlists = startSetlists(storage, {
+  const setlists = startSetlists(storage, messages, {
     books: library.books,
     selected: library.selected,
     select: library.select,
