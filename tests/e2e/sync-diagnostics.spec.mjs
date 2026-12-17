@@ -146,6 +146,8 @@ test('a run deferred while an earlier failure stands is logged as deferred with 
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
   await syncPage(page);
   await fail(page, mock);
+  // The failure shows a moment before the run has ended, and a run under way takes up no new trigger.
+  await expect(page.locator('#dropbox-sync')).not.toHaveAttribute('data-syncing');
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect
     .poll(() =>
