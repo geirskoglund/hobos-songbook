@@ -87,8 +87,8 @@ for (const {name, field, open} of popups)
     await expect(more).toBeDisabled();
     expect(await touch.allowed()).toEqual(Array(10).fill(false));
 
-    // The keyboard still works after taps, and zooming with two fingers is left to the browser.
-    await page.keyboard.press('ArrowLeft');
+    // Zooming with two fingers is left to the browser.
+    await number.press('ArrowLeft');
     await value(max - 1);
     await expect(number.locator('..')).toHaveCSS('touch-action', 'manipulation');
     const a = await touch.at(less),
@@ -114,3 +114,39 @@ test('#286: a finger dragged off plus does not change the value', async ({page})
   await touch.taps(point, 1);
   await expect(number).toHaveText('1');
 });
+
+/** Hvor tastaturet er etter hvert trykk: Enter og mellomrom skal virke på det man trykket på. */
+for (const {name, field, open} of popups)
+  test(`#286: the keyboard continues from what was tapped in ${name}`, async ({page}) => {
+    await page.goto(url);
+    if (name !== 'Pause') await importAndOpenSong(page, 'trykk.txt', 'Ord');
+    await open(page);
+    const dialog = page.getByRole('dialog', {name, exact: true}),
+      number = dialog.getByRole('spinbutton', {name: field, exact: true}),
+      more = dialog.getByRole('button', {name: `Øk ${field.toLowerCase()}`, exact: true}),
+      less = dialog.getByRole('button', {name: `Reduser ${field.toLowerCase()}`, exact: true}),
+      touch = await touching(page),
+      value = expected => expect(number).toHaveAttribute('aria-valuenow', String(expected));
+    await touch.taps(await touch.at(more), 2);
+    await value(2);
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Enter');
+    await value(3);
+    await page.keyboard.press('Space');
+    await value(4);
+    await less.focus();
+    await touch.taps(await touch.at(more), 1);
+    await page.keyboard.press('Enter');
+    await value(6);
+    await touch.taps(await touch.at(number), 1);
+    await expect(number).toBeFocused();
+    await expect(dialog).toBeVisible();
+
+    // At the maximum, where the tapped button is disabled.
+    await number.press('End');
+    await number.press('ArrowLeft');
+    const max = Number(await number.getAttribute('aria-valuemax'));
+    await touch.taps(await touch.at(more), 3);
+    await value(max);
+    await expect(dialog).toBeFocused();
+  });

@@ -205,7 +205,7 @@ export function numericValue(options: {
     }
   });
   element.append(less, number, more);
-  preventTapZoom(element, number);
+  preventTapZoom(element);
   show();
   return {
     element,
@@ -227,10 +227,10 @@ const tapSlop = 15;
 
 /**
  * Raske trykk skal ikke zoome (#286); noen mobilnettlesere zoomer ved dobbelttrykk tross touch-action.
- * Å stoppe standardhandlingen hindrer også nettleserens klikk, så knappen klikkes herfra. Lange trykk,
+ * Å stoppe standardhandlingen hindrer også nettleserens klikk og fokus, så begge gjøres herfra. Lange trykk,
  * drag og flere fingre er ikke dobbelttrykk og overlates til nettleseren.
  */
-function preventTapZoom(element: HTMLElement, focus: HTMLElement) {
+function preventTapZoom(element: HTMLElement) {
   let tap: {x: number; y: number; time: number} | undefined;
   element.addEventListener(
     'touchstart',
@@ -257,9 +257,13 @@ function preventTapZoom(element: HTMLElement, focus: HTMLElement) {
       )
         return;
       event.preventDefault();
-      // Nettleseren flytter ikke lenger fokus hit; piltastene skal virke etter et trykk.
-      if (!element.contains(document.activeElement)) focus.focus({preventScroll: true});
-      (event.target as Element).closest('button')?.click();
+      const target = event.target as Element;
+      // Fokus flyttes som nettleseren ellers ville gjort: til det som ble trykket, eller til dialogen når
+      // knappen er deaktivert. Enter og mellomrom virker da på det brukeren sist trykket på.
+      (target.closest<HTMLElement>('button:enabled, [tabindex]') ?? element.closest('dialog'))?.focus({
+        preventScroll: true,
+      });
+      target.closest('button')?.click();
     },
     {passive: false},
   );
