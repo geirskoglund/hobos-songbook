@@ -123,6 +123,12 @@ export function syncController(
    */
   let missed: string | undefined;
   /**
+   * The network went away, or came back, during the run under way. If the run then fails, or the lost
+   * network cut it short, the network being back starts one new run when it has ended (#289).
+   */
+  let networkLost = false,
+    networkBack = false;
+  /**
    * The last run stopped while this device holds the lock and waits for a job at Dropbox (#264). Only then
    * does a timer start a run, about a minute later, and so does the app becoming visible again.
    */
@@ -290,7 +296,9 @@ export function syncController(
       /** Why the run was deferred, for the timing log. */
       deferred: string | undefined,
       /** The run waits for another device's lock: milliseconds until the device looks again (#265). */
-      foreign: number | undefined;
+      foreign: number | undefined,
+      /** The network went away during the run and cut it short without a failure (#289). */
+      cutShort = false;
     /** Kjøringen har tatt inn noe fra Dropbox, også en automatisk kjøring med et valg i konfliktdialogen. */
     let fetched = false;
     activeManual = wasManual;
@@ -298,6 +306,7 @@ export function syncController(
     requestedManual = false;
     running = true;
     missed = undefined;
+    networkLost = networkBack = false;
     changedDuringRun = false;
     changedDuringPopup = false;
     error = null;
@@ -385,6 +394,10 @@ export function syncController(
       if (cause instanceof DeferredSync) {
         deferred = cause.message;
         pausedRun = cause.reason === 'session' || ticket !== epoch;
+        cutShort =
+          networkLost &&
+          !(cause instanceof JobPending) &&
+          (cause.reason === 'connection' || cause.reason === 'changed');
       }
       if (cause instanceof JobPending) jobPending = true;
       if (cause instanceof ForeignLock) foreign = cause.after;
@@ -435,21 +448,34 @@ export function syncController(
       if (wasManual) requestedManual = true;
       else if (state.conflicts.length) immediate = true;
     }
-    const after = pausedRun ? missed : undefined,
-      rerun = (changedDuringRun || after !== undefined) && !paused && !hooks.busy(),
+    const afterNetwork = networkBack && (reported.size > 0 || cutShort),
+      after = afterNetwork
+        ? 'nett tilbake'
+        : changedDuringRun
+          ? 'lokal endring under forrige kjøring'
+          : pausedRun
+            ? missed
+            : undefined,
+      rerun = after !== undefined && !paused && !hooks.busy(),
       // An interrupted automatic run leaves the conflict dialog to the new run that takes up the change,
-      // also when it carried a choice from the dialog (#198).
-      handedOn = rerun && !completed && !wasManual;
+      // also when it carried a choice from the dialog (#198). So does a Synkroniser that the new run
+      // after the network came back carries on as a Synkroniser (#289).
+      handedOn = rerun && (wasManual ? afterNetwork && requestedManual : !completed);
     if (rerun) {
-      const trigger = changedDuringRun ? 'lokal endring under forrige kjøring' : after!;
       changedDuringRun = false;
       if (handedOn && resolution) immediate = true;
-      queueMicrotask(() => {
-        void execute(trigger);
-      });
+      if (afterNetwork && wasManual && !handedOn) {
+        // The dialog of this Synkroniser waits for the new run: a choice made during a run is not taken up.
+        immediate = false;
+        await execute(after);
+      } else
+        queueMicrotask(() => {
+          void execute(after);
+        });
     }
     if (
-      (wasManual || (!handedOn && (immediate || resolution))) &&
+      !handedOn &&
+      (wasManual || immediate || resolution) &&
       (!recoveryRequired || wasManual) &&
       !paused &&
       !hooks.busy()
@@ -728,9 +754,11 @@ export function syncController(
     else void execute('lokal endring');
   }
   function online() {
+    networkBack = true;
     void execute('nett tilbake');
   }
   function offline() {
+    networkLost = true;
     cancelPending();
     notify();
   }
