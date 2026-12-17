@@ -220,58 +220,72 @@ test('Synkroniser cut short by the network: the new run carries it on as a Synkr
   await expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /);
 });
 
-test('a conflict after a failed Synkroniser is shown when the new run is done, and the choice is carried out', async ({
-  page,
-  context,
-}) => {
-  const mock = await dropboxMock(context),
-    path = '/Songbooks/Standard/Private/Øving.setlist',
-    file = () => JSON.parse(mock.find(path).text),
-    dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
-  await page.goto(url);
-  await expect.poll(async () => (await runs(page)).length).toBe(1);
-  await openMenu(page);
-  await page.getByRole('button', {name: 'Setlister', exact: true}).click();
-  await page.locator('#add-setlist').click();
-  await page.getByRole('button', {name: 'Fortsett', exact: true}).click();
-  await page.getByLabel('Navn', {exact: true}).fill('Øving');
-  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-  await expect(page.locator('#page-title')).toHaveText('Øving');
-  await page.locator('#back').click();
-  await expect.poll(() => mock.find(path) && file().name).toBe('Øving');
-  mock.put(path, JSON.stringify({...file(), name: 'Fra Dropbox'}));
-  await page.locator('#setlist-list .row-menu').click();
-  await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
-  await page.getByLabel('Navn', {exact: true}).fill('Lokal');
-  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-  // Postponed, so the next Synkroniser asks again.
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await openMenu(page);
-  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
-  await importListChecked(page);
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  const before = (await runs(page)).length,
-    called = () => mock.calls.filter(call => call.endpoint.endsWith('/list_folder/continue')).length;
-  const first = mock.hold('/list_folder/continue');
-  mock.calls.length = 0;
-  await page.locator('#dropbox-sync').click();
-  await expect.poll(called).toBe(1);
-  await networkBack(page);
-  mock.fault('/list_folder/continue', 500);
-  const second = mock.hold('/list_folder/continue');
-  first();
-  await expect.poll(called).toBe(2);
-  await page.waitForTimeout(500);
-  await expect(dialog).toHaveCount(0);
-  second();
-  await expect(dialog).toBeVisible();
-  expect((await runs(page)).slice(before)).toMatchObject([
-    {trigger: 'Synkroniser', outcome: 'failed'},
-    {trigger: 'nett tilbake'},
-  ]);
-  await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
-  await expect.poll(() => file().name).toBe('Lokal');
-  await expect(dialog).toHaveCount(0);
-});
+for (const again of ['no', 'the network', 'a local change'])
+  test(`a conflict after a failed Synkroniser is shown when the new runs are done, and the choice is carried out (${again} further run)`, async ({
+    page,
+    context,
+  }) => {
+    const mock = await dropboxMock(context),
+      path = '/Songbooks/Standard/Private/Øving.setlist',
+      file = () => JSON.parse(mock.find(path).text),
+      dialog = page.getByRole('dialog', {name: 'Synkroniseringskonflikt', exact: true});
+    await page.goto(url);
+    await expect.poll(async () => (await runs(page)).length).toBe(1);
+    await openMenu(page);
+    await page.getByRole('button', {name: 'Setlister', exact: true}).click();
+    await page.locator('#add-setlist').click();
+    await page.getByRole('button', {name: 'Fortsett', exact: true}).click();
+    await page.getByLabel('Navn', {exact: true}).fill('Øving');
+    await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+    await expect(page.locator('#page-title')).toHaveText('Øving');
+    await page.locator('#back').click();
+    await expect.poll(() => mock.find(path) && file().name).toBe('Øving');
+    mock.put(path, JSON.stringify({...file(), name: 'Fra Dropbox'}));
+    await page.locator('#setlist-list .row-menu').click();
+    await page.getByRole('menuitem', {name: 'Endre info', exact: true}).click();
+    await page.getByLabel('Navn', {exact: true}).fill('Lokal');
+    await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+    // Postponed, so the next Synkroniser asks again.
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await openMenu(page);
+    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+    await importListChecked(page);
+    await expect(page.locator('#dropbox-sync')).toBeEnabled();
+    const before = (await runs(page)).length,
+      called = () => mock.calls.filter(call => call.endpoint.endsWith('/list_folder/continue')).length;
+    let release = mock.hold('/list_folder/continue');
+    mock.calls.length = 0;
+    await page.locator('#dropbox-sync').click();
+    await expect.poll(called).toBe(1);
+    await networkBack(page);
+    /** The held run fails, the next one is held, and the dialog is not shown meanwhile. */
+    const failHeld = async count => {
+      mock.fault('/list_folder/continue', 500);
+      const next = mock.hold('/list_folder/continue');
+      release();
+      release = next;
+      await expect.poll(called).toBe(count);
+      await page.waitForTimeout(500);
+      await expect(dialog).toHaveCount(0);
+    };
+    await failHeld(2);
+    if (again !== 'no') {
+      if (again === 'the network') await networkBack(page);
+      else await page.evaluate(() => document.dispatchEvent(new Event('library-local-change')));
+      await failHeld(3);
+    }
+    release();
+    await expect(dialog).toBeVisible();
+    const triggers = (await runs(page)).slice(before).map(run => run.trigger);
+    expect(triggers).toEqual([
+      'Synkroniser',
+      'nett tilbake',
+      ...(again === 'no' ? [] : [again === 'the network' ? 'nett tilbake' : 'lokal endring under forrige kjøring']),
+    ]);
+    await dialog.getByRole('button', {name: 'Lokal versjon', exact: true}).click();
+    await expect.poll(() => file().name).toBe('Lokal');
+    await page.waitForTimeout(500);
+    await expect(dialog).toHaveCount(0);
+  });

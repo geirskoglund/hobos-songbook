@@ -129,6 +129,11 @@ export function syncController(
   let networkLost = false,
     networkBack = false;
   /**
+   * A Synkroniser was not completed, and the network being back started a new run: the conflict dialog is
+   * shown when the new runs are done, however many they are (#289).
+   */
+  let dialogDue = false;
+  /**
    * The last run stopped while this device holds the lock and waits for a job at Dropbox (#264). Only then
    * does a timer start a run, about a minute later, and so does the app becoming visible again.
    */
@@ -457,31 +462,24 @@ export function syncController(
             ? missed
             : undefined,
       rerun = after !== undefined && !paused && !hooks.busy(),
+      // The user asked for this run, or for the one it follows after the network came back.
+      byUser = wasManual || dialogDue,
       // An interrupted automatic run leaves the conflict dialog to the new run that takes up the change,
-      // also when it carried a choice from the dialog (#198). So does a Synkroniser that the new run
-      // after the network came back carries on as a Synkroniser (#289).
-      handedOn = rerun && (wasManual ? afterNetwork && requestedManual : !completed);
+      // also when it carried a choice from the dialog (#198). After the network came back, so does a
+      // Synkroniser: a choice made during a run is not taken up (#289).
+      handedOn = rerun && (byUser ? afterNetwork || dialogDue : !completed);
     if (rerun) {
       changedDuringRun = false;
       if (handedOn && resolution) immediate = true;
-      if (afterNetwork && wasManual && !handedOn) {
-        // The dialog of this Synkroniser waits for the new run: a choice made during a run is not taken up.
-        immediate = false;
-        await execute(after);
-      } else
-        queueMicrotask(() => {
-          void execute(after);
-        });
+      if (handedOn && byUser) dialogDue = true;
+      queueMicrotask(() => {
+        void execute(after);
+      });
     }
-    if (
-      !handedOn &&
-      (wasManual || immediate || resolution) &&
-      (!recoveryRequired || wasManual) &&
-      !paused &&
-      !hooks.busy()
-    ) {
+    if (!handedOn && (byUser || immediate || resolution) && (!recoveryRequired || byUser) && !paused && !hooks.busy()) {
       immediate = false;
-      await conflicts(wasManual);
+      dialogDue = false;
+      await conflicts(byUser);
     }
   }
   async function conflicts(manualIntent = false) {
@@ -769,6 +767,7 @@ export function syncController(
       waiting = false;
       cancelPending();
       requestedManual = false;
+      dialogDue = false;
       clearFailure();
       void refresh();
     }
@@ -876,6 +875,7 @@ export function syncController(
     invalidate();
     waiting = false;
     requestedManual = false;
+    dialogDue = false;
     clearFailure();
     try {
       await adapter.disconnect();
