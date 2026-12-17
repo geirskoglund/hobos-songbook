@@ -40,6 +40,8 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
   let message: ReturnType<Messages['begin']> | undefined;
   /** Versjonen brukeren har fått melding om. Lukkes meldingen, kommer den ikke tilbake for samme versjon. */
   let told: string | undefined;
+  /** Brukeren har trykket Oppdater, og versjonen vurderes på nytt. Da meldes den ikke, den tas i bruk. */
+  let choosing = false;
   const updateButton = {label: 'Oppdater', run: () => void applyUpdate(true)};
   const beginMessage = () => (message = messages.begin('update'));
   function failed(text: string) {
@@ -114,7 +116,7 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
     const version = `${info.sha} ${info.pr}`;
     if (version !== told) {
       told = version;
-      beginMessage().info('En ny versjon av appen er tilgjengelig.', updateButton);
+      if (!choosing) beginMessage().info('En ny versjon av appen er tilgjengelig.', updateButton);
     }
     button.textContent = 'Oppdater appen';
     return 'different';
@@ -190,7 +192,9 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
       return;
     }
     beginMessage();
+    choosing = true;
     const result = await inspect(); // Recheck a notice that may have been superseded in another tab.
+    choosing = false;
     if (applying || reloading) return;
     if (!announced) {
       if (result === 'unknown') message?.error('Kunne ikke bekrefte versjonen. Prøv igjen.', updateButton);

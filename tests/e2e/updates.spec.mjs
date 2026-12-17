@@ -356,6 +356,18 @@ const ignoreActivation = page =>
     };
   });
 
+/** Tar vare på tekstene boksen får etter dette, også dem som bare vises et øyeblikk. */
+const recordMessages = page =>
+  page.evaluate(() => {
+    const stack = document.querySelector('.messages');
+    window.seen = [];
+    new MutationObserver(() => window.seen.push(stack.textContent)).observe(stack, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
+
 test('#294 the message has the text, Oppdater and the cross, and the app text in Innstillinger is unchanged', async ({
   page,
   request,
@@ -462,9 +474,63 @@ test('#294 Oppdater says so when the version cannot be confirmed, and tries agai
   await expect(page.locator('.message')).toHaveText('Kunne ikke bekrefte versjonen. Prøv igjen.Oppdater');
   await expect(page.locator('.message')).toHaveAttribute('data-kind', 'error');
   await page.evaluate(() => window.allowAnswer());
+  await ignoreActivation(page);
+  await recordMessages(page);
+  await updateButton(page).click();
+  await expect.poll(() => page.evaluate(() => window.activations)).toBe(1);
+  await page.clock.runFor(600);
+  await expect(page.locator('.message')).toHaveText('Tar i bruk den nye versjonen…');
+  await expect(updateButton(page)).toHaveCount(0);
+  expect((await page.evaluate(() => window.seen)).join()).not.toContain('tilgjengelig');
+  await page.evaluate(() => window.allowActivation());
+  await page.clock.runFor(15_000);
   await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('eeeeeee');
 });
+
+for (const from of ['meldingen', 'Innstillinger'])
+  test(`#294 Oppdater in ${from} goes on with a newer version that is confirmed by the press`, async ({
+    page,
+    request,
+  }) => {
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await page.clock.install();
+    await page.goto(url);
+    await ready(page);
+    await publish(page, request);
+    await expect(updateMessage(page)).toBeVisible();
+    if (from === 'Innstillinger') {
+      await closeMessage(page).click();
+      await openSettings(page);
+    }
+    // Den enda nyere versjonen svarer først etter trykket.
+    await page.evaluate(() => {
+      const original = ServiceWorker.prototype.postMessage;
+      const held = [];
+      window.activations = 0;
+      window.asked = 0;
+      ServiceWorker.prototype.postMessage = function (message, ...rest) {
+        if (message?.type === 'SKIP_WAITING') window.activations++;
+        else {
+          window.asked++;
+          held.push(() => original.call(this, message, ...rest));
+        }
+      };
+      window.answer = () => held.splice(0).forEach(send => send());
+    });
+    await publish(page, request, 'newer');
+    await expect.poll(() => page.evaluate(() => window.asked)).toBeGreaterThan(0);
+    await recordMessages(page);
+    await (from === 'meldingen' ? updateButton(page) : page.locator('#update')).click();
+    await page.evaluate(() => window.answer());
+    await expect.poll(() => page.evaluate(() => window.activations)).toBe(1);
+    await page.clock.runFor(600);
+    await expect(page.locator('.message')).toHaveText('Tar i bruk den nye versjonen…');
+    await expect(updateButton(page)).toHaveCount(0);
+    expect((await page.evaluate(() => window.seen)).join()).not.toContain('tilgjengelig');
+    await page.clock.runFor(15_000);
+    await expect(page.locator('.message')).toHaveText('Oppdateringen er ikke tatt i bruk ennå. Prøv igjen.Oppdater');
+  });
 
 test('#294 an import holds the update back until it is done', async ({page, request}) => {
   await page.goto(url);
