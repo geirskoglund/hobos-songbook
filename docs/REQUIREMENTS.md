@@ -22,6 +22,26 @@ Opprinnelig grunnlag er den daterte spesifikasjonen 5. november 2026 i [issue #1
 
 - **[B] Felles designsystem (#23):** Organisk brukes i alle eksisterende flater. Hovedmenyen er et høyre sidepanel under synlig header med hamburger og rekkefølgen Sanger, Setlister, Synkronisering, Sangbøker, Publisering ved konfigurert Dropbox-tilkobling, Filer og bunnforankret Innstillinger; Innstillinger er egen side. Setlister har oversikt/navneadministrasjon og tom detaljside; Synkronisering bruker eksisterende kontroller og paneler for Dropbox. Publisering følger §8. Dialoger gjenbruker ramme/footer for 1/2/3 handlinger uten endret lagringsbetydning. Kontroller implementeres én gang og kalles fra flere steder; overordnet layout vedlikeholdes ett sted.
 
+### Meldinger
+
+Meldinger om info og feil vises i meldingsboksen (M01 i [DESIGN](DESIGN.md#målregler-for-komponenter-i-bruk)).
+
+| | Farge | Når den vises | Når den forsvinner |
+| --- | --- | --- | --- |
+| Status | Grønn | Når arbeidet har vart i et halvt sekund | Av seg selv når arbeidet er ferdig |
+| Informasjon | Grønn | Med en gang | Når brukeren lukker den |
+| Feil | Rød | Med en gang | Når brukeren lukker den, eller et nytt forsøk erstatter den |
+
+- **[B]** Noen få meldinger forsvinner også når de ikke gjelder lenger, for eksempel en feil som er løst.
+- **[B]** Meldinger om samme sak bruker samme boks: Resultatet erstatter statusen, og et nytt forsøk erstatter den gamle meldingen. En feil fjernes når brukeren prøver det samme på nytt, også når forsøket lykkes uten egen melding.
+- **[B]** En melding som forsvinner av seg selv, står i minst to sekunder. Resultatet av samme sak venter så lenge på statusen. Feil venter ikke, og krysset lukker alltid med en gang.
+- **[B]** Å lukke en status avbryter ikke arbeidet. Statusen kommer ikke tilbake, men resultatet vises som en ny melding.
+- **[B]** Informasjon og feil står også når brukeren bytter side.
+- **[B]** Flere meldinger kan stå samtidig, uten grense. Hver av dem kan leses og lukkes for seg.
+- **[B]** En melding som kommer mens en dialog er åpen, ligger under dialogen og følger de samme reglene. Feil som gjelder selve dialogen, vises i dialogen.
+- **[B]** En melding har høyst én knapp i tillegg til krysset. Valg mellom to versjoner tas i en dialog.
+- **[B]** Skjermlesere leser opp meldingene når de kommer.
+
 ## 2. Domenemodell, bibliotek og sletting
 
 - **[B] Kilde:** Dropbox-mappe registrert med delt lenke; mange egne og delte kilder støttes.

@@ -14,7 +14,7 @@ Bruk [navneindeksen](#navneindeks) for komponentnavn, ID-er og SVG-er. Entydige 
 - Sjekk først om komponenten finnes. Hvis ikke, implementer den én gang som en felles, gjenbrukbar komponent.
 - Alle brukssteder bruker samme implementasjon med parametere og varianter. Ikke lag lokale kopier.
 - Overordnet layout vedlikeholdes ett sted. Se [arkitekturen](ARCHITECTURE.md#felles-ui-og-layout).
-- Ingen separat generell statusindikator.
+- Generelle meldinger vises i meldingsboksen (M01), og synk og manglende nett med ikonene i N01. Ingen andre generelle statusindikatorer.
 - Ingen særskilt Takt-kontroll: samme generelle tekstlige verdikontroll som toneart.
 - Komponentene N01, N02, L01, L03–L06, D01–D06, E01 og F01–F06 er rekonstruert fra oppgitte godkjente SVG-er og må ikke tolkes som nye produktbeslutninger.
 
@@ -41,6 +41,7 @@ Alle mål er CSS-piksler. SVG-koordinater må leses relativt til selve komponent
 | H04, kontekstmeny | Hevet flate, radius 16 px, 265 px bredde, 17 px Inter Regular. To enlinjede valg gir omtrent 139 px panelhøyde, med 24 px ikoner og inntrukket separator. | Menyen holdes innenfor viewport; lange handlingsnavn kan øke radhøyden. Den tidligere svake bakgrunnsnedtoningen beholdes: svart med 2/15 opasitet (`#0002`), også for D09/D10. [H04](design/komponenter/Komponenter/06_Kontekstmeny.svg). |
 | D09/D10, verdifelt | Minst 68 px høyt, 23 px Inter Regular, radius 16 px, Overflate/Kontur. Ett felles felt og én valgliste. Kontekstuell ikonoverskrift er 22 px/500, også når D10 komponeres med E03-footer. | Feltet fyller popupens innholdsbredde. Lange navn kan brytes og øke høyden. D10s separator over Ny sangbok er trukket 22 px inn fra listens ytterramme på begge sider. [D09](design/komponenter/Komponenter/07_Sangbokvelger_kun_valg.svg), [D10](design/komponenter/Komponenter/07_Sangbokvelger.svg). |
 | L01, listerad | Én rad for alle lister: tittel i Inter 500, 3vw begrenset til 21–24 px, linjehøyde 1,3; undertekst 15 px Sekundærtekst med 10 px over; 20 px luft over og under; 1 px skillelinje i Kontur med 45 % dekning. Listen bestemmer bare undertekst, radmeny (H04), statusikoner og radtrykk. H04 står ytterst til høyre, 60 px bred og like høy som raden. Statusikonene (24 px, Sekundærtekst, 8 px mellom) står rett foran H04, eller ytterst til høyre uten meny. Publisering kan i tillegg vise L05s hake ytterst til høyre. Raden går 12 px ut i sidemargen på hver side, med skillelinje, markering og valgt felt; innholdet står på linje med sidens innhold. Markering under pekeren og valgt felt dekker hele raden, også H04, med rette hjørner. Markeringen vises også etter berøring. | Tittel og undertekst brytes foran ikonene og menyen og øker radhøyden; ikoner og meny endrer ikke tittelens plass eller radens høyde. En rad uten radtrykk er ikke en knapp og får ikke fokus. [L01](design/komponenter/Komponenter/L01_Listerad.svg). |
+| M01, meldingsboks | Minst 62 px høy med avrundede ender, 15 px Inter og tett flate. Info: flate `#34493d`, kant `#637d6c`, knapp `#506b5b` og `info.svg`. Feil: flate `#603631`, kant `#9a5f56`, knapp `#85524b` og `varsel.svg`. Tekst og ikoner i Primærtekst. `kryss.svg` til høyre på alle meldinger, og høyst én fylt knapp i tillegg, begge med trykkflate på minst 44 × 44 px. | Nederst på skjermen, 24 px fra bunnen, på samme sted på alle sider. Ligger over innholdet, også H01 og handlingsfeltet i Publisering, men under dialoger. På mobil full bredde med 16 px luft på hver side; på bredere skjerm så bred som teksten, midtstilt. Knappen er høyrestilt ved siden av teksten, eller under den når det ikke er plass. Flere meldinger stables oppover med den nyeste øverst. Stabelen stopper under N01 og rulles, med de nyeste synlige først. Boksen glir inn nedenfra og toner ut; ved redusert bevegelse vises og forsvinner den direkte. |
 
 Disse reglene presiserer implementerte komponenter; øvrige typer innføres først ved behov. Komponentvariantenes konkrete radier gjelder foran den generelle panel-/feltradien. En komponert D10 bruker dialogrammens 24 px når den har E03-footer, feltets 16 px og listens 17 px. En selvstendig D09 beholder picker-rammen. Alle brukssteder bruker de samme reglene; sidevise CSS-unntak skal ikke reparere en feil i felleskomponenten.
 
@@ -73,6 +74,7 @@ Navn og stabile ID-er følger komponentbiblioteket.
 | Listerad – spesialelement | `L04_Listerad_spesial` | [SVG](design/komponenter/Komponenter/L04_Listerad_spesial.svg) |
 | Listerad – valgbar | `L05_Listerad_valgbar` | [SVG](design/komponenter/Komponenter/L05_Listerad_valgbar.svg) |
 | Listerad – separat handling | `L06_Listerad_separat_handling` | [SVG](design/komponenter/Komponenter/L06_Listerad_separat_handling.svg) |
+| Meldingsboks | `M01_Meldingsboks` | [Målregler](#målregler-for-komponenter-i-bruk) |
 | Visningspille | `D01_Visningspille` | [SVG](design/komponenter/Komponenter/D01_Visningspille.svg) |
 | Tempopille | `D11_Tempopille` | [SVG](design/komponenter/Komponenter/D11_Tempopille.svg) |
 | Liten verdikontroll – numerisk | `D07_Liten_verdikontroll_numerisk` | [SVG](design/komponenter/Komponenter/03_Liten_verdikontroll_Capo.svg) |
@@ -190,8 +192,9 @@ Vedtatt ikonbibliotek for Organisk. Registeret og SVG-kildene er bindende design
 | `offline.svg` | Offline | Ingen nett |
 | `ok.svg` | Fullført | Bekreftet handling |
 | `konflikt.svg` | Konflikt | Brukervalg kreves |
-| `info.svg` | Informasjon | Systeminformasjon |
-| `varsel.svg` | Advarsel | Ved behov |
+| `info.svg` | Informasjon | Systeminformasjon. Står foran status og informasjon i meldingsboksen (M01). |
+| `varsel.svg` | Advarsel | Ved behov. Står foran feil i meldingsboksen (M01). |
+| `kryss.svg` | Lukk | Lukker en melding i meldingsboksen (M01). Står til høyre på alle meldinger. |
 | `songlist.svg` | Sangbibliotek | Liste over sanger |
 | [sangbok.svg](../assets/ui-icons/sangbok.svg) | Sangbøker / Sangbok | Åpen bok; hovedmenyens Sangbøker, sangbokfilter og Sangbok-headeren i D09 og den kontekstuelle headeren i D10 (Opprett i sangbok, Importer i sangbok, Flytt til sangbok, Kopier til sangbok, Slett sangbok). Godkjent SVG-kilde fra #35; runtime bruker samme kilde. |
 | `setliste.svg` | Setlister | Ordnet sangliste |

@@ -7,6 +7,8 @@
     ".claude/hooks/format-edited.mjs",
     // Kjøres for hånd for å lage ikonene i assets/icons/ på nytt.
     "scripts/generate-icons.mjs",
+    // Meldingsboksen (#293) brukes bare av e2e-testene til #294 tar den i bruk. Fjernes da.
+    "src/ui/messages.ts",
   ],
   // E2E-serveren leverer /__test__/controls.js, bygd av scripts/prepare-e2e.mjs.
   "ignoreUnresolved": ["^/__test__/controls\\.js$"],

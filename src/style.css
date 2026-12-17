@@ -462,6 +462,100 @@ code {
 body:has(#update-notice:not([hidden])) {
   padding-bottom: 180px;
 }
+/* M01. Plassen dekker alt under toppfeltet, men bare boksene tar imot trykk. Motsatt kolonne gjør at
+   stabelen vokser fra bunnen og oppover, og at en boks som glir inn nedenfra, ikke lager et rullefelt. */
+.messages {
+  position: fixed;
+  z-index: var(--layer-message);
+  inset: var(--header-height) 0 0;
+  display: flex;
+  flex-direction: column-reverse;
+  padding: 0 max(16px, var(--safe-right)) max(24px, var(--safe-bottom)) max(16px, var(--safe-left));
+  overflow-y: auto;
+  pointer-events: none;
+}
+.message-slot {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-2);
+}
+.message {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+  min-height: 62px;
+  padding: 4px 6px 4px 18px;
+  border: 1px solid var(--message-info-border);
+  border-radius: 31px;
+  background: var(--message-info);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.4;
+  pointer-events: auto;
+}
+.message[data-kind='error'] {
+  border-color: var(--message-error-border);
+  background: var(--message-error);
+}
+.message > .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.message-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-3);
+}
+.message-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.message :is(.message-action, .message-close) {
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.message-action {
+  margin-left: auto;
+}
+.message-action span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 18px;
+  background: var(--message-info-action);
+  font-weight: 600;
+}
+.message[data-kind='error'] .message-action span {
+  background: var(--message-error-action);
+}
+.message .message-close {
+  flex: none;
+  justify-content: center;
+  margin-left: -4px;
+}
+.message-close .icon {
+  width: 18px;
+  height: 18px;
+}
+@media (width < 600px) {
+  .message {
+    width: 100%;
+  }
+}
 .song-body,
 #song-body {
   position: relative;
