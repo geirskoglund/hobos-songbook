@@ -454,6 +454,25 @@ test('a cancelled attempt ends its own status, but leaves an earlier result it h
   await expect(boxes(page)).toHaveCount(0);
 });
 
+test('a message about a page the user leaves goes at once, also while it stands its two seconds', async ({page}) => {
+  await open(page);
+  const close = name => page.evaluate(name => window.tries[name].close(), name);
+  await say(page, 'info', 'Ny.');
+  await close('Ny.');
+  await expect(boxes(page)).toHaveCount(0);
+  await say(page, 'info', 'På vei bort.');
+  await end(page, 'På vei bort.');
+  await expect(box(page, 'På vei bort.')).toBeVisible();
+  await close('På vei bort.');
+  await expect(boxes(page)).toHaveCount(0);
+  // Et gammelt forsøk lukker ikke meldingen fra et nytt.
+  await begin(page, 'sak', 'første');
+  await begin(page, 'sak', 'andre');
+  await tell(page, 'andre', 'info', 'Fra det nye.');
+  await close('første');
+  await expect(boxes(page)).toHaveText(['Fra det nye.']);
+});
+
 test('a status left by the old attempt stands its two seconds while the new one works', async ({page}) => {
   await open(page);
   await begin(page, 'lenke', 'old');

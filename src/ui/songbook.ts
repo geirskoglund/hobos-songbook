@@ -189,7 +189,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
   byId('header-actions').append(library.filterButton, setlists.filterButton, setlists.modeButton, songPage.editButton);
   byId('back').replaceChildren(icon('tilbake'));
   const cloudPage = syncPage(cloud, bookManager);
-  const publication = publicationPage(cloud, {
+  const publication = publicationPage(cloud, messages, {
     books: library.books,
     selected: library.selected,
     choose: library.select,

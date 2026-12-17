@@ -4,6 +4,7 @@ import {actionButton, primaryButton, tabSwitcher} from './controls.ts';
 import type {Songbook} from '../domain/songbook.ts';
 import {currentPage} from './layout.ts';
 import {listRow, setRowSelected, songbookFilter} from './list-controls.ts';
+import type {Messages} from './messages.ts';
 
 type Tab = 'unpublished' | 'published';
 const tabs: {id: Tab; label: string; icon: string}[] = [
@@ -13,6 +14,7 @@ const tabs: {id: Tab; label: string; icon: string}[] = [
 
 export function publicationPage(
   controller: ReturnType<typeof syncController>,
+  messages: Messages,
   bookFilter: {
     books(): Songbook[];
     selected(): string | null;
@@ -33,9 +35,6 @@ export function publicationPage(
     return value;
   });
   summary.setAttribute('aria-label', 'Egne sanger i biblioteket');
-  const status = document.createElement('p');
-  status.className = 'hint';
-  status.setAttribute('role', 'status');
   const bar = document.createElement('aside');
   bar.className = 'publication-actions';
   bar.setAttribute('aria-label', 'Valgte handlinger');
@@ -108,7 +107,7 @@ export function publicationPage(
   const tabRow = document.createElement('div');
   tabRow.className = 'publication-tab-row';
   tabRow.append(switcher.element, selectAll);
-  root.append(summary, status, tabRow, ...panels.map(({panel}) => panel), bar);
+  root.append(summary, tabRow, ...panels.map(({panel}) => panel), bar);
   new ResizeObserver(() =>
     root.style.setProperty('--publication-action-height', `${bar.getBoundingClientRect().height}px`),
   ).observe(bar);
@@ -175,16 +174,24 @@ export function publicationPage(
         ?.button.focus({preventScroll: true});
       empty.hidden = visible.length > 0 || checking;
     }
-    status.hidden = !status.textContent;
     renderActions(visible);
   }
-  const offline = 'Uten nett. Publisering og avpublisering krever forbindelse til Dropbox.';
+  let readMessage: ReturnType<Messages['begin']> | undefined,
+    performMessage: ReturnType<Messages['begin']> | undefined,
+    offlineMessage: ReturnType<Messages['begin']> | undefined;
+  /** #298: vises bare her, hver gang siden åpnes uten nett og når nettet forsvinner mens den er åpen. */
+  function showOffline() {
+    offlineMessage = messages.begin('publication-offline');
+    offlineMessage.info('Uten nett. Publisering og avpublisering krever forbindelse til Dropbox.');
+  }
   async function open() {
+    // Siden kan også åpnes på nytt fra menyen mens den vises.
+    if (!navigator.onLine && !offlineMessage?.open()) showOffline();
     if (executing || !account) return;
-    const now = ++ticket;
+    const now = ++ticket,
+      message = (readMessage = messages.begin('publication-read'));
     available = false;
     checking = true;
-    status.textContent = navigator.onLine ? 'Oppdaterer fra Dropbox…' : offline;
     render();
     try {
       const cached = await controller.cachedPublication();
@@ -197,10 +204,11 @@ export function publicationPage(
       view = result.view;
       available = !result.message && navigator.onLine;
       if (available) bookFilter.refreshed(view.books);
-      status.textContent = navigator.onLine ? (result.message ?? '') : offline;
+      // Uten nett er det boksen for uten nett som gjelder. Åpner brukeren en sang, er lesingen bare avbrutt.
+      if (result.message && navigator.onLine && (visible || !result.paused)) message.error(result.message);
     } catch {
       if (now === ticket)
-        status.textContent = 'Kunne ikke lese publiseringsoversikten. Åpne Publisering igjen for å prøve på nytt.';
+        message.error('Kunne ikke lese publiseringsoversikten. Åpne Publisering igjen for å prøve på nytt.');
     } finally {
       if (now === ticket) {
         checking = false;
@@ -211,11 +219,11 @@ export function publicationPage(
   async function execute() {
     if (!enabled() || !chosen.size) return;
     const now = ticket,
-      startedOnVisit = visit;
+      startedOnVisit = visit,
+      message = (performMessage = messages.begin('publication-perform'));
     const choices = Array.from(chosen, ([id, published]) => ({id, published}));
     executing = true;
     resultText = '';
-    status.textContent = '';
     render();
     try {
       const result = await controller.publish(choices);
@@ -228,13 +236,13 @@ export function publicationPage(
         resultText = actionText(published, moved.size - published);
       }
       const remaining = choices.length - result.completed.length;
-      status.textContent = remaining
+      const problem = remaining
         ? `${remaining} gjenstår.${result.message ? ` ${result.message}` : ''}`
-        : (result.message ?? '');
+        : result.message;
+      if (problem) message.error(problem);
       available = !result.unavailable && navigator.onLine;
     } catch {
-      if (now === ticket)
-        status.textContent = 'Kunne ikke kontrollere Dropbox-resultatet. De valgte handlingene er beholdt.';
+      if (now === ticket) message.error('Kunne ikke kontrollere Dropbox-resultatet. De valgte handlingene er beholdt.');
     } finally {
       if (now === ticket) {
         executing = false;
@@ -248,14 +256,19 @@ export function publicationPage(
     visible = showing;
     visit++;
     resultText = '';
-    if (visible) render();
+    if (!visible) offlineMessage?.close();
+    else {
+      if (!navigator.onLine) showOffline();
+      render();
+    }
   });
   window.addEventListener('online', () => {
+    offlineMessage?.end();
     if (currentPage() === 'publication') void open();
   });
   window.addEventListener('offline', () => {
     available = false;
-    status.textContent = offline;
+    if (visible) showOffline();
     render();
   });
   return {
@@ -269,7 +282,8 @@ export function publicationPage(
       view = {songs: [], setlists: [], books: []};
       resultText = '';
       available = checking = executing = false;
-      status.textContent = '';
+      readMessage?.end();
+      performMessage?.end();
       switcher.select('unpublished');
       if (id && currentPage() === 'publication') void open();
     },

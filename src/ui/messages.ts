@@ -22,6 +22,8 @@ interface Attempt {
   end(): void;
   /** Forsøket er avbrutt. Resultatet av et tidligere forsøk står, hvis dette ikke rakk å erstatte det. */
   cancel(): void;
+  /** Meldingen fjernes med en gang, som med krysset: den gjelder en side brukeren har gått ut av. */
+  close(): void;
   /** Saken har en melding på skjermen som brukeren ikke har lukket. */
   open(): boolean;
 }
@@ -240,6 +242,9 @@ export function createMessages() {
           settled = true;
           clearTimers(topic);
         }
+      },
+      close() {
+        if (current()) close(topic);
       },
       open: () => Boolean(topic.shown && !topic.shown.box.leaving),
     };
