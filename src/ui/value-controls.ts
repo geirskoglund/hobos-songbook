@@ -232,30 +232,36 @@ const tapSlop = 15;
  */
 function preventTapZoom(element: HTMLElement) {
   let tap: {x: number; y: number; time: number} | undefined;
+  // En finger til, også utenfor kontrollen, gjør at det ikke er et trykk.
+  const forget = () => {
+    tap = undefined;
+    document.removeEventListener('touchstart', forget, true);
+  };
   element.addEventListener(
     'touchstart',
     event => {
+      if (event.touches.length !== 1) return;
       const [touch] = event.touches;
-      tap = event.touches.length === 1 ? {x: touch.clientX, y: touch.clientY, time: event.timeStamp} : undefined;
+      tap = {x: touch.clientX, y: touch.clientY, time: event.timeStamp};
+      document.addEventListener('touchstart', forget, {capture: true, passive: true});
     },
     {passive: true},
   );
-  element.addEventListener('touchcancel', () => {
-    tap = undefined;
-  });
+  element.addEventListener(
+    'touchmove',
+    event => {
+      const [touch] = event.changedTouches;
+      if (tap && Math.hypot(touch.clientX - tap.x, touch.clientY - tap.y) > tapSlop) forget();
+    },
+    {passive: true},
+  );
+  element.addEventListener('touchcancel', forget);
   element.addEventListener(
     'touchend',
     event => {
-      const started = tap,
-        [touch] = event.changedTouches;
-      tap = undefined;
-      if (
-        !started ||
-        !event.cancelable ||
-        event.timeStamp - started.time >= holdTime ||
-        Math.hypot(touch.clientX - started.x, touch.clientY - started.y) > tapSlop
-      )
-        return;
+      const started = tap;
+      forget();
+      if (!started || !event.cancelable || event.timeStamp - started.time >= holdTime) return;
       event.preventDefault();
       const target = event.target as Element;
       // Fokus flyttes som nettleseren ellers ville gjort: til det som ble trykket, eller til dialogen når

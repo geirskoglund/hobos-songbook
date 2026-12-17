@@ -111,6 +111,20 @@ test('#286: a finger dragged off plus does not change the value', async ({page})
   await touch.send('touchStart', point);
   await touch.send('touchMove', {x: point.x, y: point.y + 60});
   await touch.send('touchEnd');
+  await expect(number).toHaveText('0');
+  // Also when the finger comes back before it is lifted, in a browser that does not cancel the touch itself.
+  await page.getByRole('button', {name: 'Øk capo', exact: true}).evaluate(node => {
+    const send = (type, y) => {
+      const touch = new Touch({identifier: 1, target: node, clientX: 10, clientY: y}),
+        touches = type === 'touchend' ? [] : [touch];
+      node.dispatchEvent(new TouchEvent(type, {bubbles: true, cancelable: true, touches, changedTouches: [touch]}));
+    };
+    send('touchstart', 10);
+    send('touchmove', 70);
+    send('touchmove', 10);
+    send('touchend', 10);
+  });
+  await expect(number).toHaveText('0');
   await touch.taps(point, 1);
   await expect(number).toHaveText('1');
 });
@@ -150,3 +164,24 @@ for (const {name, field, open} of popups)
     await value(max);
     await expect(dialog).toBeFocused();
   });
+
+test('#286: a second finger outside the control makes it no tap', async ({page}) => {
+  await page.goto(url);
+  await importAndOpenSong(page, 'trykk.txt', 'Ord');
+  await tool(page, 'Capo', true);
+  const number = page.getByRole('spinbutton', {name: 'Capo', exact: true}),
+    touch = await touching(page),
+    plus = await touch.at(page.getByRole('button', {name: 'Øk capo', exact: true})),
+    outside = {x: 195, y: 700};
+  for (const last of [plus, outside]) {
+    await touch.send('touchStart', {...plus, id: 1});
+    await touch.send('touchStart', {...plus, id: 1}, {...outside, id: 2});
+    await touch.send('touchEnd', {...last, id: last === plus ? 1 : 2});
+    await touch.send('touchEnd');
+  }
+  expect(await touch.allowed()).not.toContain(false);
+  await expect(number).toHaveText('0');
+  // The next tap with one finger counts as usual.
+  await touch.taps(plus, 1);
+  await expect(number).toHaveText('1');
+});
