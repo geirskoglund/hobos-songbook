@@ -205,6 +205,7 @@ export function numericValue(options: {
     }
   });
   element.append(less, number, more);
+  preventTapZoom(element);
   show();
   return {
     element,
@@ -220,6 +221,59 @@ export function numericValue(options: {
 
 /** Samme varighet som de andre lange trykkene i appen. */
 const holdTime = 450;
+
+/** Så langt kan fingeren gli, i piksler, og fortsatt regnes som et trykk, omtrent som i nettleserne. */
+const tapSlop = 15;
+
+/**
+ * Raske trykk skal ikke zoome (#286); noen mobilnettlesere zoomer ved dobbelttrykk tross touch-action.
+ * Å stoppe standardhandlingen hindrer også nettleserens klikk og fokus, så begge gjøres herfra. Lange trykk,
+ * drag og flere fingre er ikke dobbelttrykk og overlates til nettleseren.
+ */
+function preventTapZoom(element: HTMLElement) {
+  let tap: {x: number; y: number; time: number} | undefined;
+  // En finger til, også utenfor kontrollen, gjør at det ikke er et trykk.
+  const forget = () => {
+    tap = undefined;
+    document.removeEventListener('touchstart', forget, true);
+  };
+  element.addEventListener(
+    'touchstart',
+    event => {
+      if (event.touches.length !== 1) return;
+      const [touch] = event.touches;
+      tap = {x: touch.clientX, y: touch.clientY, time: event.timeStamp};
+      document.addEventListener('touchstart', forget, {capture: true, passive: true});
+    },
+    {passive: true},
+  );
+  element.addEventListener(
+    'touchmove',
+    event => {
+      const [touch] = event.changedTouches;
+      if (tap && Math.hypot(touch.clientX - tap.x, touch.clientY - tap.y) > tapSlop) forget();
+    },
+    {passive: true},
+  );
+  element.addEventListener('touchcancel', forget);
+  element.addEventListener(
+    'touchend',
+    event => {
+      const started = tap;
+      forget();
+      if (!started || !event.cancelable || event.timeStamp - started.time >= holdTime) return;
+      event.preventDefault();
+      const target = event.target as Element;
+      // Fokus flyttes som nettleseren ellers ville gjort: til det som ble trykket, eller til dialogen når
+      // knappen er deaktivert. Enter og mellomrom virker da på det brukeren sist trykket på.
+      (target.closest<HTMLElement>('button:enabled, [tabindex]') ?? element.closest('dialog'))?.focus({
+        preventScroll: true,
+      });
+      target.closest('button')?.click();
+    },
+    {passive: false},
+  );
+}
 
 /** Kaller `run` når et trykk med finger eller venstre museknapp holdes i `holdTime`. */
 function onHold(target: HTMLElement, run: () => void, down?: () => void) {
