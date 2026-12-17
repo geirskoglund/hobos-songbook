@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures.mjs';
-import {importAndOpenSong, savedSongs, original, openSettings, setDisplay} from './song-helpers.mjs';
+import {importAndOpenSong, savedSongs, original, openSettings, setDisplay, openMenu} from './song-helpers.mjs';
 
 const base = '/hobos-songbook/';
 const ready = page => expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
@@ -209,3 +209,57 @@ test('failed worker registration gives a truthful status and leaves the shell re
   await expect(page.locator('#offline-status')).not.toHaveAttribute('data-ready', 'true');
   await context.close();
 });
+
+// #292: the top bar shows the lost network on every page, in the place of the sync icon.
+for (const channel of ['test', 'app'])
+  test(`the top bar shows the lost network on every page in ${channel}`, async ({page, context}) => {
+    await page.goto(`${base}${channel}/`);
+    await ready(page);
+    await importAndOpenSong(page, 'nett.txt', '{t: Nettsang}\nTekst');
+    await page.locator('#back').click();
+    const offline = page.locator('#header-offline'),
+      status = page.locator('#header-sync-status'),
+      environment = page.locator('.environment');
+    const shown = async () => {
+      await expect(offline).toHaveCSS('opacity', '0.65');
+      await expect(offline).toBeInViewport({ratio: 1});
+      await expect(page.locator('#header-sync')).toHaveCSS('opacity', '0');
+      await expect(status).toHaveText('Uten nett');
+    };
+    await expect(offline).toHaveCSS('opacity', '0');
+    await expect(status).toHaveText('');
+    await context.setOffline(true);
+    await shown();
+    const icon = await offline.locator('svg').boundingBox(),
+      sync = await page.locator('#header-sync svg').boundingBox();
+    expect([icon.width, icon.height]).toEqual([18, 18]);
+    expect(icon).toEqual(sync);
+    if (channel === 'test') {
+      await expect(environment).toHaveCSS('opacity', '0');
+      await expect(environment).toHaveAttribute('aria-hidden', 'true');
+    }
+    for (const name of ['Setlister', 'Sangbøker', 'Synkronisering', 'Filer', 'Sanger']) {
+      await openMenu(page);
+      await page.locator('#main-menu').getByRole('button', {name, exact: true}).click();
+      await expect(page.locator('#page-title')).toHaveText(name);
+      await shown();
+    }
+    await openSettings(page);
+    await shown();
+    await page.locator('#back').click();
+    await page.getByRole('button', {name: /^Nettsang/}).click();
+    await expect(page.locator('#song-content')).toBeVisible();
+    await shown();
+    await page.getByRole('button', {name: 'Rediger', exact: true}).click();
+    await shown();
+    // Started without a network.
+    await page.reload();
+    await shown();
+    await context.setOffline(false);
+    await expect(offline).toHaveCSS('opacity', '0');
+    await expect(status).toHaveText('');
+    if (channel === 'test') {
+      await expect(environment).toHaveCSS('opacity', '1');
+      await expect(environment).toHaveAttribute('aria-hidden', 'false');
+    }
+  });

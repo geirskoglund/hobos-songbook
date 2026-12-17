@@ -190,6 +190,7 @@ export function startSongbook(saved: SavedConnection) {
   const headerSync = byId('header-sync'),
     headerSyncStatus = byId('header-sync-status');
   headerSync.append(icon('synkroniser'));
+  byId('header-offline').append(icon('offline'));
   // #253: bare testappen har miljømerke.
   const environment = headerSync.parentElement!.querySelector('.environment');
   let filterAccount = cloud.account()?.id;
@@ -213,6 +214,19 @@ export function startSongbook(saved: SavedConnection) {
     library.statusesChanged();
     setlists.draw();
   }
+  /** #292: the lost network goes before the sync icon. */
+  function showHeaderStatus() {
+    const offline = !navigator.onLine,
+      syncing = !offline && cloud.syncing();
+    headerSync.parentElement!.toggleAttribute('data-offline', offline);
+    headerSync.parentElement!.toggleAttribute('data-syncing', syncing);
+    environment?.setAttribute('aria-hidden', String(offline || syncing));
+    const text = offline ? 'Uten nett' : syncing ? 'Synkroniserer…' : '';
+    if (text !== headerSyncStatus.textContent) headerSyncStatus.textContent = text;
+  }
+  window.addEventListener('online', showHeaderStatus);
+  window.addEventListener('offline', showHeaderStatus);
+  showHeaderStatus();
   function updateDropbox() {
     const id = cloud.account()?.id;
     const syncing = cloud.syncing();
@@ -226,10 +240,7 @@ export function startSongbook(saved: SavedConnection) {
     nav.publicationAvailable(Boolean(id));
     publication.accountChanged(id);
     cloudPage.render();
-    headerSync.parentElement!.toggleAttribute('data-syncing', syncing);
-    environment?.setAttribute('aria-hidden', String(syncing));
-    const syncText = syncing ? 'Synkroniserer…' : '';
-    if (syncText !== headerSyncStatus.textContent) headerSyncStatus.textContent = syncText;
+    showHeaderStatus();
     if (!id && currentPage() === 'publication') void navigate('library');
   }
   async function navigate(page: Page) {

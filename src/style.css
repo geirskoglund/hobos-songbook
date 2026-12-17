@@ -185,24 +185,25 @@ input::file-selector-button {
   align-items: center;
   min-width: 0;
 }
-.environment-status > :is(.environment, #header-sync) {
+.environment-status > :is(.environment, #header-sync, #header-offline) {
   grid-area: 1 / 1;
   transition: opacity 180ms ease;
 }
-#header-sync {
+:is(#header-sync, #header-offline) {
   display: grid;
   place-items: center;
   opacity: 0;
   pointer-events: none;
 }
-#header-sync .icon {
+:is(#header-sync, #header-offline) .icon {
   width: 18px;
   height: 18px;
 }
-.environment-status[data-syncing] .environment {
+.environment-status:is([data-syncing], [data-offline]) .environment {
   opacity: 0;
 }
-.environment-status[data-syncing] #header-sync {
+.environment-status[data-syncing] #header-sync,
+.environment-status[data-offline] #header-offline {
   opacity: 0.65;
 }
 button[data-syncing] > .icon,
@@ -215,7 +216,7 @@ button[data-syncing] > .icon,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .environment-status > :is(.environment, #header-sync) {
+  .environment-status > :is(.environment, #header-sync, #header-offline) {
     transition: none;
   }
   button[data-syncing] > .icon,
