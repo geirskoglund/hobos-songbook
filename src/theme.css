@@ -22,6 +22,7 @@
   --message-error: #603631;
   --message-error-border: #9a5f56;
   --message-error-action: #85524b;
+  --message-shadow: rgb(0 0 0 / 35%);
   /* Plassholdertekst i tomme felt: tydelig svakere enn skrevet tekst. */
   --placeholder: #9e8f80;
   --font-ui: 'Inter', sans-serif;

@@ -4,6 +4,8 @@ import {element} from './dom.ts';
 // M01: den felles meldingsboksen. Reglene for når meldinger vises og forsvinner, står i REQUIREMENTS §1.
 const statusDelay = 500;
 const shortestStay = 2000;
+/** Så mange linjer kan teksten brytes over ved siden av knappen før knappen flyttes under. */
+const linesBesideButton = 4;
 
 type Kind = 'status' | 'info' | 'error';
 interface MessageButton {
@@ -27,14 +29,23 @@ function messageBox(stack: HTMLElement, close: () => void, gone: () => void) {
   const slot = element('div', undefined, 'message-slot'),
     box = element('div', undefined, 'message'),
     text = element('span', undefined, 'message-text'),
-    body = element('div', undefined, 'message-body'),
     cross = actionButton('', close, 'kryss');
   cross.className = 'message-close';
   cross.setAttribute('aria-label', 'Lukk');
-  body.append(text);
-  box.append(body, cross);
+  box.append(text, cross);
   slot.append(box);
   let leaving: Animation | undefined;
+
+  function place() {
+    const button = box.querySelector('.message-action');
+    delete box.dataset.below;
+    if (!button) return;
+    const {lineHeight, paddingTop, paddingBottom} = getComputedStyle(text),
+      height = text.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+    if (Math.round(height / parseFloat(lineHeight)) > linesBesideButton) box.dataset.below = '';
+  }
+  // Bredden endrer seg når skjermen snus.
+  const width = new ResizeObserver(place);
 
   return {
     get leaving() {
@@ -48,14 +59,19 @@ function messageBox(stack: HTMLElement, close: () => void, gone: () => void) {
       box.querySelector(':scope > .icon')?.remove();
       box.prepend(icon(kind === 'error' ? 'varsel' : 'info'));
       text.textContent = message;
-      body.querySelector('button')?.remove();
+      box.querySelector('.message-action')?.remove();
       if (button) {
         const node = actionButton(button.label, button.run);
         node.className = 'message-action';
-        body.append(node);
+        cross.before(node);
       }
-      if (slot.isConnected) return;
+      if (slot.isConnected) {
+        place();
+        return;
+      }
       stack.append(slot);
+      place();
+      width.observe(stack);
       // Stabelen ruller fra bunnen, så de nyeste meldingene er helt i den negative enden.
       stack.scrollTop = -stack.scrollHeight;
       if (!still())
@@ -76,6 +92,7 @@ function messageBox(stack: HTMLElement, close: () => void, gone: () => void) {
     leave() {
       if (leaving) return;
       const finish = () => {
+        width.disconnect();
         slot.remove();
         gone();
       };

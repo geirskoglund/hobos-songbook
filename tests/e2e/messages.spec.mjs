@@ -52,6 +52,7 @@ for (const [kind, background, border, fill] of [
     await expect(message).toHaveCSS('font-size', '15px');
     await expect(message).toHaveCSS('border-radius', '31px');
     await expect(message).toHaveCSS('opacity', '1');
+    await expect(message).toHaveCSS('box-shadow', 'rgba(0, 0, 0, 0.35) 0px 8px 24px 0px');
     const icons = await message.locator('.icon').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).color));
     expect(icons).toEqual(['rgb(244, 237, 227)', 'rgb(244, 237, 227)']);
     // info.svg har en sirkel, varsel.svg en trekant.
@@ -94,29 +95,57 @@ for (const width of [320, 390, 768, 1440])
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 
-test('Utseende: the button stands to the right of the text, and below it on the right when there is no room', async ({
-  page,
-}) => {
-  await open(page);
-  const place = async text => {
-    await say(page, 'error', text, 'Restart appen');
-    const message = box(page, text);
-    const of = async scope => scope.boundingBox();
-    const places = {
-      box: await of(message),
-      text: await of(message.locator('.message-text')),
-      button: await of(message.getByRole('button', {name: 'Restart appen', exact: true})),
-      cross: await of(close(message)),
+const version = 'En ny versjon av appen er tilgjengelig.';
+const unsaved = 'Kunne ikke lagre setlisten. Hvis du restarter, må du gjøre den siste endringen på nytt.';
+async function parts(page, text) {
+  const message = box(page, text),
+    bounds = async scope => {
+      const b = await scope.boundingBox();
+      return {...b, right: b.x + b.width, bottom: b.y + b.height, middle: b.y + b.height / 2};
     };
-    expect(places.cross.x - places.button.x - places.button.width).toBeLessThanOrEqual(12);
-    expect(places.cross.x).toBeGreaterThanOrEqual(places.button.x + places.button.width);
-    return places;
+  return {
+    box: await bounds(message),
+    icon: await bounds(message.locator('.icon').first()),
+    text: await bounds(message.locator('.message-text')),
+    button: await bounds(message.locator('.message-action')),
+    cross: await bounds(close(message)),
   };
-  const short = await place('Kort tekst.');
-  expect(short.box.height).toBeCloseTo(62, 0);
-  expect(short.button.x).toBeGreaterThanOrEqual(short.text.x + short.text.width);
-  const long = await place('Kunne ikke lagre setlisten. Hvis du restarter, må du gjøre den siste endringen på nytt.');
-  expect(long.button.y).toBeGreaterThanOrEqual(long.text.y + long.text.height);
+}
+function expectBeside({box, icon, text, button, cross}) {
+  expect(button.x).toBeGreaterThanOrEqual(text.right);
+  expect(cross.x - button.right).toBeCloseTo(8, 0);
+  for (const part of [icon, text, button, cross]) expect(part.middle).toBeCloseTo(box.middle, 0);
+}
+function expectBelow({box, icon, text, button, cross}) {
+  expect(button.y).toBeGreaterThanOrEqual(text.bottom);
+  expect(button.bottom).toBeLessThanOrEqual(box.bottom);
+  expect(box.right - button.right).toBeCloseTo(31, 0);
+  // Ikonet og krysset følger teksten, og teksten får hele bredden mellom dem.
+  for (const part of [icon, cross]) expect(part.middle).toBeCloseTo(text.middle, 0);
+  expect(cross.x - text.right).toBeCloseTo(8, 0);
+}
+
+test('Utseende: the button stands beside the text on a phone too, and the text wraps there', async ({page}) => {
+  await open(page);
+  await say(page, 'info', version, 'Oppdater');
+  await say(page, 'error', 'Kunne ikke åpne sangen.', 'Restart appen');
+  for (const text of [version, 'Kunne ikke åpne sangen.']) {
+    const placed = await parts(page, text);
+    expectBeside(placed);
+    expect(placed.text.height).toBeGreaterThan(40);
+  }
+});
+
+test('Utseende: the button goes below the text, to the right, when it is too narrow beside it', async ({page}) => {
+  await open(page);
+  await say(page, 'error', unsaved, 'Restart appen');
+  expectBelow(await parts(page, unsaved));
+  await say(page, 'info', version, 'Oppdater');
+  await page.setViewportSize({width: 320, height: 844});
+  await expect(async () => expectBelow(await parts(page, version))).toPass();
+  // Plassen vurderes på nytt når skjermen snus.
+  await page.setViewportSize({width: 844, height: 390});
+  for (const text of [unsaved, version]) await expect(async () => expectBeside(await parts(page, text))).toPass();
 });
 
 test('the box slides in from below and fades out, also with the cross, and directly with reduced motion', async ({
