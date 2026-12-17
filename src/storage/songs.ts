@@ -286,6 +286,8 @@ export function songStorage(namespace: string) {
     songId: string,
     change: (current: SongPersonal) => SongPersonal,
   ): Promise<SongPersonal> {
+    // En ny åpning ville stått i kø bak den sperrede uten å svare.
+    if (blocked) throw blockedStorage();
     const db = await open();
     return new Promise((resolve, reject) => {
       let next: SongPersonal;
@@ -321,6 +323,7 @@ export function songStorage(namespace: string) {
     });
   }
   async function readPersonal(songId: string): Promise<SongPersonal | undefined> {
+    if (blocked) throw blockedStorage();
     const db = await open();
     return new Promise((resolve, reject) => {
       let result: SongPersonal | undefined;
@@ -338,7 +341,8 @@ export function songStorage(namespace: string) {
       };
       tx.onerror = tx.onabort = () => {
         connection.done(db);
-        reject(new Error('Kunne ikke lese personlige data. Prøv igjen.'));
+        // Nettleserens årsak, så den som viser feilen, kan skille ut en full enhet (#300).
+        reject(new Error('Kunne ikke lese personlige data. Prøv igjen.', {cause: tx.error}));
       };
     });
   }
@@ -805,6 +809,7 @@ export function songStorage(namespace: string) {
       baseline: Song | null,
       change?: (current: SongPersonal) => SongPersonal,
     ): Promise<void> {
+      if (blocked) throw blockedStorage();
       await writeFile<Song>('songs', song.id, {
         problem: 'Kunne ikke lagre sangen og personlige endringer. Prøv igjen; utkastet er beholdt.',
         ...(baseline ? {} : {songbookId: song.songbookId}),

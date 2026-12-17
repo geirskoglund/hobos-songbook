@@ -11,6 +11,7 @@ import {
   importListChecked,
   beginImport,
   outlastJob,
+  errorMessages,
 } from './song-helpers.mjs';
 import {moveClock, workerClock} from './sync-thread.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
@@ -411,12 +412,11 @@ test('AK37-05/07: interrupted edit survives reload, and failed data write cannot
   const {tool, fillValue} = await import('./song-helpers.mjs');
   await tool(page, 'Stemming', true);
   await fillValue(page, 'Stemming', 'DADGAD');
-  await expect(page.locator('#song-status')).toContainText('Kunne ikke lagre');
+  await expect(errorMessages(page)).toContainText('Kunne ikke lagre sangen.');
   const after = await state(page);
   expect(after.personal).toEqual(before.personal);
   expect(after.sync.find(s => s.id === 'private-local-v1').sessions).not.toEqual({});
   await page.evaluate(() => window.restoreSyncWrite());
-  await page.getByRole('button', {name: 'Prøv lagring igjen', exact: true}).click();
   await goSongs(page);
   await expect
     .poll(() => JSON.parse(mock.find(`/.app/songs/${after.songs[0].id}.json`).text).data.tuning)

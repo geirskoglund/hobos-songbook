@@ -95,18 +95,19 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
     publication: () => cloud.cachedPublication(),
     publish: choices => cloud.publish(choices),
     published: id => published.has(id),
-    restart: () => void restart(),
+    restart: () => void restart('setlist'),
   });
   const entryPage = setlistEntryPage();
   /**
    * #119 F25: en sang i setlisten åpnes i sangvisningen, øverst. Pauser, påminnelser og sanger som
-   * mangler i biblioteket, vises på elementsiden.
+   * mangler i biblioteket, vises på elementsiden. Gir false når sangen ikke kunne åpnes (#300).
    */
-  async function showEntry(item: SetlistItem) {
+  async function showEntry(item: SetlistItem): Promise<boolean> {
     const song = item.type === 'song' ? library.find(item.songId) : undefined;
     entryPage.clear();
-    if (song) await songPage.open(song);
-    else entryPage.show(item);
+    if (song) return songPage.open(song);
+    entryPage.show(item);
+    return true;
   }
   const showingFromSetlist = () =>
     setlists.playing() !== undefined &&
@@ -177,7 +178,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
   document.addEventListener('visibilitychange', readAgain);
   window.addEventListener('focus', readAgain);
   window.addEventListener('offline', cloud.offline);
-  const songPage = startSongPage(storage, library, files, nav);
+  const songPage = startSongPage(storage, library, files, nav, messages, restart);
   // Setlistesiden før sangsiden: en sang som vises fra setlisten, åpnes over den.
   files.page(setlists.file);
   files.page(songPage.file);
@@ -288,16 +289,17 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
   }
   startDisplaySettings();
   /**
-   * #299: laster appen på nytt fra feilen om at setlisten ikke kan lagres, uten å spørre om endringen som
-   * ikke er lagret. Brukeren kommer tilbake til samme sted som etter en oppdatering.
+   * #299, #300: laster appen på nytt fra en feil som gjelder en sang eller setliste, uten å spørre om
+   * endringen som ikke er lagret. `unsaved` er siden feilen om lagringen gjelder. Brukeren kommer tilbake til
+   * samme sted som etter en oppdatering.
    */
   let restarting = false;
-  async function restart() {
+  async function restart(unsaved?: string) {
     if (restarting) return;
     restarting = true;
     const focusId = document.activeElement?.id || null;
-    // En sang som vises fra setlisten, fullfører lagringen sin først.
-    await songPage.file.settle().catch(() => {});
+    // En annen åpen fil, som setlisten sangen vises fra, fullfører lagringen sin først.
+    for (const page of [setlists.file, songPage.file]) if (page.holder !== unsaved) await page.settle().catch(() => {});
     saveUpdateView(__APP_ENV__.namespace, focusId, files.view(), settingsReturn);
     location.reload();
   }

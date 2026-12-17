@@ -3,6 +3,7 @@ import {
   beginImport,
   importAndOpenSong,
   savedSongs,
+  savedPersonal,
   original,
   setDisplay,
   errorMessages,
@@ -232,7 +233,9 @@ test('closing the browser and reopening the same persistent profile offline pres
   }
 });
 
-test('failed personal state write leaves the prior choice and original intact; retry works', async ({page}) => {
+test('#300: a chorus opens and closes in Visning also when the choice cannot be stored, without a message', async ({
+  page,
+}) => {
   await page.goto('/hobos-songbook/test/');
   await importAndOpenSong(page);
   const before = await savedSongs(page),
@@ -244,13 +247,25 @@ test('failed personal state write leaves the prior choice and original intact; r
       return window.originalPut.apply(this, args);
     };
   });
-  await refs.nth(0).click();
-  await expect(page.locator('#song-status')).toContainText('Refrengvalget kunne ikke lagres');
-  await expect(refs.nth(0)).toHaveAttribute('aria-expanded', 'false');
+  const opened = refs.nth(0);
+  await opened.click();
+  await expect(opened).toHaveAttribute('aria-expanded', 'true');
+  await opened.click();
+  await expect(opened).toHaveAttribute('aria-expanded', 'false');
+  await opened.click();
+  await expect(opened).toHaveAttribute('aria-expanded', 'true');
   expect(await savedSongs(page)).toEqual(before);
+  expect((await savedPersonal(page))[0]?.chorus ?? {}).toEqual({});
+  await expect(page.locator('.message')).toHaveCount(0);
+  // The choice stands while the song is open, also through Rediger.
+  await page.getByRole('button', {name: 'Rediger', exact: true}).click();
+  await page.getByRole('button', {name: 'Visning', exact: true}).click();
+  await expect(opened).toHaveAttribute('aria-expanded', 'true');
   await page.evaluate(() => {
     IDBObjectStore.prototype.put = window.originalPut;
   });
-  await refs.nth(0).click();
-  await expect(refs.nth(0)).toHaveAttribute('aria-expanded', 'true');
+  await refs.nth(1).click();
+  await expect(refs.nth(1)).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(async () => Object.values((await savedPersonal(page))[0]?.chorus ?? {})).toEqual([true]);
+  await expect(opened).toHaveAttribute('aria-expanded', 'true');
 });

@@ -29,12 +29,10 @@ test('raw creation transaction abort rolls back both stores and retry creates ex
   await page.locator('#original-text').fill('{title: Ny}\nOrd');
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
+    window.restoreWrites = () => (IDBObjectStore.prototype.put = put);
     IDBObjectStore.prototype.put = function (...args) {
       const result = put.apply(this, args);
-      if (this.name === 'personal') {
-        this.transaction.abort();
-        IDBObjectStore.prototype.put = put;
-      }
+      if (this.name === 'personal') this.transaction.abort();
       return result;
     };
   });
@@ -43,12 +41,15 @@ test('raw creation transaction abort rolls back both stores and retry creates ex
   expect(await savedSongs(page)).toHaveLength(0);
   expect(await savedPersonal(page)).toHaveLength(0);
   await expect(page.locator('#original-text')).toHaveValue('{title: Ny}\nOrd');
+  await page.evaluate(() => window.restoreWrites());
   await save(page);
   await expect(page.locator('.raw-editor')).toHaveCount(0);
   expect(await savedSongs(page)).toHaveLength(1);
   expect(await savedPersonal(page)).toHaveLength(1);
 });
-test('a failed autosave keeps personal work and retry succeeds without modifying original', async ({page}) => {
+test('an autosave that fails once keeps personal work and succeeds on the next attempt without modifying original', async ({
+  page,
+}) => {
   await importAndOpenSong(page, 'enkel.txt', '{t: Enkel}\nOrd');
   const before = await savedSongs(page);
   await page.evaluate(() => {
@@ -65,10 +66,7 @@ test('a failed autosave keeps personal work and retry succeeds without modifying
   await tool(page, 'Capo', true);
   await page.getByRole('button', {name: 'Øk capo', exact: true}).click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('#song-status')).toContainText('Kunne ikke lagre');
-  expect((await savedPersonal(page))[0]?.capo ?? 0).toBe(0);
-  await page.getByRole('button', {name: 'Prøv lagring igjen', exact: true}).click();
-  await expect.poll(async () => (await savedPersonal(page))[0].capo).toBe(1);
+  await expect.poll(async () => (await savedPersonal(page))[0]?.capo).toBe(1);
   expect(await savedSongs(page)).toEqual(before);
 });
 test('autosave drains edits made during an actual held transaction and remains a single undo group', async ({page}) => {

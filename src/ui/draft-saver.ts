@@ -1,4 +1,4 @@
-import {byId, element} from './dom.ts';
+import {byId} from './dom.ts';
 import {confirmLeave} from './leave-dialog.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {OpenFiles} from './open-files.ts';
@@ -21,13 +21,13 @@ export interface FileDraft<S> {
   markSaved(snapshot: S): void;
 }
 
-/** Pausene før lagringen prøves på nytt når den mislykkes (#299). */
-const retryPauses = [200, 300, 500];
+/** Pausene før lagringen av en åpen fil, eller åpningen av en sang, prøves på nytt når den mislykkes (#299, #300). */
+export const retryPauses = [200, 300, 500];
 /**
- * Hva brukeren kan gjøre når lagringen mislykkes: frigjøre plass, lukke den andre fanen, eller ingen av
- * delene. De to første hjelper det ikke å prøve på nytt for før brukeren har vært ute av appen.
+ * Hva brukeren kan gjøre når lagringen eller åpningen mislykkes: frigjøre plass, lukke den andre fanen,
+ * eller ingen av delene. De to første hjelper det ikke å prøve på nytt for før brukeren har vært ute av appen.
  */
-function failureCause(error: unknown): 'full' | 'blocked' | 'other' {
+export function failureCause(error: unknown): 'full' | 'blocked' | 'other' {
   if (error instanceof SyncFailure && error.info.action === 'close-tabs') return 'blocked';
   return error instanceof Error && error.cause instanceof DOMException && error.cause.name === 'QuotaExceededError'
     ? 'full'
@@ -37,7 +37,7 @@ function failureCause(error: unknown): 'full' | 'blocked' | 'other' {
 /** Feilen fra lagringen i meldingsboksen, og det appen trenger for å prøve på nytt selv (#299). */
 interface SaveMessage {
   messages: Messages;
-  /** Filtypen i teksten, som «setlisten». */
+  /** Filtypen i teksten, «setlisten» eller «sangen». */
   name: string;
   /** Laster appen på nytt uten endringen som ikke er lagret. */
   restart: () => void;
@@ -51,10 +51,8 @@ export interface DraftKind<D extends FileDraft<S>, S, K extends FileField> {
   field: K;
   /** Navnet siden åpner filen under i den felles økten. */
   holder: string;
-  /** Statusfeltet i skjermbildet, som får feilen og Prøv lagring igjen. */
-  status?: HTMLElement;
-  /** Feilen vises i meldingsboksen i stedet, og appen prøver lagringen på nytt selv. */
-  message?: SaveMessage;
+  /** Feilen i meldingsboksen når lagringen mislykkes. */
+  message: SaveMessage;
   /** Feilen når siden fortsatt har noe ulagret før appen lastes på nytt. */
   unsaved: string;
   /**
@@ -79,11 +77,10 @@ export interface DraftKind<D extends FileDraft<S>, S, K extends FileField> {
 }
 
 /**
- * Lagrer utkastet til den åpne filen, sang eller setliste, med Prøv lagring igjen ved feil, og
- * biblioteket får den lagrede filen (#180 5). Bare én lagring kjører om gangen; et nytt kall mens en
- * lagring pågår, venter på den. En mislykket lagring lar utkastet stå. Med `message` prøver appen på nytt
- * selv i omtrent ett sekund før feilen vises, og når brukeren kommer tilbake til appen hvis enheten er
- * full eller en annen fane sperrer (#299).
+ * Lagrer utkastet til den åpne filen, sang eller setliste, og biblioteket får den lagrede filen
+ * (#180 5). Bare én lagring kjører om gangen; et nytt kall mens en lagring pågår, venter på den. En
+ * mislykket lagring lar utkastet stå. Appen prøver på nytt selv i omtrent ett sekund før feilen vises, og
+ * når brukeren kommer tilbake til appen hvis enheten er full eller en annen fane sperrer (#299).
  */
 export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>(
   kind: DraftKind<D, S, K>,
@@ -101,7 +98,6 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     saved?: () => void;
   },
 ) {
-  const status = kind.status;
   const rawOpen = () => Boolean(options.rawOpen?.());
   let saving: Promise<boolean> | undefined;
   /** Brukeren har endret noe eller går ut, så en lagring som mislykkes, skal vises. */
@@ -114,28 +110,11 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     postponed = false;
   /** Årsaken i feilen som sist ble vist. */
   let told: ReturnType<typeof failureCause> | undefined;
-  const message = kind.message?.messages.begin(`save:${kind.holder}`);
-  const retry = element('button', 'Prøv lagring igjen');
-  retry.type = 'button';
-  retry.hidden = true;
-  if (status) {
-    const errorBar = element('div', undefined, 'song-error');
-    status.before(errorBar);
-    errorBar.append(status, retry);
-  }
-  retry.addEventListener('click', () => {
-    void flush();
-  });
-  function notify(message: string, error = false) {
-    if (!status) return;
-    status.textContent = message;
-    status.dataset.error = String(error);
-  }
+  const {messages, name, restart} = kind.message,
+    message = messages.begin(`save:${kind.holder}`);
   /** Lagringen mislyktes. Har brukeren lukket feilen, viser ikke appens egne forsøk den igjen. */
   function failed(error: unknown) {
-    if (!kind.message || !message) return;
-    const cause = failureCause(error),
-      {name, restart} = kind.message;
+    const cause = failureCause(error);
     waiting = cause !== 'other';
     if (!tell && (!message.open() || cause === told)) return;
     told = cause;
@@ -153,14 +132,15 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
   function retryWaiting() {
     if (waiting && !asking) void flush(false, true);
   }
-  if (kind.message) {
-    const returned = () => {
-      if (document.visibilityState === 'visible') retryWaiting();
-    };
-    document.addEventListener('visibilitychange', returned);
-    window.addEventListener('focus', returned);
-  }
-  /** `own`: appen prøver på nytt selv, uten at brukeren har gjort noe. */
+  const returned = () => {
+    if (document.visibilityState === 'visible') retryWaiting();
+  };
+  document.addEventListener('visibilitychange', returned);
+  window.addEventListener('focus', returned);
+  /**
+   * `rawCommit`: Råtekst lagrer, og viser selv feilen i dialogen. `own`: appen prøver på nytt selv, uten at
+   * brukeren har gjort noe.
+   */
   async function flush(rawCommit = false, own = false): Promise<boolean> {
     const submitting = options.draft();
     if (!submitting || (rawOpen() && !rawCommit)) return false;
@@ -182,7 +162,8 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
           created && book
             ? await library.saveInBook(
                 book,
-                () => (rawOpen() ? byId('original-text') : retry),
+                // En ny fil lagres første gang fra Råtekst.
+                () => byId('original-text'),
                 id => {
                   if (id !== created.book(submitting, submitting.snapshot())) created.assign(submitting, id);
                   return write();
@@ -204,15 +185,13 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
               continue;
             }
             if (error instanceof ChoicePostponed) throw error;
-            const pause = kind.message && failureCause(error) === 'other' ? pauses.shift() : undefined;
+            const pause = failureCause(error) === 'other' ? pauses.shift() : undefined;
             if (pause === undefined) throw error;
             await new Promise(resolve => setTimeout(resolve, pause));
           }
         }
-        retry.hidden = true;
-        notify('');
         waiting = false;
-        message?.end();
+        message.end();
         options.saved?.();
         return true;
       } catch (error) {
@@ -220,12 +199,10 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
           // En tidligere feil gjelder ikke lenger, og appen spør ikke igjen av seg selv.
           postponed = true;
           waiting = false;
-          message?.end();
+          message.end();
           return false;
         }
-        notify(error instanceof Error ? error.message : 'Kunne ikke lagre. Prøv igjen.', true);
-        retry.hidden = false;
-        failed(error);
+        if (!rawCommit) failed(error);
         return false;
       }
     })();
@@ -248,14 +225,16 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
   }
   return {
     flush,
-    notify,
     /** Lagringen som pågår, om noen. */
     pending: () => saving,
-    /** Utkastet er endret: filen lastes opp når brukeren går ut av den. */
+    /**
+     * Utkastet er endret: filen lastes opp når brukeren går ut av den. Kan synkpausen ikke lagres, kan
+     * brukeren arbeide videre uten melding (#299, #300).
+     */
     edited() {
       void files()
         .changed(kind.holder)
-        .catch(error => notify(error instanceof Error ? error.message : 'Synkpausen kunne ikke lagres.', true));
+        .catch(() => {});
     },
     /**
      * Før brukeren går ut av filen: lagringen fullføres, og er noe fortsatt ulagret, spør appen om det
@@ -284,12 +263,10 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
       await finish(false);
       if (options.dirty()) throw new Error(kind.unsaved);
     },
-    /** Filen er lukket: feilen og Prøv lagring igjen fjernes. */
+    /** Filen er lukket: feilen fjernes. */
     reset() {
-      notify('');
-      retry.hidden = true;
       waiting = false;
-      message?.end();
+      message.end();
     },
   };
 }

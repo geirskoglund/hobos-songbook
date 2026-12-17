@@ -134,12 +134,6 @@ input::file-selector-button {
   color: var(--text);
   margin-right: 10px;
 }
-#song-status {
-  line-height: 1.6;
-  color: var(--accent);
-  overflow-wrap: anywhere;
-}
-#song-status:empty,
 #settings-status:empty,
 #library-status:empty,
 #setlists-status:empty,
@@ -716,34 +710,6 @@ code {
   margin: 0;
   font-size: 1.15rem;
 }
-.reader-active #song-status[data-error='false'] {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
-.reader-active .song-error:has(#song-status[data-error='true']) {
-  position: fixed;
-  z-index: 15;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(480px, calc(100% - 24px));
-  padding: 12px;
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  background: var(--panel);
-  font-size: 0.9rem;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.reader-active #song-status[data-error='true'] {
-  margin: 0;
-}
-
 #chart-dock[data-sticky='false'] {
   position: relative;
   top: auto;

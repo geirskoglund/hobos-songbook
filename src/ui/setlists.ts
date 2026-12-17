@@ -43,8 +43,8 @@ export function startSetlists(
      * er slettet, og en lagret setliste vises i biblioteket som en lagret sang (#180).
      */
     library: Pick<SongLibrary, 'saved' | 'saveInBook'>;
-    /** #119 F25: viser elementet i sangvisningen eller på elementsiden. */
-    show: (item: SetlistItem) => Promise<void>;
+    /** #119 F25: viser elementet i sangvisningen eller på elementsiden. Gir false når sangen ikke kunne åpnes (#300). */
+    show: (item: SetlistItem) => Promise<boolean>;
     /** #124: viser elementet på elementsiden igjen etter en oppdatering. */
     entry: (item: SetlistItem) => void;
     /** Den åpne filen og redigeringsøkten, felles med sangene (#180). */
@@ -80,6 +80,8 @@ export function startSetlists(
   let selected: string | undefined, returnView: UpdateView | undefined;
   /** #124: elementet i åpen setliste som vises i sangvisningen eller på elementsiden. */
   let playing: string | undefined;
+  /** #300: elementet er en sang som ikke kunne åpnes; det vises ikke igjen når appen lastes på nytt. */
+  let unopened = false;
   const items = () => options.setlists() ?? [];
   /** Det radene i oversikten sist ble tegnet med. */
   let drawn = '';
@@ -128,7 +130,9 @@ export function startSetlists(
   async function play(item: SetlistItem) {
     playing = item.id;
     setSetlistPlay(true);
-    await options.show(item);
+    unopened = false;
+    const opened = await options.show(item);
+    if (playing === item.id) unopened = !opened;
   }
   /** Elementene i åpen setliste, i setlistens rekkefølge. */
   const playlist = () => items().find(item => item.id === selected)?.items ?? [];
@@ -458,10 +462,13 @@ export function startSetlists(
         setlistId: selected,
         setlistsReturn: returnView,
         ...(selected && detail.editing() ? {setlistEditing: true} : {}),
-        ...(selected && playing ? {setlistItemId: playing} : {}),
+        ...(selected && playing && !unopened ? {setlistItemId: playing} : {}),
       }),
       async reopen(id, view, shown) {
-        const open = items().find(item => item.id === id);
+        const open = items().find(item => item.id === id),
+          views = [view, view.settingsReturn];
+        // #300: sangen som skulle vises fra setlisten, kunne ikke åpnes, så setlisten vises.
+        if (shown) for (const page of views) if (page?.page === 'reader') page.page = 'setlist';
         // #124: en appoppdatering beholder elementet som vises fra setlisten, så lenge det finnes.
         const item = open?.items.find(item => item.id === view.setlistItemId);
         // En sang vises over setlisten bare når den ble vist fra den.
@@ -473,7 +480,7 @@ export function startSetlists(
         setSetlistPlay(Boolean(playing));
         if (!playing) delete view.setlistItemId;
         if (!shown) return true;
-        for (const page of [view, view.settingsReturn])
+        for (const page of views)
           if (page?.page === 'setlist-entry') {
             if (item) options.entry(item);
             else page.page = 'setlist';
