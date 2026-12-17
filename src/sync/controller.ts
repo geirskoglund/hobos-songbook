@@ -133,6 +133,8 @@ export function syncController(
    * shown when the new runs are done, however many they are (#289).
    */
   let dialogDue = false;
+  /** The new run after the network came back has not started: a Dropbox action under way starts it when done (#289). */
+  let retryDue = false;
   /**
    * The last run stopped while this device holds the lock and waits for a job at Dropbox (#264). Only then
    * does a timer start a run, about a minute later, and so does the app becoming visible again.
@@ -311,7 +313,7 @@ export function syncController(
     requestedManual = false;
     running = true;
     missed = undefined;
-    networkLost = networkBack = false;
+    networkLost = networkBack = retryDue = false;
     changedDuringRun = false;
     changedDuringPopup = false;
     error = null;
@@ -453,8 +455,13 @@ export function syncController(
       if (wasManual) requestedManual = true;
       else if (state.conflicts.length) immediate = true;
     }
-    const afterNetwork = networkBack && (reported.size > 0 || cutShort),
-      after = afterNetwork
+    const afterNetwork = networkBack && (reported.size > 0 || cutShort);
+    if (afterNetwork) {
+      retryDue = true;
+      // The new run does what the user asked for: a Synkroniser both sends and fetches (#289).
+      if (wasManual && account()?.id === user.id) requestedManual = true;
+    }
+    const after = afterNetwork
         ? 'nett tilbake'
         : changedDuringRun
           ? 'lokal endring under forrige kjøring'
@@ -580,9 +587,9 @@ export function syncController(
       }
       if (publication) notify();
       await refresh().catch(() => {});
-      if (requestedManual || changedDuringRun || (changedDuringPopup && !popup))
+      if (retryDue || requestedManual || changedDuringRun || (changedDuringPopup && !popup))
         queueMicrotask(() => {
-          void execute('etter Dropbox-handling');
+          void execute(retryDue ? 'nett tilbake' : 'etter Dropbox-handling');
         });
     }
   }
@@ -767,7 +774,7 @@ export function syncController(
       waiting = false;
       cancelPending();
       requestedManual = false;
-      dialogDue = false;
+      dialogDue = retryDue = false;
       clearFailure();
       void refresh();
     }
@@ -875,7 +882,7 @@ export function syncController(
     invalidate();
     waiting = false;
     requestedManual = false;
-    dialogDue = false;
+    dialogDue = retryDue = false;
     clearFailure();
     try {
       await adapter.disconnect();

@@ -1,6 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
-import {beginImport, goSongs, importListChecked, openMenu} from './song-helpers.mjs';
+import {beginImport, goSongs, importAndOpenSong, importListChecked, openMenu, setCapo} from './song-helpers.mjs';
 
 // #289: nettet kommer tilbake mens en synkronisering pågår, og den blir ikke fullført.
 const url = '/hobos-songbook/test/',
@@ -197,27 +197,66 @@ test('the network drops and returns, and the run is cut short without a failure:
   expect(songs(mock)).toBe(1);
 });
 
-test('Synkroniser cut short by the network: the new run carries it on as a Synkroniser', async ({page, context}) => {
-  const mock = await dropboxMock(context);
-  await page.goto(url);
-  await expect.poll(async () => (await runs(page)).length).toBe(1);
+for (const ending of ['failed', 'deferred'])
+  test(`Synkroniser ${ending === 'failed' ? 'fails' : 'is cut short by the network'}: the new run both sends and fetches`, async ({
+    page,
+    context,
+  }) => {
+    const mock = await dropboxMock(context);
+    await page.goto(url);
+    await importAndOpenSong(page, 'sang.cho', '{t: Avbrutt}\nOrd');
+    const id = Object.keys(library(mock).songs)[0],
+      capo = () => JSON.parse(mock.find(`/.app/songs/${id}.json`).text).data.capo;
+    // A change saved before an interruption waits for Synkroniser.
+    await setCapo(page, 3);
+    await page.reload();
+    await openMenu(page);
+    await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
+    await importListChecked(page);
+    await expect(page.locator('#dropbox-sync')).toBeEnabled();
+    expect(capo()).not.toBe(3);
+    mock.put('/Songbooks/Standard/Private/Hentet.cho', '{t: Hentet}\nOrd');
+    const before = (await runs(page)).length,
+      release = mock.hold('/list_folder/continue');
+    mock.calls.length = 0;
+    await page.locator('#dropbox-sync').click();
+    await expect.poll(() => mock.calls.some(call => call.endpoint.endsWith('/list_folder/continue'))).toBe(true);
+    if (ending === 'failed') {
+      await networkBack(page);
+      mock.fault('/list_folder/continue', 500);
+    } else {
+      await context.setOffline(true);
+      await context.setOffline(false);
+    }
+    release();
+    await expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /);
+    await page.waitForTimeout(1000);
+    expect((await runs(page)).slice(before)).toMatchObject([
+      {trigger: 'Synkroniser', outcome: ending},
+      {trigger: 'nett tilbake', manual: true, outcome: 'ok'},
+    ]);
+    expect(capo()).toBe(3);
+    await goSongs(page);
+    await expect(page.locator('#song-list .row-choice').filter({hasText: 'Hentet'})).toBeVisible();
+  });
+
+test('Publisering opened while the failed run is under way: the new run starts when the page has been read', async ({
+  page,
+  context,
+}) => {
+  const {mock, release} = await heldRun(page, context);
+  await networkBack(page);
   await openMenu(page);
-  await page.getByRole('button', {name: 'Synkronisering', exact: true}).click();
-  await importListChecked(page);
-  await expect(page.locator('#dropbox-sync')).toBeEnabled();
-  mock.put('/Songbooks/Standard/Private/Hentet.cho', '{t: Hentet}\nOrd');
-  const release = mock.hold('/list_folder/continue');
-  mock.calls.length = 0;
-  await page.locator('#dropbox-sync').click();
-  await expect.poll(() => mock.calls.some(call => call.endpoint.endsWith('/list_folder/continue'))).toBe(true);
-  await context.setOffline(true);
-  await context.setOffline(false);
+  await page.getByRole('button', {name: 'Publisering', exact: true}).click();
+  // The page waits its turn to read Dropbox.
+  await page.waitForTimeout(300);
+  mock.fault(finish, 500);
   release();
   expect(await settled(page, 2)).toMatchObject([
-    {trigger: 'Synkroniser', outcome: 'deferred'},
-    {trigger: 'nett tilbake', manual: true, outcome: 'ok'},
+    {trigger: 'lokal endring', outcome: 'failed'},
+    {trigger: 'nett tilbake', outcome: 'ok'},
   ]);
-  await expect(page.locator('#sync-status')).toHaveText(/^Sist synkronisert: /);
+  expect(songs(mock)).toBe(1);
 });
 
 for (const again of ['no', 'the network', 'a local change'])
