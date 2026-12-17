@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {
+  errorMessages,
   importAndOpenSong,
   savedSongs,
   savedPersonal,
@@ -181,7 +182,7 @@ test('a raw draft blocks real worker reload and saved source/person fields reope
   await expect(updateMessage(page)).toBeVisible();
   const origin = await page.evaluate(() => performance.timeOrigin);
   await updateButton(page).evaluate(b => b.click());
-  await expect(page.locator('.message')).toContainText('Fullfør');
+  await expect(errorMessages(page)).toContainText('Fullfør');
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
   await save(page);
   await expect(page.locator('.raw-editor')).toHaveCount(0);
@@ -221,7 +222,7 @@ test('an unsubmitted small value protects a real worker update without silently 
   await expect(updateMessage(page)).toBeVisible();
   const origin = await page.evaluate(() => performance.timeOrigin);
   await updateButton(page).evaluate(b => b.click());
-  await expect(page.locator('.message')).toContainText('Fullfør');
+  await expect(errorMessages(page)).toContainText('Fullfør');
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
   expect((await savedSongs(page))[0].key).toBe('C');
   await page.getByRole('textbox', {name: 'Toneart', exact: true}).press('Enter');

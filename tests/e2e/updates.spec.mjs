@@ -6,12 +6,13 @@ import {
   closeSettings,
   openMenu,
   beginImport,
+  errorMessages,
   updateButton,
   updateMessage,
 } from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const ready = page => expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
-const closeMessage = page => page.locator('.message').getByRole('button', {name: 'Lukk', exact: true});
+const closeMessage = page => updateMessage(page).getByRole('button', {name: 'Lukk', exact: true});
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
 });
@@ -550,9 +551,9 @@ test('#294 an import holds the update back until it is done', async ({page, requ
   await expect(page.locator('#add-song')).toBeDisabled();
   await publish(page, request);
   await updateButton(page).click();
-  const message = page.locator('.message');
-  await expect(message).toHaveText('Vent til importen er fullført før oppdatering.Oppdater');
-  await expect(message).toHaveAttribute('data-kind', 'error');
+  // Importstatusen kan stå samtidig, i sin egen boks.
+  await expect(errorMessages(page)).toHaveText('Vent til importen er fullført før oppdatering.Oppdater');
+  await expect(updateMessage(page)).toHaveCount(0);
   await expect(page.locator('.build')).toContainText('bbbbbbb');
   await page.evaluate(() => window.finishReading());
   await expect(page.locator('#add-song')).toBeEnabled();
