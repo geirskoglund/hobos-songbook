@@ -57,9 +57,10 @@ export interface DraftKind<D extends FileDraft<S>, S, K extends FileField> {
   unsaved: string;
   /**
    * Skriver utkastet gjennom den felles lagringen, og svarer filen og laget biblioteket får (F1 c).
-   * Kaster feilen fra lagringen.
+   * `saved` er utkastet slik det ble lagret, når det er et annet enn `snapshot` (#303). Kaster feilen fra
+   * lagringen.
    */
-  write(draft: D, snapshot: S): Promise<{file: LibraryFiles[K][number]; personal?: SongPersonal}>;
+  write(draft: D, snapshot: S): Promise<{file: LibraryFiles[K][number]; personal?: SongPersonal; saved?: S}>;
   /**
    * Den lagrede filen er endret eller slettet i en annen fane: spør brukeren og gjør utkastet klart til å
    * lagres på nytt etter valget, eller uten endringer når det ikke skal lagres (#302). `leaving` sier om
@@ -171,7 +172,7 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
               )
             : await write();
         if (!saved) throw new MissingSongbookError();
-        submitting.markSaved(snapshot);
+        submitting.markSaved(saved.saved ?? snapshot);
         library.saved(kind.field, saved.file, saved.personal);
       };
       try {

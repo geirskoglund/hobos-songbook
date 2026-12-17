@@ -3088,7 +3088,8 @@ test('#180 K13: a song stored anew while it is open is not written over by the p
   const [song] = (await read(page)).songs;
   await replaceStored(page, 'songs', {...song, original: `${song.original}Annen versjon\n`});
   await fillValue(page, 'Tittel', 'Ny tittel');
-  await expect(saveError(page, 'other', 'sangen')).toBeVisible();
+  // An open song asks which version applies (#303).
+  await expect(page.getByRole('dialog', {name: 'Endret i en annen fane', exact: true})).toBeVisible();
   expect((await read(page)).songs[0].original).toContain('Annen versjon');
   expect((await read(page)).songs[0].original).not.toContain('Ny tittel');
 });
@@ -3816,4 +3817,286 @@ test('#302: a published setlist that is kept is private, and the sync does not d
   expect(JSON.parse(mock.find(own).text).items.at(-1).type).toBe('pause');
   await goSetlists(page);
   await menuWith(page, 'Publiser');
+});
+
+// #303: an open song that is changed or deleted in another tab asks the user as an open setlist does (#302).
+const holdSong = async page => (await read(page)).songs.find(song => song.id === 'hold');
+/** The songs other than the seeded ones: a new file or a song kept anew. */
+const newSongs = async page => (await read(page)).songs.filter(song => !['hold', 'ola'].includes(song.id));
+async function retitle(page, title) {
+  await tool(page, 'Tittel');
+  await fillValue(page, 'Tittel', title);
+}
+/** Another tab has stored Hold On with another title and other content. */
+async function changeSongElsewhere(page) {
+  const song = await holdSong(page);
+  await replaceStored(page, 'songs', {...song, title: 'Annen fane', original: '{title: Annen fane}\n[Am]Derfra\n'});
+}
+/** Another tab has deleted the song with its personal layer, and `book` if given. */
+async function deleteSongElsewhere(page, id = 'hold', book) {
+  await page.evaluate(
+    ({id, book}) =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const tx = request.result.transaction(['songs', 'personal', 'songbooks'], 'readwrite');
+          tx.objectStore('songs').delete(id);
+          tx.objectStore('personal').delete(id);
+          if (book) tx.objectStore('songbooks').delete(book);
+          tx.oncomplete = () => resolve(request.result.close());
+        };
+      }),
+    {id, book},
+  );
+}
+
+test('#303: a song changed in another tab asks which version applies; Escape puts it off, and Denne fanen saves what is shown', async ({
+  page,
+}) => {
+  await openHold(page);
+  await changeSongElsewhere(page);
+  await retitle(page, 'Ny tittel');
+  const dialog = changedDialog(page);
+  await expect(dialog.getByRole('heading')).toHaveText('Endret i en annen fane');
+  await expect(dialog.getByRole('heading')).toBeFocused();
+  await expect(dialog.locator('p')).toHaveText(
+    'Sangen "Ny tittel" er endret både her og i en annen fane. Hvilken versjon skal gjelde?',
+  );
+  await expect(dialog.getByRole('button')).toHaveText(['Denne fanen', 'Den andre fanen', 'Opprett ny fil']);
+  await postpone(page, dialog);
+  await expect(page.locator('.message')).toHaveCount(0);
+  await expect(page.locator('#song-title')).toHaveText('Ny tittel');
+  expect((await holdSong(page)).title).toBe('Annen fane');
+  // Coming back to the app is not a change.
+  await returnToApp(page);
+  await retitle(page, 'Igjen');
+  await expect(dialog).toHaveCount(1);
+  await answer(dialog, 'Denne fanen');
+  await expect.poll(async () => (await holdSong(page)).title).toBe('Igjen');
+  expect((await holdSong(page)).original).not.toContain('Derfra');
+  expect(await newSongs(page)).toEqual([]);
+  await expect(dialog).toHaveCount(0);
+  // The next change is saved without a question.
+  await retitle(page, 'Tredje');
+  await expect.poll(async () => (await holdSong(page)).title).toBe('Tredje');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.message')).toHaveCount(0);
+});
+
+test('#303: Den andre fanen shows the song from there without the change here, and the next change is made to it', async ({
+  page,
+}) => {
+  await openHold(page);
+  await changeSongElsewhere(page);
+  await retitle(page, 'Ny tittel');
+  await answer(changedDialog(page), 'Den andre fanen');
+  await expect(page.locator('#song-title')).toHaveText('Annen fane');
+  await expect(page.locator('#song-content')).toContainText('Derfra');
+  await expect(page.locator('.edit-toolbar')).toBeVisible();
+  expect((await holdSong(page)).title).toBe('Annen fane');
+  await retitle(page, 'Videre');
+  await expect.poll(async () => (await holdSong(page)).title).toBe('Videre');
+  expect((await holdSong(page)).original).toContain('Derfra');
+  expect(await newSongs(page)).toEqual([]);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.locator('#back').click();
+  await expect(holdRow(page)).toBeFocused();
+  await expect(holdRow(page)).toContainText('Videre');
+});
+
+test('#303: Opprett ny fil keeps the version from the other tab and saves this one as a new private song with the personal adaptations, where the user goes on', async ({
+  page,
+}) => {
+  await seedSongs(
+    page,
+    [seededSong('hold', 'Hold On', 'standard', 'Am'), seededSong('ola', 'Ola', 'standard', 'G')],
+    [],
+    [{songId: 'hold', version: 3, chorus: {}, tuning: 'DADGAD'}],
+  );
+  await holdRow(page).click();
+  await page.locator('#edit-song').click();
+  await changeSongElsewhere(page);
+  await retitle(page, 'Min versjon');
+  await answer(changedDialog(page), 'Opprett ny fil');
+  await expect.poll(async () => (await newSongs(page)).length).toBe(1);
+  const [copy] = await newSongs(page);
+  expect(copy).toMatchObject({title: 'Min versjon', songbookId: 'standard', origin: {kind: 'local'}});
+  expect(copy.original).toContain('[Am]Ord');
+  expect(await holdSong(page)).toMatchObject({title: 'Annen fane', original: '{title: Annen fane}\n[Am]Derfra\n'});
+  expect((await read(page)).personal.find(state => state.songId === copy.id)?.tuning).toBe('DADGAD');
+  // The user is in the new song, and later changes are saved there.
+  await expect(page.locator('#song-title')).toHaveText('Min versjon');
+  await expect(page.locator('.edit-toolbar')).toBeVisible();
+  await retitle(page, 'Videre');
+  await expect.poll(async () => (await newSongs(page))[0].title).toBe('Videre');
+  expect((await holdSong(page)).title).toBe('Annen fane');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.message')).toHaveCount(0);
+  // Tilbake goes where the song was opened from.
+  await page.locator('#back').click();
+  await expect(holdRow(page)).toBeFocused();
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(3);
+  await sessionClosed(page);
+});
+
+test('#303: Opprett ny fil for a song opened from a setlist leaves the setlist pointing to the original, and Tilbake goes to the setlist', async ({
+  page,
+}) => {
+  await openOving(page);
+  await page.locator('#setlist-mode').click();
+  await page.locator('#setlist-items .row-choice').nth(1).click();
+  await expect(page.locator('#song-title')).toHaveText('Hold On');
+  await changeSongElsewhere(page);
+  await retitle(page, 'Min versjon');
+  await answer(changedDialog(page), 'Opprett ny fil');
+  await expect.poll(async () => (await newSongs(page)).length).toBe(1);
+  await expect(page.locator('#song-title')).toHaveText('Min versjon');
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist')).toBeVisible();
+  expect(await storedItems(page)).toEqual(['ola', 'hold']);
+});
+
+test('#303: on the way out of a changed song, Escape stays without Ulagrede endringer, and Opprett ny fil creates the song and goes out', async ({
+  page,
+}) => {
+  await openHold(page);
+  await changeSongElsewhere(page);
+  await retitle(page, 'Ny tittel');
+  const dialog = changedDialog(page);
+  await postpone(page, dialog);
+  await page.locator('#back').click();
+  await postpone(page, dialog);
+  await expect(leaveDialog(page)).toHaveCount(0);
+  await expect(page.locator('#reader')).toBeVisible();
+  await expect(page.locator('#song-title')).toHaveText('Ny tittel');
+  await page.locator('#back').click();
+  await answer(dialog, 'Opprett ny fil');
+  await expect(page.locator('#library')).toBeVisible();
+  await expect(holdRow(page)).toBeFocused();
+  await expect(leaveDialog(page)).toHaveCount(0);
+  expect((await newSongs(page)).map(song => song.title)).toEqual(['Ny tittel']);
+  expect((await holdSong(page)).title).toBe('Annen fane');
+  await sessionClosed(page);
+});
+
+test('#303: a song deleted in another tab asks whether to keep it; Behold saves it anew with the changes, and the user stays on the page', async ({
+  page,
+}) => {
+  await openHold(page);
+  const before = await holdSong(page);
+  await deleteSongElsewhere(page);
+  await retitle(page, 'Ny tittel');
+  const dialog = deletedDialog(page);
+  await expect(dialog.getByRole('heading')).toHaveText('Slettet i en annen fane');
+  await expect(dialog.locator('p')).toHaveText('Sangen "Ny tittel" er slettet i en annen fane. Vil du beholde den?');
+  await expect(dialog.getByRole('button')).toHaveText(['Slett', 'Behold']);
+  await postpone(page, dialog);
+  await expect(page.locator('.message')).toHaveCount(0);
+  expect(await holdSong(page)).toBeUndefined();
+  await retitle(page, 'Beholdt');
+  await answer(dialog, 'Behold');
+  await expect.poll(async () => (await newSongs(page)).length).toBe(1);
+  const [kept] = await newSongs(page);
+  expect(kept).toEqual({...before, id: kept.id, title: 'Beholdt', original: kept.original});
+  expect(kept.original).toContain('{title: Beholdt}');
+  await expect(page.locator('#reader')).toBeVisible();
+  await expect(page.locator('.edit-toolbar')).toBeVisible();
+  // The page goes on with the kept song.
+  await retitle(page, 'Videre');
+  await expect.poll(async () => (await newSongs(page))[0].title).toBe('Videre');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.locator('#back').click();
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(2);
+  await expect(page.locator(`#song-row-${kept.id}`)).toBeFocused();
+  await sessionClosed(page);
+});
+
+test('#303: Slett goes to the page the song was opened from', async ({page}) => {
+  await openHold(page);
+  await deleteSongElsewhere(page);
+  await retitle(page, 'Ny tittel');
+  await answer(deletedDialog(page), 'Slett');
+  await expect(page.locator('#library')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
+  await expect(page.locator('.message')).toHaveCount(0);
+  expect(await holdSong(page)).toBeUndefined();
+  expect(await newSongs(page)).toEqual([]);
+  await sessionClosed(page);
+
+  await goSetlists(page);
+  await create(page, 'Øving');
+  const [setlist] = (await read(page)).setlists;
+  await replaceStored(page, 'setlists', {
+    ...setlist,
+    items: [{id: 'ola', type: 'song', songId: 'ola', title: 'Ola', key: 'G'}],
+  });
+  await goSongs(page);
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').click();
+  await page.locator('#setlist-items .row-choice').click();
+  await expect(page.locator('#song-title')).toHaveText('Ola');
+  await deleteSongElsewhere(page, 'ola');
+  await retitle(page, 'Ny tittel');
+  await answer(deletedDialog(page), 'Slett');
+  await expect(page.locator('#setlist')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect((await read(page)).songs).toEqual([]);
+});
+
+test('#303: on the way out of a deleted song, Escape stays, and Behold and Slett go where the user was going', async ({
+  page,
+}) => {
+  await openHold(page);
+  await deleteSongElsewhere(page);
+  await retitle(page, 'Ny tittel');
+  const dialog = deletedDialog(page);
+  await postpone(page, dialog);
+  await page.locator('#back').click();
+  await postpone(page, dialog);
+  await expect(leaveDialog(page)).toHaveCount(0);
+  await expect(page.locator('#reader')).toBeVisible();
+  await page.locator('#back').click();
+  await answer(dialog, 'Behold');
+  await expect(page.locator('#library')).toBeVisible();
+  const [kept] = await newSongs(page);
+  expect(kept.title).toBe('Ny tittel');
+  await expect(page.locator(`#song-row-${kept.id}`)).toBeFocused();
+
+  await page.locator(`#song-row-${kept.id}`).click();
+  await page.locator('#edit-song').click();
+  await deleteSongElsewhere(page, kept.id);
+  await retitle(page, 'Igjen');
+  await postpone(page, dialog);
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Setlister', exact: true}).click();
+  await answer(dialog, 'Slett');
+  await expect(page.locator('#setlists')).toBeVisible();
+  await expect(leaveDialog(page)).toHaveCount(0);
+  expect(await newSongs(page)).toEqual([]);
+});
+
+test('#303: when the songbook is deleted too, Behold asks for a new one, and cancelling it puts the question off', async ({
+  page,
+}) => {
+  await seedSongs(page, [seededSong('hold', 'Hold On', 'standard', 'Am')], [{id: 'ny', name: 'Ny bok'}]);
+  await holdRow(page).click();
+  await page.locator('#edit-song').click();
+  await deleteSongElsewhere(page, 'hold', 'standard');
+  await retitle(page, 'Ny tittel');
+  await answer(deletedDialog(page), 'Behold');
+  const choose = page.getByRole('dialog', {name: 'Velg sangbok', exact: true});
+  await answer(choose, 'Avbryt');
+  await expect(choose).toHaveCount(0);
+  await expect(page.locator('.message')).toHaveCount(0);
+  await expect(page.locator('#reader')).toBeVisible();
+  expect((await read(page)).songs).toEqual([]);
+  await page.locator('#back').click();
+  await answer(deletedDialog(page), 'Behold');
+  await expect(choose).toContainText('Ny bok');
+  await answer(choose, 'Fortsett');
+  await expect(page.locator('#library')).toBeVisible();
+  const {songs} = await read(page);
+  expect(songs).toHaveLength(1);
+  expect(songs[0]).toMatchObject({title: 'Ny tittel', songbookId: 'ny'});
 });

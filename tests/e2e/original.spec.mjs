@@ -152,6 +152,11 @@ test('raw changes preserve unrelated late personal fields and reject a newer ori
     before,
   );
   await save(page);
+  // The user is asked which version applies (#303); put off, the text stays in Råtekst.
+  const changed = page.getByRole('dialog', {name: 'Endret i en annen fane', exact: true});
+  await expect(changed).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(changed).toHaveCount(0);
   await expect(page.locator('.raw-editor .field-error')).toContainText('Kunne ikke lagre');
   expect((await savedSongs(page))[0].title).toBe('Nyere kilde');
   await expect(page.locator('#original-text')).toHaveValue('{t: Foreldet}\nMitt innhold');

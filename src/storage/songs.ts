@@ -824,20 +824,43 @@ export function songStorage(namespace: string) {
             result = song;
           } else if (baseline.original !== song.original) {
             if (current && importedSong(current)) refuse(readOnlyImport);
-            if (replaced(baseline))
-              refuse(
-                'Originalen er endret i en annen fane. Utkastet er beholdt; åpne sangen på nytt før videre lagring.',
-              );
+            if (replaced(baseline)) refuse(new ReplacedFile(current));
             if (!song.title.trim()) refuse('Skriv en tittel før sangen lagres.');
             result = {...current!, original: song.original, title: song.title, key: song.key};
           } else if (change && replaced(baseline)) {
-            refuse('Originalen er endret i en annen fane. Personutkastet er beholdt; åpne sangen på nytt.');
+            refuse(new ReplacedFile(current));
           }
           if (change || current?.original !== song.original || JSON.stringify(personal) !== JSON.stringify(stored))
             put('personal', {...next, songId: song.id});
           return result;
         },
       });
+    },
+    /** Sangen og det personlige laget slik de er lagret nå; ReplacedFile når sangen er slettet (#303). */
+    async storedSong(id: string): Promise<{song: Song; personal: SongPersonal}> {
+      if (blocked) throw blockedStorage();
+      const song = await transaction<Song | undefined>('songs', 'readonly', store => store.get(id));
+      if (!song) throw new ReplacedFile();
+      return {song, personal: (await readPersonal(id)) ?? {songId: id, chorus: {}, version: 3}};
+    },
+    /**
+     * Lagrer en åpen sang som en ny sang med det personlige laget, i sangboken `songbookId` (#303): ved
+     * Opprett ny fil, og ved Behold når sangen ble slettet mens den var åpen. Den har en ny ID, så slettingen
+     * og publiseringen av den gamle ikke gjelder den.
+     */
+    async keepSong(song: Song, personal: SongPersonal, songbookId: string): Promise<Song> {
+      if (blocked) throw blockedStorage();
+      const problem = 'Kunne ikke lagre sangen. Prøv igjen; endringen er beholdt.';
+      const [saved] = await writeFile<Song>('songs', song.id, {
+        problem,
+        songbookId,
+        next(current, {refuse, put}) {
+          if (current) refuse(problem);
+          put('personal', cleanPersonal(personal));
+          return {...song, songbookId};
+        },
+      });
+      return saved!;
     },
     list: () => transaction<Song[]>('songs', 'readonly', store => store.getAll()),
     async add(song: Song): Promise<void> {

@@ -178,7 +178,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
   document.addEventListener('visibilitychange', readAgain);
   window.addEventListener('focus', readAgain);
   window.addEventListener('offline', cloud.offline);
-  const songPage = startSongPage(storage, library, files, nav, messages, restart);
+  const songPage = startSongPage(storage, library, files, nav, messages, restart, () => void leaveSong());
   // Setlistesiden før sangsiden: en sang som vises fra setlisten, åpnes over den.
   files.page(setlists.file);
   files.page(songPage.file);
@@ -357,6 +357,10 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
       return;
     }
     if (songPage.switching()) return;
+    await leaveSong();
+  }
+  /** Går ut av den åpne sangen dit den ble åpnet fra: Tilbake, og Slett for en sang slettet i en annen fane (#303). */
+  async function leaveSong() {
     // #119 F28: fra et element i setlisten går Tilbake til setlisten.
     if (setlists.playing() !== undefined) {
       await files.leave(['song'], () => {
