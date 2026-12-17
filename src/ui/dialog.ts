@@ -124,6 +124,40 @@ function askQuestion<T>(
     });
   });
 }
+/**
+ * Spørsmålet når den samme filen er endret eller slettet to steder: ved synkkonflikt og når en åpen fil er
+ * endret eller slettet i en annen fane (#302). Overskriften har startfokus, så Enter avgjør ingenting.
+ * Escape og trykk utenfor utsetter valget og gir null.
+ */
+export function askConflict<T>(
+  title: string,
+  question: string,
+  actions: {id: string; label: string; value: T; primary?: boolean}[],
+  opener?: HTMLElement,
+): Promise<T | null> {
+  return new Promise(resolve => {
+    const box = dialogFrame(title, 'name-dialog sync-dialog');
+    const heading = controlHeading(title, 'synkroniser');
+    heading.tabIndex = -1;
+    const text = document.createElement('p');
+    text.textContent = question;
+    const finish = (value: T | null) => {
+      lifecycle.close();
+      resolve(value);
+    };
+    box.append(
+      heading,
+      text,
+      dialogFooter(actions.map(({value, ...action}) => ({...action, run: () => finish(value)}))),
+    );
+    const lifecycle = openDialog(box, {
+      opener: document.activeElement instanceof HTMLElement ? document.activeElement : opener,
+      focus: heading,
+      outside: true,
+      cancel: () => finish(null),
+    });
+  });
+}
 const copyQuestion = (filename: string) => `Fil ${filename} er allerede importert. Vil du importere en kopi?`;
 export function confirmImportCopy(filename: string, opener: HTMLElement): Promise<boolean> {
   return askQuestion(

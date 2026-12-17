@@ -113,6 +113,17 @@ interface FileWrite<T> {
   ): T | null | undefined;
 }
 
+/**
+ * Den lagrede filen er endret i en annen fane siden skjermbildet leste den, eller slettet. `stored` er den
+ * lagrede filen, og mangler når den er slettet (#302).
+ */
+export class ReplacedFile<T> extends Error {
+  readonly stored?: T;
+  constructor(stored?: T) {
+    super(stored ? 'Filen er endret i en annen fane.' : 'Filen er slettet i en annen fane.');
+    this.stored = stored;
+  }
+}
 /** Sanglageret er lagret av en nyere versjon av appen. */
 export class NewerStorage extends Error {}
 
@@ -468,29 +479,41 @@ export function songStorage(namespace: string) {
     return readSetlist(saved!);
   }
   /**
-   * Endrer setlistens elementer og lagrer dem med en gang (#119 F05), gjennom den felles lagringen.
-   * Eldre `songIds` erstattes av elementene; andre felt beholdes. Lagringen avvises når den lagrede
-   * setlisten er en annen enn `baseline`, den skjermbildet startet fra, som for en sang (K13).
+   * Lagrer den åpne setlistens navn og elementer (#119 F05), gjennom den felles lagringen. Eldre
+   * `songIds` erstattes av elementene; andre felt beholdes. Lagringen avvises med ReplacedFile når den
+   * lagrede setlisten er en annen enn `baseline`, den skjermbildet startet fra, eller er slettet (K13, #302).
    */
-  async function changeSetlistItems(
-    id: string,
-    change: (items: SetlistItem[]) => SetlistItem[],
-    baseline: Setlist,
-  ): Promise<Setlist> {
+  async function saveSetlist({id, name, items}: Setlist, baseline: Setlist): Promise<Setlist> {
     // En ny åpning ville stått i kø bak den sperrede uten å svare.
     if (blocked) throw blockedStorage();
     const [saved] = await writeFile<StoredSetlist>('setlists', id, {
       problem: 'Kunne ikke lagre setlisten. Prøv igjen; endringen er beholdt.',
       next(current, {refuse, replaced}) {
-        if (!current) refuse('Setlisten finnes ikke lenger. Gå tilbake til oversikten.');
-        if (replaced(baseline))
-          refuse(
-            'Setlisten er endret i en annen fane. Utkastet er beholdt; åpne setlisten på nytt før videre lagring.',
-          );
-        const next = readSetlist(current!);
-        next.items = change(next.items);
-        return next;
+        if (!current) refuse(new ReplacedFile());
+        if (replaced(baseline)) refuse(new ReplacedFile(readSetlist(current!)));
+        return {...readSetlist(current!), name, items};
       },
+    });
+    return saved as Setlist;
+  }
+  /** Setlisten slik den er lagret nå; ReplacedFile når den er slettet (#302). */
+  async function storedSetlist(id: string): Promise<Setlist> {
+    if (blocked) throw blockedStorage();
+    const stored = await transaction<StoredSetlist | undefined>('setlists', 'readonly', store => store.get(id));
+    if (!stored) throw new ReplacedFile();
+    return readSetlist(stored);
+  }
+  /**
+   * Lagrer en setliste som ble slettet mens den var åpen, på nytt i sangboken `songbookId` (#302). Den har
+   * fått en ny ID, så slettingen og publiseringen av den gamle ikke gjelder den.
+   */
+  async function keepSetlist(setlist: Setlist, songbookId: string): Promise<Setlist> {
+    if (blocked) throw blockedStorage();
+    const problem = 'Kunne ikke lagre setlisten. Prøv igjen; endringen er beholdt.';
+    const [saved] = await writeFile<StoredSetlist>('setlists', setlist.id, {
+      problem,
+      songbookId,
+      next: (current, {refuse}) => (current ? refuse(problem) : {...setlist, songbookId}),
     });
     return saved as Setlist;
   }
@@ -727,7 +750,9 @@ export function songStorage(namespace: string) {
     renameSetlist: (id: string, name: string) => writeSetlist(id, name),
     deleteSetlist: (id: string) => writeSetlist(id),
     duplicateSetlist: duplicateStoredSetlist,
-    changeSetlistItems,
+    saveSetlist,
+    storedSetlist,
+    keepSetlist,
     rememberSetlistSongs,
     updatePersonal,
     /** Ferdig når en annen fane ikke lenger sperrer sanglageret; ingen når det ikke er sperret. */

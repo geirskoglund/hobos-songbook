@@ -6,7 +6,10 @@ import type {SongPersonal} from '../core/song.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
 import {SyncFailure} from '../core/failure.ts';
 import type {Messages} from './messages.ts';
-import type {FileField, LibraryFiles} from '../storage/songs.ts';
+import {ReplacedFile, type FileField, type LibraryFiles} from '../storage/songs.ts';
+
+/** Brukeren utsetter et valg lagringen trenger: utkastet står ulagret, og spørsmålet kommer igjen (#302). */
+export class ChoicePostponed extends Error {}
 
 /** Utkastet til en åpen fil, sang eller setliste, slik den felles lagringen ser det. */
 export interface FileDraft<S> {
@@ -60,6 +63,12 @@ export interface DraftKind<D extends FileDraft<S>, S, K extends FileField> {
    */
   write(draft: D, snapshot: S): Promise<{file: LibraryFiles[K][number]; personal?: SongPersonal}>;
   /**
+   * Den lagrede filen er endret eller slettet i en annen fane: spør brukeren og gjør utkastet klart til å
+   * lagres på nytt etter valget, eller uten endringer når det ikke skal lagres (#302). `leaving` sier om
+   * brukeren er på vei ut av filen. Kaster ChoicePostponed når brukeren utsetter valget.
+   */
+  replaced?(draft: D, stored: LibraryFiles[K][number] | undefined, leaving: () => boolean): Promise<void>;
+  /**
    * En ny fil som ikke er lagret ennå: sangboken den lagres i, og hvordan den får en annen bok fra
    * bokvalget. Bare en ny sang lagres første gang fra økten; en ny setliste lagres fra oversikten.
    */
@@ -100,7 +109,9 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     /** Lagringen venter på at enheten får plass eller den andre fanen lukkes. */
     waiting = false,
     /** Brukeren går ut av filen. */
-    asking = false;
+    asking = false,
+    /** Brukeren har utsatt valget den siste lagringen trengte. */
+    postponed = false;
   /** Årsaken i feilen som sist ble vist. */
   let told: ReturnType<typeof failureCause> | undefined;
   const message = kind.message?.messages.begin(`save:${kind.holder}`);
@@ -155,6 +166,7 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     if (!submitting || (rawOpen() && !rawCommit)) return false;
     if (!own) tell = true;
     if (saving) return saving;
+    postponed = false;
     saving = (async () => {
       let pauses = [...retryPauses];
       const saveOnce = async () => {
@@ -187,6 +199,11 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
             await saveOnce();
             pauses = [...retryPauses];
           } catch (error) {
+            if (kind.replaced && error instanceof ReplacedFile) {
+              await kind.replaced(submitting, error.stored, () => asking);
+              continue;
+            }
+            if (error instanceof ChoicePostponed) throw error;
             const pause = kind.message && failureCause(error) === 'other' ? pauses.shift() : undefined;
             if (pause === undefined) throw error;
             await new Promise(resolve => setTimeout(resolve, pause));
@@ -199,6 +216,13 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
         options.saved?.();
         return true;
       } catch (error) {
+        if (error instanceof ChoicePostponed) {
+          // En tidligere feil gjelder ikke lenger, og appen spør ikke igjen av seg selv.
+          postponed = true;
+          waiting = false;
+          message?.end();
+          return false;
+        }
         notify(error instanceof Error ? error.message : 'Kunne ikke lagre. Prøv igjen.', true);
         retry.hidden = false;
         failed(error);
@@ -214,10 +238,12 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
   }
   /**
    * Fullfører en pågående lagring og lagrer utkastet. Når brukeren går ut, lagres det bare hvis ingen
-   * kontroll holder på en endring.
+   * kontroll holder på en endring. Utsetter brukeren et valg i lagringen som pågår, kommer det ikke igjen.
    */
   async function finish(leaving: boolean) {
+    postponed = false;
     if (saving) await saving;
+    if (postponed) return;
     if (options.draft()?.dirty() && !rawOpen() && !(leaving && options.holding?.())) await flush();
   }
   return {
@@ -233,13 +259,15 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     },
     /**
      * Før brukeren går ut av filen: lagringen fullføres, og er noe fortsatt ulagret, spør appen om det
-     * skal lagres. Gir false hvis brukeren blir.
+     * skal lagres. Utsetter brukeren et valg lagringen trenger, blir brukeren uten å bli spurt om mer
+     * (#302). Gir false hvis brukeren blir.
      */
     async leave(): Promise<boolean> {
       asking = true;
       try {
         await finish(true);
         if (!options.dirty()) return true;
+        if (postponed) return false;
         const choice = await confirmLeave();
         // Det brukeren forkaster, lagrer ikke appen selv senere.
         if (choice === 'discard') waiting = false;

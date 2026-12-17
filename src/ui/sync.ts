@@ -1,5 +1,5 @@
-import {actionButton, controlHeading, dialogFooter, dialogFrame, type DialogAction} from './controls.ts';
-import {openDialog} from './dialog.ts';
+import {actionButton, controlHeading, dialogFooter, dialogFrame} from './controls.ts';
+import {askConflict, openDialog} from './dialog.ts';
 import type {syncController} from '../sync/controller.ts';
 import type {DeletedBookConflict} from '../sync/state.ts';
 import {copyText} from './clipboard.ts';
@@ -275,35 +275,26 @@ export function syncPage(controller: ReturnType<typeof syncController>, books: R
   controller.conflictHandler(conflict =>
     conflict.kind === 'deleted-book'
       ? deletedBookDialog(conflict)
-      : new Promise(resolve => {
-          const opener = document.activeElement instanceof HTMLElement ? document.activeElement : sync;
-          const box = dialogFrame('Synkroniseringskonflikt', 'name-dialog sync-dialog');
-          const heading = controlHeading('Synkroniseringskonflikt', 'synkroniser');
-          heading.tabIndex = -1;
-          const text = document.createElement('p');
-          text.textContent =
-            conflict.kind === 'content'
-              ? `Sangen "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
-              : conflict.kind === 'setlist'
-                ? `Setlisten "${conflict.name}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
-                : conflict.kind === 'book-name'
-                  ? `Sangboken "${conflict.name}" heter "${conflict.remote}" i Dropbox og "${conflict.local}" her lokalt. Hvilket navn skal gjelde?`
-                  : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`;
-          const finish = (choice: 'local' | 'dropbox' | 'copy' | null) => {
-            lifecycle.close();
-            resolve(choice);
-          };
-          const actions: DialogAction[] = [
-            {id: 'local', label: 'Lokal versjon', run: () => finish('local')},
+      : askConflict<'local' | 'dropbox' | 'copy'>(
+          'Synkroniseringskonflikt',
+          conflict.kind === 'content'
+            ? `Sangen "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
+            : conflict.kind === 'setlist'
+              ? `Setlisten "${conflict.name}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`
+              : conflict.kind === 'book-name'
+                ? `Sangboken "${conflict.name}" heter "${conflict.remote}" i Dropbox og "${conflict.local}" her lokalt. Hvilket navn skal gjelde?`
+                : `Personlige tilpasninger av "${conflict.title}" er endret både i Dropbox og her lokalt. Hvilken versjon skal gjelde?`,
+          [
+            {id: 'local', label: 'Lokal versjon', value: 'local'},
             // A setlist conflict and a songbook with two names (#171 2) are built as the personal one: two
             // buttons, Dropbox the primary.
-            {id: 'dropbox', label: 'Dropbox', primary: conflict.kind !== 'content', run: () => finish('dropbox')},
-          ];
-          if (conflict.kind === 'content')
-            actions.push({id: 'copy', label: 'Opprett ny fil', primary: true, run: () => finish('copy')});
-          box.append(heading, text, dialogFooter(actions));
-          const lifecycle = openDialog(box, {opener, focus: heading, outside: true, cancel: () => finish(null)});
-        }),
+            {id: 'dropbox', label: 'Dropbox', value: 'dropbox', primary: conflict.kind !== 'content'},
+            ...(conflict.kind === 'content'
+              ? [{id: 'copy', label: 'Opprett ny fil', value: 'copy' as const, primary: true}]
+              : []),
+          ],
+          sync,
+        ),
   );
   /**
    * #170: innhold i en slettet sangbok. E04-rammen fra konfliktdialogen med målbokfeltet fra «Slett
