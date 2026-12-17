@@ -184,7 +184,8 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
               await kind.replaced(submitting, error.stored, () => asking);
               continue;
             }
-            if (error instanceof ChoicePostponed) throw error;
+            // Avbryter brukeren et valg, spør ikke appen igjen av seg selv.
+            if (error instanceof ChoicePostponed || error instanceof MissingSongbookError) throw error;
             const pause = failureCause(error) === 'other' ? pauses.shift() : undefined;
             if (pause === undefined) throw error;
             await new Promise(resolve => setTimeout(resolve, pause));

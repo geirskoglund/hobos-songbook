@@ -557,6 +557,13 @@ test('a vanished target preserves raw draft, allows reselection and saves exactl
   await button(dialog(page, 'Råtekst'), 'Lagre').click();
   const recovery = dialog(page, 'Velg sangbok');
   await expect(recovery).toBeVisible();
+  // Avbryt goes back to Råtekst at once, and the question does not come again by itself.
+  await button(recovery, 'Avbryt').click();
+  await expect(dialog(page, 'Råtekst').locator('.field-error')).toContainText('Kunne ikke lagre', {timeout: 900});
+  await expect(recovery).toHaveCount(0);
+  expect(await savedSongs(page)).toEqual([]);
+  await button(dialog(page, 'Råtekst'), 'Lagre').click();
+  await expect(recovery).toBeVisible();
   await expect(page.locator('#original-text')).toHaveValue('{t: Behold utkast}\nOrd');
   await expect(button(recovery, 'Fortsett')).toBeDisabled();
   await choose(page, 'Band', recovery);
