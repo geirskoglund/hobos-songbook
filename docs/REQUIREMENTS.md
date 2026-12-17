@@ -37,6 +37,7 @@ Meldinger om info og feil vises i meldingsboksen (M01 i [DESIGN](DESIGN.md#målr
 - **[B]** En melding som forsvinner av seg selv, står i minst to sekunder. Resultatet av samme sak venter så lenge på statusen. Feil venter ikke, og krysset lukker alltid med en gang.
 - **[B]** Å lukke en status avbryter ikke arbeidet. Statusen kommer ikke tilbake, men resultatet vises som en ny melding.
 - **[B]** Informasjon og feil står også når brukeren bytter side.
+- **[B]** Meldingen om ny versjon kommer etter lukking først tilbake når det finnes en enda nyere versjon, eller når appen startes på nytt og versjonen fortsatt ikke er tatt i bruk.
 - **[B]** Flere meldinger kan stå samtidig, uten grense. Hver av dem kan leses og lukkes for seg.
 - **[B]** En melding som kommer mens en dialog er åpen, ligger under dialogen og følger de samme reglene. Feil som gjelder selve dialogen, vises i dialogen.
 - **[B]** En melding har høyst én knapp i tillegg til krysset. Valg mellom to versjoner tas i en dialog.

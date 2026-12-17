@@ -36,7 +36,9 @@ function workerServer() {
           ? 'production-v2'
           : url.searchParams.get('variant') === 'same'
             ? 'test-v1-repacked'
-            : 'test-v2';
+            : url.searchParams.get('variant') === 'newer'
+              ? 'test-v3'
+              : 'test-v2';
       response.end('updated');
       return;
     }

@@ -9,6 +9,7 @@ import {
   savedSongs,
   tool,
   fillValue,
+  updateButton,
 } from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const song = id => ({
@@ -728,14 +729,14 @@ test('worker update restores book-list position, menu and Settings return and pr
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.getRegistration()).update();
   });
-  await expect(page.locator('#apply-update')).toBeVisible();
-  await page.locator('#apply-update').evaluate(b => b.click());
-  await expect(page.locator('#update-notice-text')).toContainText('ulagret sangboknavn');
+  await expect(updateButton(page)).toBeVisible();
+  await updateButton(page).evaluate(b => b.click());
+  await expect(page.locator('.message')).toContainText('ulagret sangboknavn');
   await expect(page.getByLabel('Navn', {exact: true})).toHaveValue('Ulagret');
   await page.keyboard.press('Escape');
   await openMenu(page);
   const menuScroll = await page.locator('#main-menu').evaluate(n => n.scrollTop);
-  await button(page, 'Oppdater nå').click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('bbbbbbb');
   await expect(page.locator('#songbooks')).toBeVisible();
   await expect(page.locator('#main-menu')).toBeVisible();

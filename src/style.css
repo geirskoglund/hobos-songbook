@@ -439,29 +439,6 @@ code {
   outline: none;
 }
 
-.update-notice {
-  position: fixed;
-  z-index: calc(var(--layer-menu) + 1);
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(16px, env(safe-area-inset-bottom));
-  width: min(360px, calc(100% - 32px));
-  padding: 16px;
-  border: 1px solid var(--accent);
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow: 0 4px 24px var(--shade-3);
-}
-.update-notice p {
-  margin: 0 0 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.update-notice button {
-  width: 100%;
-}
-body:has(#update-notice:not([hidden])) {
-  padding-bottom: 180px;
-}
 /* M01. Plassen dekker alt under toppfeltet, men bare boksene tar imot trykk. Motsatt kolonne gjør at
    stabelen vokser fra bunnen og oppover, og at en boks som glir inn nedenfra, ikke lager et rullefelt. */
 .messages {
@@ -1628,9 +1605,6 @@ body.original-open {
   flex-direction: column;
   overflow: auto;
 }
-.menu-open #main-menu {
-  bottom: var(--update-notice-space, 0px);
-}
 #main-menu button {
   display: flex;
   align-items: center;
@@ -2039,13 +2013,13 @@ main > section {
 }
 
 #publication {
-  padding-bottom: calc(var(--publication-action-height, 76px) + var(--update-notice-space, 0px));
+  padding-bottom: var(--publication-action-height, 76px);
 }
 #publication .song-list {
   padding-bottom: var(--space-4);
 }
 #publication .row-choice {
-  scroll-margin-bottom: calc(var(--publication-action-height, 76px) + var(--update-notice-space, 0px));
+  scroll-margin-bottom: var(--publication-action-height, 76px);
 }
 .publication-summary {
   display: flex;
@@ -2089,7 +2063,7 @@ main > section {
 .publication-actions {
   position: fixed;
   z-index: var(--layer-tools);
-  bottom: var(--update-notice-space, 0px);
+  bottom: 0;
   left: 50%;
   transform: translateX(-50%);
   width: min(100%, var(--frame-width));

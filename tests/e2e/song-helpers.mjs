@@ -48,6 +48,12 @@ export async function savedSongs(page) {
   );
 }
 
+/** Meldingen om ny versjon, i den felles meldingsboksen (#294). */
+export const updateMessage = page =>
+  page.locator('.message').filter({hasText: 'En ny versjon av appen er tilgjengelig.'});
+/** Knappen Oppdater i meldingen. Den finnes også bak en åpen dialog. */
+export const updateButton = page => page.locator('.message-action').filter({hasText: /^Oppdater$/});
+
 export async function openMenu(page) {
   if (!(await page.locator('#main-menu').isVisible()))
     await page.getByRole('button', {name: 'Meny', exact: true}).click();

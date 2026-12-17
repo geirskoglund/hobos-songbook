@@ -218,9 +218,6 @@
     0 6px 18px color-mix(in srgb, var(--header) 34%, transparent),
     inset 0 0 0 2px color-mix(in srgb, var(--text) 18%, transparent);
 }
-body:has(#update-notice:not([hidden])) .floating-action {
-  bottom: calc(204px + var(--safe-bottom));
-}
 .floating-action .icon {
   width: 24px;
   height: 24px;

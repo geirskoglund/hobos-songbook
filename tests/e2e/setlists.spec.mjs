@@ -12,6 +12,7 @@ import {
   fillValue,
   beginCreate,
   outlastJob,
+  updateButton,
 } from './song-helpers.mjs';
 import {workerClock} from './sync-thread.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
@@ -233,13 +234,13 @@ async function goSetlistsWithoutReady(page) {
   await page.getByRole('button', {name: 'Setlister', exact: true}).click();
 }
 
-/** A new app version is announced, and Oppdater nå loads it. `back` goes back to the first version. */
+/** A new app version is announced, and Oppdater loads it. `back` goes back to the first version. */
 async function updateApp(page, request, back = false) {
   await request.post(back ? '/__test__/reset' : '/__test__/update?channel=test');
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.getRegistration()).update();
   });
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText(back ? 'bbbbbbb' : 'ccccccc');
 }
 
@@ -324,10 +325,10 @@ test('unsaved names block update reload and pending save prevents cancel/double 
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.getRegistration()).update();
   });
-  await expect(page.locator('#apply-update')).toBeVisible();
+  await expect(updateButton(page)).toBeVisible();
   // Native modal protects the background. Invoke the actual update action to exercise its reload guard too.
-  await page.evaluate(() => document.getElementById('apply-update').click());
-  await expect(page.locator('#update-notice-text')).toContainText('ulagret setlistenavn');
+  await updateButton(page).evaluate(b => b.click());
+  await expect(page.locator('.message')).toContainText('ulagret setlistenavn');
   await expect(page.getByLabel('Navn', {exact: true})).toHaveValue('Behold navnet');
   await expect(page.locator('.build')).toContainText('bbbbbbb');
   await page.evaluate(() => {
@@ -356,7 +357,7 @@ test('unsaved names block update reload and pending save prevents cancel/double 
   await page.evaluate(() => window.finishSetlistSave());
   await expect(page.locator('#setlist')).toBeVisible();
   await expect(page.locator('#setlist-title')).toBeFocused();
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
   await expect(page.locator('#setlist')).toBeVisible();
   await page.locator('#back').click();
@@ -1535,7 +1536,7 @@ for (const where of ['sang', 'pause'])
     await page.evaluate(async () => {
       await (await navigator.serviceWorker.getRegistration()).update();
     });
-    await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+    await updateButton(page).click();
     await expect(page.locator('.build')).toContainText('ccccccc');
     await expect(shown(page)).toHaveText(where === 'sang' ? 'Kari' : 'Pause · 15 min');
     await expect.poll(async () => Math.abs((await page.evaluate(() => scrollY)) - y)).toBeLessThan(2);
@@ -2034,8 +2035,8 @@ test('#180 2/8: an app update waits while a change to the open setlist is saved;
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.getRegistration()).update();
   });
-  await expect(page.locator('#apply-update')).toBeVisible();
-  await page.evaluate(() => document.getElementById('apply-update').click());
+  await expect(updateButton(page)).toBeVisible();
+  await updateButton(page).evaluate(b => b.click());
   await page.waitForTimeout(500);
   await expect(page.locator('.build')).toContainText('bbbbbbb');
   await page.evaluate(() => window.finishSave());

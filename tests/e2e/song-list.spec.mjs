@@ -1,5 +1,14 @@
 import {test, expect} from './fixtures.mjs';
-import {importAndOpenSong, savedSongs, openMenu, goSongs, setCapo, tool, fillValue} from './song-helpers.mjs';
+import {
+  importAndOpenSong,
+  savedSongs,
+  openMenu,
+  goSongs,
+  setCapo,
+  tool,
+  fillValue,
+  updateButton,
+} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const legacy = {
   id: 'stable-song',
@@ -345,7 +354,7 @@ test('a real worker update preserves chosen songbook and active song', async ({p
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.getRegistration()).update();
   });
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
   await expect(page.locator('#song-title')).toHaveText('Behold meg');
   await page.locator('#back').click();

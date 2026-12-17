@@ -18,6 +18,8 @@ async function open(page, {width = 390, height = 844, reducedMotion = 'reduce'} 
   await page.clock.pauseAt(new Date(start.getTime() + 600_000));
   await page.evaluate(async () => {
     const {createMessages} = await import('/__test__/controls.js');
+    // Appens egen stabel er tom her. Testen setter inn sin egen, som den kan styre.
+    document.querySelector('.messages').remove();
     window.messages = createMessages();
     window.tries = {};
     window.pressed = [];

@@ -1,5 +1,14 @@
 import {test, expect} from './fixtures.mjs';
-import {importAndOpenSong, savedSongs, savedPersonal, rawEditor, tool, setCapo} from './song-helpers.mjs';
+import {
+  importAndOpenSong,
+  savedSongs,
+  savedPersonal,
+  rawEditor,
+  tool,
+  setCapo,
+  updateButton,
+  updateMessage,
+} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const save = page =>
   page.getByRole('dialog', {name: 'Råtekst', exact: true}).getByRole('button', {name: 'Lagre', exact: true}).click();
@@ -169,14 +178,14 @@ test('a raw draft blocks real worker reload and saved source/person fields reope
   await field.fill('{t: Offline}\nEndret æøå 😀');
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-  await expect(page.locator('#update-notice')).toBeVisible();
+  await expect(updateMessage(page)).toBeVisible();
   const origin = await page.evaluate(() => performance.timeOrigin);
-  await page.locator('#update-notice button').evaluate(b => b.click());
-  await expect(page.locator('#update-notice-text')).toContainText('Fullfør');
+  await updateButton(page).evaluate(b => b.click());
+  await expect(page.locator('.message')).toContainText('Fullfør');
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
   await save(page);
   await expect(page.locator('.raw-editor')).toHaveCount(0);
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
   await expect(page.locator('.edit-toolbar')).toBeVisible();
   await context.setOffline(true);
@@ -209,14 +218,14 @@ test('an unsubmitted small value protects a real worker update without silently 
   await page.getByRole('textbox', {name: 'Toneart', exact: true}).fill('D');
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-  await expect(page.locator('#update-notice')).toBeVisible();
+  await expect(updateMessage(page)).toBeVisible();
   const origin = await page.evaluate(() => performance.timeOrigin);
-  await page.locator('#update-notice button').evaluate(b => b.click());
-  await expect(page.locator('#update-notice-text')).toContainText('Fullfør');
+  await updateButton(page).evaluate(b => b.click());
+  await expect(page.locator('.message')).toContainText('Fullfør');
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
   expect((await savedSongs(page))[0].key).toBe('C');
   await page.getByRole('textbox', {name: 'Toneart', exact: true}).press('Enter');
   await expect.poll(async () => (await savedSongs(page))[0].key).toBe('D');
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
 });

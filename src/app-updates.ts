@@ -1,14 +1,12 @@
 import {workerBuild} from './worker-build.ts';
 import type {AppEnvironment} from './environment.ts';
+import type {Messages} from './ui/messages.ts';
 
-export function startAppUpdates(beforeReload: (focusId: string | null) => void | Promise<void>) {
+export function startAppUpdates(beforeReload: (focusId: string | null) => void | Promise<void>, messages: Messages) {
   const env = __APP_ENV__;
   const offline = document.querySelector<HTMLElement>('#offline-status')!;
   const status = document.querySelector<HTMLElement>('#update-status')!;
   const button = document.querySelector<HTMLButtonElement>('#update')!;
-  const notice = document.querySelector<HTMLElement>('#update-notice')!;
-  const noticeButton = document.querySelector<HTMLButtonElement>('#apply-update')!;
-  const noticeText = document.querySelector<HTMLElement>('#update-notice-text')!;
   const ready = () => {
     offline.textContent = 'Klart for bruk uten nett';
     offline.dataset.ready = 'true';
@@ -39,6 +37,17 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
   const watched = new WeakSet<ServiceWorker>();
   const builds = new WeakMap<ServiceWorker, Promise<AppEnvironment | null>>();
   let reloading = false;
+  let message: ReturnType<Messages['begin']> | undefined;
+  /** Versjonen brukeren har fått melding om. Lukkes meldingen, kommer den ikke tilbake for samme versjon. */
+  let told: string | undefined;
+  const updateButton = {label: 'Oppdater', run: () => void applyUpdate(true)};
+  const beginMessage = () => (message = messages.begin('update'));
+  function failed(text: string) {
+    applying = false;
+    button.disabled = false;
+    status.textContent = text;
+    message?.error(text, updateButton);
+  }
   const reload = async () => {
     if (reloading) return;
     reloading = true;
@@ -47,20 +56,19 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
       location.reload();
     } catch (error) {
       reloading = false;
-      applying = false;
-      button.disabled = false;
-      noticeButton.disabled = false;
-      status.textContent = noticeText.textContent =
-        error instanceof Error ? error.message : 'Kunne ikke lagre endringene før oppdatering. Prøv igjen.';
+      failed(error instanceof Error ? error.message : 'Kunne ikke lagre endringene før oppdatering. Prøv igjen.');
     }
   };
   const matches = (worker: ServiceWorker | null) => worker?.scriptURL === workerURL;
   function clearNotice() {
-    if (announced || !notice.hidden) status.textContent = '';
+    if (announced) {
+      status.textContent = '';
+      // Brukeren lukket den ikke selv, så samme versjon kan meldes igjen.
+      if (message?.open()) told = undefined;
+      message?.end();
+    }
     announced = null;
     reloadAvailable = false;
-    notice.hidden = true;
-    noticeText.textContent = '';
     button.textContent = 'Se etter oppdatering';
   }
   async function inspect() {
@@ -102,8 +110,12 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
     }
     announced = candidate;
     reloadAvailable = registration?.waiting !== candidate;
-    notice.hidden = false;
-    noticeText.textContent = status.textContent = 'En ny versjon er klar.';
+    status.textContent = 'En ny versjon er klar.';
+    const version = `${info.sha} ${info.pr}`;
+    if (version !== told) {
+      told = version;
+      beginMessage().info('En ny versjon av appen er tilgjengelig.', updateButton);
+    }
     button.textContent = 'Oppdater appen';
     return 'different';
   }
@@ -170,28 +182,37 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
       if (!applying) button.disabled = false;
     }
   }
-  async function applyUpdate() {
-    if (applying) return;
-    if (!announced) {
+  /** `chosen`: brukeren har trykket Oppdater på en melding, også om versjonen ikke lenger er bekreftet. */
+  async function applyUpdate(chosen = Boolean(announced)) {
+    if (applying || reloading) return;
+    if (!chosen) {
       await check(true);
       return;
     }
-    await inspect(); // Recheck a notice that may have been superseded in another tab.
-    if (!announced) return;
+    beginMessage();
+    const result = await inspect(); // Recheck a notice that may have been superseded in another tab.
+    if (applying || reloading) return;
+    if (!announced) {
+      if (result === 'unknown') message?.error('Kunne ikke bekrefte versjonen. Prøv igjen.', updateButton);
+      else message?.end();
+      return;
+    }
     reloadFocusId = document.activeElement?.id || null;
     if (reloadAvailable && workers.controller === announced) {
+      message?.status('Tar i bruk den nye versjonen…');
       await reload();
       return;
     }
     if (registration?.waiting !== announced) {
+      told = undefined; // Versjonen ble byttet ut mens den ble vurdert. Den nye meldes på nytt.
       await check(true);
       return;
     }
     activationTarget = announced;
     applying = true;
     button.disabled = true;
-    noticeButton.disabled = true;
-    status.textContent = noticeText.textContent = 'Tar i bruk den nye versjonen…';
+    status.textContent = 'Tar i bruk den nye versjonen…';
+    message?.status(status.textContent);
     try {
       activationTarget.postMessage({type: 'SKIP_WAITING'});
       activationTimer = setTimeout(() => {
@@ -199,22 +220,13 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
           void reload(); // reload() viser selv feilen, og tidtakeren har ingen som venter.
           return;
         }
-        applying = false;
-        button.disabled = false;
-        noticeButton.disabled = false;
-        status.textContent = noticeText.textContent = 'Oppdateringen er ikke tatt i bruk ennå. Prøv igjen.';
+        failed('Oppdateringen er ikke tatt i bruk ennå. Prøv igjen.');
       }, 15000);
     } catch {
-      applying = false;
-      button.disabled = false;
-      noticeButton.disabled = false;
-      status.textContent = noticeText.textContent = 'Kunne ikke ta i bruk oppdateringen. Prøv igjen.';
+      failed('Kunne ikke ta i bruk oppdateringen. Prøv igjen.');
     }
   }
   button.addEventListener('click', () => {
-    void applyUpdate();
-  });
-  noticeButton.addEventListener('click', () => {
     void applyUpdate();
   });
   const checkWhenVisible = () => {

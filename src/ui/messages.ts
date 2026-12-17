@@ -20,7 +20,10 @@ interface Attempt {
   error(text: string, button?: MessageButton): void;
   /** Arbeidet er ferdig uten melding, eller meldingen gjelder ikke lenger. */
   end(): void;
+  /** Saken har en melding på skjermen som brukeren ikke har lukket. */
+  open(): boolean;
 }
+export type Messages = ReturnType<typeof createMessages>;
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -227,6 +230,7 @@ export function createMessages() {
         clearTimers(topic);
         afterStay(topic, () => leave(topic));
       },
+      open: () => Boolean(topic.shown && !topic.shown.box.leaving),
     };
   }
   return {begin};
