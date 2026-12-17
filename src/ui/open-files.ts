@@ -25,9 +25,10 @@ export interface FilePage {
   view(): OpenView;
   /**
    * Åpner filen igjen etter en oppdatering. `shown` sier at filen er den som vises, og siden
-   * gjenoppretter da også rullposisjonen. Gir false hvis filen ikke finnes lenger.
+   * gjenoppretter da også rullposisjonen. Gir false hvis filen ikke finnes lenger, og 'unopened' hvis
+   * den finnes, men ikke kunne åpnes (#300).
    */
-  reopen(id: string, view: UpdateView, shown: boolean): Promise<boolean>;
+  reopen(id: string, view: UpdateView, shown: boolean): Promise<boolean | 'unopened'>;
   /** Filen finnes ikke lenger: visningen beholder ikke noe om den. */
   forget(view: UpdateView): void;
 }
@@ -64,7 +65,8 @@ export function openFiles(cloud: Pick<ReturnType<typeof syncController>, 'begin'
     },
     /**
      * Åpner filene i visningen igjen etter en oppdatering, i rekkefølgen de ble åpnet. Finnes ikke
-     * filen som ble vist, åpnes ingen av dem; finnes ikke en fil bak den, åpnes den viste uten.
+     * filen som ble vist, åpnes ingen av dem; finnes ikke en fil bak den, åpnes den viste uten. Kunne
+     * filen som ble vist, ikke åpnes, vises filen bak den (#300).
      * Gir filen som vises igjen, om noen.
      */
     async restore(view: UpdateView): Promise<string | null> {
@@ -76,7 +78,19 @@ export function openFiles(cloud: Pick<ReturnType<typeof syncController>, 'begin'
       if (!top) return null;
       for (const {page, id} of named) {
         const isTop = page === top.page;
-        if (await page.reopen(id, view, isTop)) continue;
+        const opened = await page.reopen(id, view, isTop);
+        if (opened === true) continue;
+        const behind = named.filter(other => other.page !== page && other.page.file(view)).at(-1);
+        if (opened === 'unopened' && isTop && behind) {
+          for (const shown of [view, view.settingsReturn])
+            if (shown) {
+              // Siden til filen bak gjør selv om visningen av filen som ikke kunne åpnes.
+              const before = shown.page;
+              page.forget(shown);
+              shown.page = before;
+            }
+          if ((await behind.page.reopen(behind.id, view, true)) === true) return behind.id;
+        }
         // Visningen Tilbake fra Innstillinger går til, beholder heller ikke filen.
         for (const other of isTop ? named : [{page, id}])
           for (const shown of [view, view.settingsReturn]) if (shown) other.page.forget(shown);

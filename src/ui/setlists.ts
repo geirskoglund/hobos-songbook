@@ -468,7 +468,14 @@ export function startSetlists(
         const open = items().find(item => item.id === id),
           views = [view, view.settingsReturn];
         // #300: sangen som skulle vises fra setlisten, kunne ikke åpnes, så setlisten vises.
-        if (shown) for (const page of views) if (page?.page === 'reader') page.page = 'setlist';
+        if (shown)
+          for (const page of views)
+            if (page?.page === 'reader') {
+              page.page = 'setlist';
+              page.scrollY = 0;
+              delete page.anchor;
+              delete view.setlistItemId;
+            }
         // #124: en appoppdatering beholder elementet som vises fra setlisten, så lenge det finnes.
         const item = open?.items.find(item => item.id === view.setlistItemId);
         // En sang vises over setlisten bare når den ble vist fra den.

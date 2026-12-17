@@ -406,8 +406,9 @@ export function startSongPage(
       async reopen(id, view) {
         const song = library.find(id);
         listView = view.libraryReturn;
-        if (song) await openSong(song, view);
-        return active?.id === id;
+        if (!song) return false;
+        await openSong(song, view);
+        return active?.id === id || 'unopened';
       },
       forget(view) {
         view.songId = null;

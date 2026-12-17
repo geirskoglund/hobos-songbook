@@ -2910,6 +2910,55 @@ test('#300: Restart appen for a song shown from a setlist opens the song again, 
   await page.locator('#back').click();
   await expect(page.locator('#setlist-row-i-kari')).toBeFocused();
 });
+for (const [how, start] of [
+  ['Restart appen', async page => void expect(await restartApp(page)).toEqual([])],
+  ['an app update', (page, request) => updateApp(page, request)],
+])
+  test(`#300: a song from a setlist that cannot be opened again after ${how} returns to the setlist, and so does Restart appen then`, async ({
+    page,
+    request,
+  }) => {
+    // From the next load the sync's pause cannot be stored, as long as the tab says so.
+    await page.addInitScript(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        const result = put.apply(this, args);
+        if (sessionStorage.failPauses && this.name === 'sync' && this.transaction.objectStoreNames.length === 1)
+          this.transaction.abort();
+        return result;
+      };
+    });
+    await seedPlaylist(page);
+    await page.locator('#setlist-row-i-kari').click();
+    await expect(shown(page)).toHaveText('Kari');
+    if (how === 'Restart appen') {
+      await failSaves(page, {store: 'personal'});
+      await raiseCapo(page);
+      await expect(songError(page, 'other')).toBeVisible();
+    } else await page.evaluate(() => scrollTo(0, 600));
+    await page.evaluate(() => (sessionStorage.failPauses = 'true'));
+    await start(page, request);
+    for (let n = 0; n < 2; n++) {
+      await expect(openError(page)).toBeVisible();
+      await expect(page.locator('#setlist')).toBeVisible();
+      await expect(page.locator('#page-title')).toHaveText('Konsert');
+      expect(await page.evaluate(() => scrollY)).toBe(0);
+      if (!n) {
+        // The setlist is open again by itself; the error is there until a song is tried again.
+        await restartButton(page).click();
+        await expect(errorMessages(page)).toHaveCount(0);
+        await expect(page.locator('#setlist')).toBeVisible();
+        await page.locator('#setlist-row-i-kari').click();
+      }
+    }
+    await page.evaluate(() => delete sessionStorage.failPauses);
+    await page.locator('#setlist-row-i-kari').click();
+    await expect(shown(page)).toHaveText('Kari');
+    await page.locator('#back').click();
+    await expect(page.locator('#setlist-row-i-kari')).toBeFocused();
+    await page.locator('#back').click();
+    await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
+  });
 test('#300: a sync pause that cannot be stored when a song is opened gives the same error as a song that cannot be opened', async ({
   page,
 }) => {
