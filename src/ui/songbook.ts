@@ -61,7 +61,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
     published: id => published.has(id),
     files: () => files,
   });
-  const bookManager = startSongbooks(storage, {
+  const bookManager = startSongbooks(storage, messages, {
     changed: library.accept,
     read: library.read,
     readError: library.readError,

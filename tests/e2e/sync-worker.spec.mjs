@@ -84,7 +84,10 @@ test('#283: publisering, visningen av hva som kan publiseres, og Kopier delingsl
   await page.getByRole('button', {name: 'Handlinger for Standard', exact: true}).click();
   await page.getByRole('menuitem', {name: 'Kopier delingslenke', exact: true}).click();
   await expect.poll(() => mock.links.size).toBe(1);
-  await expect(page.locator('#songbooks-status')).not.toHaveText('Henter delingslenke fra Dropbox…');
+  // Lenken er kopiert, eller vises for manuell kopiering der nettleseren ikke gir tilgang til utklippstavlen.
+  await expect(
+    page.getByText('Delingslenken er kopiert.').or(page.getByRole('dialog', {name: 'Delingslenke', exact: true})),
+  ).toBeVisible();
   expect(await pageCalls()).toEqual([]);
 });
 

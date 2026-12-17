@@ -227,7 +227,7 @@ Det faste handlingsfeltet bruker eksisterende Organisk-farger, Inter, eksisteren
 
 Synkroniser og Utfør viser `synkroniser.svg` foran knappeteksten. Ikonet står stille i hvile og roterer med én omdreining på to sekunder mens handlingen pågår. Deaktivert Utfør har vanlig musepeker. På alle sider tones samme ikon inn i N01 i dempet 18 px størrelse og 65 prosent opasitet med 180 ms overgang, på plassen til miljømerket. I testappen tones merket samtidig ut. Så lenge nettet er borte, bruker `offline.svg` samme plass, størrelse og opasitet som synkikonet, og miljømerket viker. Plassen i toppfeltet holdes fast. Ved redusert bevegelse vises ikonet statisk og overgangen skjer direkte.
 
-Manuell kopiering av delingslenke bruker felles dialogramme, skrivebeskyttet D02 og E02 med Lukk. Feltet støtter appens Merk alt og Kopier. Kopieringsbekreftelsen står i Sangbøker når utklippstavlen er oppdatert.
+Manuell kopiering av delingslenke bruker felles dialogramme, skrivebeskyttet D02 og E02 med Lukk. Feltet støtter appens Merk alt og Kopier. Kopieringsbekreftelsen vises i meldingsboksen (M01) når utklippstavlen er oppdatert.
 
 N01 med midtkontroll (filter/Rediger/Visning) gir midtkontrollen den bredden den trenger, høyst en tredjedel, og deler resten likt mellom sidene, så midtkontrollen står reelt midtstilt. Uten midtkontroll bruker sidetittelen tilgjengelig plass fram til høyrenavigasjonen, uten ordbrudd, skjuling eller avkorting. Plassen til miljømerket og hamburgeren beholdes. Lange dialogoverskrifter brytes innenfor felles controlHeading, med ikonet beholdt.
 

@@ -20,6 +20,8 @@ interface Attempt {
   error(text: string, button?: MessageButton): void;
   /** Arbeidet er ferdig uten melding, eller meldingen gjelder ikke lenger. */
   end(): void;
+  /** Forsøket er avbrutt. Resultatet av et tidligere forsøk står, hvis dette ikke rakk å erstatte det. */
+  cancel(): void;
   /** Saken har en melding på skjermen som brukeren ikke har lukket. */
   open(): boolean;
 }
@@ -198,6 +200,12 @@ export function createMessages() {
       topic.shown = {box, kind, since: performance.now(), attempt};
       box.show(kind, message, button);
     }
+    function end() {
+      if (!current()) return;
+      settled = true;
+      clearTimers(topic);
+      afterStay(topic, () => leave(topic));
+    }
     return {
       status(message) {
         if (!current() || settled || attempt.statusClosed) return;
@@ -224,11 +232,14 @@ export function createMessages() {
         settled = true;
         show('error', message, button);
       },
-      end() {
+      end,
+      cancel() {
         if (!current()) return;
-        settled = true;
-        clearTimers(topic);
-        afterStay(topic, () => leave(topic));
+        if (topic.shown?.kind !== 'info' || topic.shown.attempt === attempt) end();
+        else {
+          settled = true;
+          clearTimers(topic);
+        }
       },
       open: () => Boolean(topic.shown && !topic.shown.box.leaving),
     };

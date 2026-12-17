@@ -432,6 +432,28 @@ test('a new attempt replaces the old message in the same box, and the old attemp
   await expect(boxes(page)).toHaveCount(0);
 });
 
+test('a cancelled attempt ends its own status, but leaves an earlier result it had not replaced', async ({page}) => {
+  await open(page);
+  const cancel = name => page.evaluate(name => window.tries[name].cancel(), name);
+  await begin(page, 'lenke', 'old');
+  await tell(page, 'old', 'info', 'Delingslenken er kopiert.');
+  await begin(page, 'lenke', 'early');
+  await tell(page, 'early', 'status', 'Henter delingslenke fra Dropbox…');
+  await page.clock.runFor(499);
+  await cancel('early');
+  await page.clock.runFor(5000);
+  await expect(boxes(page)).toHaveText(['Delingslenken er kopiert.']);
+
+  await begin(page, 'lenke', 'late');
+  await tell(page, 'late', 'status', 'Henter delingslenke fra Dropbox…');
+  await page.clock.runFor(500);
+  await cancel('late');
+  await page.clock.runFor(1999);
+  await expect(boxes(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
+  await page.clock.runFor(1);
+  await expect(boxes(page)).toHaveCount(0);
+});
+
 test('a status left by the old attempt stands its two seconds while the new one works', async ({page}) => {
   await open(page);
   await begin(page, 'lenke', 'old');

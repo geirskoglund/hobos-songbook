@@ -3,6 +3,7 @@ import {test, expect} from './fixtures.mjs';
 import {workerClock} from './sync-thread.mjs';
 import {dropboxMock, savedValue, saveValue} from './dropbox-mock.mjs';
 import {
+  errorMessages,
   goSongs,
   importAndOpenSong,
   openMenu,
@@ -531,15 +532,16 @@ test('AK39-05/F61: a rejected sharing grant returns to the songbook action with 
     return route.fulfill({status: 401, json: {error: {'.tag': 'invalid_access_token'}}});
   });
   await page.goto(preview + '?code=synthetic&state=sharing-return');
-  await expect(page.locator('#songbooks-status')).toHaveText(
-    'Dropbox ga ikke tilgang til delingslenker. Velg Kopier delingslenke for å prøve igjen.',
-  );
+  const refused = 'Dropbox ga ikke tilgang til delingslenker. Velg Kopier delingslenke for å prøve igjen.';
+  await expect(errorMessages(page)).toHaveText([refused]);
+  await expect(page.locator('#songbooks')).toBeVisible();
   expect(rejected).toBe(1);
   expect(mock.calls.filter(call => call.endpoint.startsWith('/2/sharing/'))).toHaveLength(0);
   expect((await savedValue(page, 'auth')).refreshToken).toBe('fixture-refresh');
   await go(page, 'Synkronisering');
   await expect(page.locator('#sync-status')).toHaveText('Ikke synkronisert');
   await expect(action(page, 'Koble til Dropbox')).toBeHidden();
+  await expect(errorMessages(page)).toHaveText([refused]);
 });
 
 for (const operation of ['share link', 'publish'])
@@ -579,27 +581,152 @@ for (const operation of ['share link', 'publish'])
     expect(report.failure).toMatchObject({code: 'SYNC-004', status: 400, signal: 'reconnect'});
     expect(report.failure.action).toBeUndefined();
     expect(report.operations.map(call => call.status)).toEqual(expect.arrayContaining([401, 400]));
-    await expect(page.locator('#songbooks-status')).toHaveText('');
+    if (sharing) await expect(page.locator('.message')).toHaveCount(0);
     expect([rejected, refreshes]).toEqual([1, 1]);
     expect(mock.find('/Songbooks/Band/Private/bela.cho')).toBeTruthy();
   });
 
-test('#295: a share link that arrives while the library cannot be read leaves the read error on Sangbøker', async ({
+const sharedLinks = 'https://api.dropboxapi.com/2/sharing/list_shared_links';
+const message = page => page.locator('.message');
+/** Dropbox holder svaret om delingslenken til det slippes. Svaret er `status`, eller det vanlige. */
+async function holdShareLink(page, context, status) {
+  let release;
+  const held = new Promise(resolve => (release = resolve));
+  await context.route(
+    sharedLinks,
+    async route => {
+      await held;
+      return status ? route.fulfill({status, body: ''}) : route.fallback();
+    },
+    {times: 1},
+  );
+  return async () => {
+    const answered = page.waitForResponse(sharedLinks);
+    release();
+    await answered;
+  };
+}
+async function chooseShareLink(page) {
+  await action(page, 'Handlinger for Standard').click();
+  await page.getByRole('menuitem', {name: 'Kopier delingslenke', exact: true}).click();
+}
+/** Alt som kopieres, havner i `window.copied`. */
+const recordCopies = page =>
+  page.evaluate(() => {
+    window.copied = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {writeText: async text => void window.copied.push(text)},
+    });
+  });
+const copies = page => page.evaluate(() => window.copied);
+/** Arbeidet med forrige delingslenke er ferdig når handlingen kan velges igjen. */
+async function shareLinkSettled(page) {
+  const share = page.getByRole('menuitem', {name: 'Kopier delingslenke', exact: true});
+  await expect(async () => {
+    await action(page, 'Handlinger for Standard').click();
+    const ready = await share.isEnabled();
+    await page.keyboard.press('Escape');
+    expect(ready).toBe(true);
+  }).toPass();
+}
+
+test('#297: the share link status is replaced by the result in the same box, which stays until it is closed', async ({
   page,
   context,
 }) => {
   await seed(page, context, {sharing: true});
-  let release;
-  const held = new Promise(resolve => (release = resolve));
-  await context.route('https://api.dropboxapi.com/2/sharing/list_shared_links', async route => {
-    await held;
-    return route.fulfill({status: 500, body: ''});
-  });
   await go(page, 'Sangbøker');
-  await action(page, 'Handlinger for Standard').click();
-  await page.getByRole('menuitem', {name: 'Kopier delingslenke', exact: true}).click();
-  const status = page.locator('#songbooks-status');
-  await expect(status).toHaveText('Henter delingslenke fra Dropbox…');
+  await recordCopies(page);
+  const release = await holdShareLink(page, context);
+  const list = await page.locator('#songbook-list').boundingBox();
+  await chooseShareLink(page);
+  await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
+  await expect(message(page)).toHaveAttribute('data-kind', 'info');
+  expect(await page.locator('#songbook-list').boundingBox()).toEqual(list);
+  await expect(page.locator('#songbooks-status')).toBeEmpty();
+  await message(page).evaluate(node => (node.dataset.same = 'yes'));
+  await release();
+  await expect(message(page)).toHaveText(['Delingslenken er kopiert.']);
+  await expect(message(page)).toHaveAttribute('data-same', 'yes');
+  expect(await copies(page)).toHaveLength(1);
+  await go(page, 'Sanger');
+  await page.waitForTimeout(2500);
+  await expect(message(page)).toHaveText(['Delingslenken er kopiert.']);
+  await message(page).getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(message(page)).toHaveCount(0);
+});
+
+test('#297: a share link that fails replaces the status, and the next attempt replaces the error', async ({
+  page,
+  context,
+}) => {
+  await seed(page, context, {sharing: true});
+  await go(page, 'Sangbøker');
+  await recordCopies(page);
+  let release = await holdShareLink(page, context, 409);
+  await chooseShareLink(page);
+  await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
+  await release();
+  await expect(message(page)).toHaveText(['Kunne ikke hente delingslenken fra Dropbox. Prøv igjen.']);
+  await expect(message(page)).toHaveAttribute('data-kind', 'error');
+  await shareLinkSettled(page);
+
+  release = await holdShareLink(page, context);
+  await chooseShareLink(page);
+  await expect(errorMessages(page)).toHaveCount(0);
+  await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
+  await context.setOffline(true);
+  await release().catch(() => {});
+  await expect(message(page)).toHaveText(['Uten nett. Delingslenken krever forbindelse til Dropbox.']);
+  await expect(message(page)).toHaveAttribute('data-kind', 'error');
+  await context.setOffline(false);
+  await shareLinkSettled(page);
+
+  await chooseShareLink(page);
+  await expect(message(page)).toHaveText(['Delingslenken er kopiert.']);
+  expect(await copies(page)).toHaveLength(1);
+});
+
+for (const [to, status] of [
+  ['Sanger', undefined],
+  ['Innstillinger', undefined],
+  ['Setlister', 409],
+])
+  test(`#297: leaving Sangbøker for ${to} before the link is ${status ? 'refused' : 'ready'} ends the status, and nothing is copied or shown`, async ({
+    page,
+    context,
+  }) => {
+    await seed(page, context, {sharing: true});
+    await go(page, 'Sangbøker');
+    await recordCopies(page);
+    const release = await holdShareLink(page, context, status);
+    await chooseShareLink(page);
+    await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
+    await go(page, to);
+    await expect(message(page)).toHaveCount(0);
+    // Også når brukeren er tilbake i Sangbøker før svaret kommer.
+    await go(page, 'Sangbøker');
+    await release();
+    await shareLinkSettled(page);
+    await page.waitForTimeout(1000);
+    await expect(message(page)).toHaveCount(0);
+    expect(await copies(page)).toEqual([]);
+    // Et nytt forsøk virker som vanlig.
+    await chooseShareLink(page);
+    await expect(message(page)).toHaveText(['Delingslenken er kopiert.']);
+    expect(await copies(page)).toHaveLength(1);
+  });
+
+test('#297: a share link shows its result in the message box while the library cannot be read', async ({
+  page,
+  context,
+}) => {
+  await seed(page, context, {sharing: true});
+  await go(page, 'Sangbøker');
+  const release = await holdShareLink(page, context, 409);
+  await chooseShareLink(page);
+  await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
   await page.evaluate(() => {
     const getAll = IDBObjectStore.prototype.getAll;
     IDBObjectStore.prototype.getAll = function (...args) {
@@ -608,14 +735,16 @@ test('#295: a share link that arrives while the library cannot be read leaves th
       return request;
     };
   });
-  await go(page, 'Sanger');
-  await go(page, 'Sangbøker');
+  // Den nye sangboken lagres, men biblioteket kan ikke leses på nytt etterpå.
+  await action(page, 'Ny sangbok').click();
+  await page.getByRole('textbox', {name: 'Navn', exact: true}).fill('Ny');
+  await action(page, 'Lagre').click();
+  const status = page.locator('#songbooks-status');
   await expect(status).toHaveText(unreadable.other);
-  const answered = page.waitForResponse('https://api.dropboxapi.com/2/sharing/list_shared_links');
-  release();
-  await answered;
-  await page.waitForTimeout(1000);
+  await release();
+  await expect(message(page)).toHaveText(['Kunne ikke hente delingslenken fra Dropbox. Prøv igjen.']);
   await expect(status).toHaveText(unreadable.other);
+  await expect(page.locator('#songbook-list li')).toHaveCount(0);
 });
 
 test('AK39-03: a terminal per-file Dropbox write lock acknowledges successes and frees the mutation fence', async ({
