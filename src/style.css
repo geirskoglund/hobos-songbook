@@ -1097,10 +1097,14 @@ button.tempo-pill::after {
   position: absolute;
   inset: -7px 0;
 }
+/* Pulsen på hvert taktslag: `--pulse` går fra 100 % på slaget til 0 % (#307). */
 .tempo-pill-text {
   display: flex;
   align-items: center;
   padding: 2px 9px;
+  border-radius: 999px 0 0 999px;
+  background: color-mix(in srgb, var(--border) var(--pulse, 0%), transparent);
+  color: color-mix(in srgb, var(--text) var(--pulse, 0%), var(--muted));
 }
 .tempo-pill-field {
   display: grid;

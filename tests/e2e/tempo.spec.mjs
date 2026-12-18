@@ -517,6 +517,42 @@ test('#216, #224: the tempo pill plays the tempo and toggles to stop; only a but
   await expect(page.locator('[data-element-selected]')).toHaveCount(1);
 });
 
+test('#307: the tempo text pulses while the tempo plays, also with reduced motion, and is at rest after stop', async ({
+  page,
+}) => {
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await seed(page);
+  await page.locator('#song-list .list-row').filter({hasText: 'Rask'}).locator('.row-choice').click();
+  const pill = page.locator('.tempo-pill'),
+    text = pill.locator('.tempo-pill-text'),
+    background = () => text.evaluate(node => getComputedStyle(node).backgroundColor),
+    field = () => pill.locator('.tempo-pill-field').evaluate(node => getComputedStyle(node).backgroundColor);
+  const rest = await background(),
+    fieldRest = await field(),
+    box = await pill.boundingBox();
+  // Every background the text has had during two beats.
+  const seen = text.evaluate(
+    node =>
+      new Promise(resolve => {
+        const colors = new Set(),
+          started = performance.now();
+        const look = () => {
+          colors.add(getComputedStyle(node).backgroundColor);
+          if (performance.now() - started < 1500) requestAnimationFrame(look);
+          else resolve([...colors]);
+        };
+        look();
+      }),
+  );
+  await pill.click();
+  expect((await seen).length).toBeGreaterThan(5);
+  expect(await field()).toBe(fieldRest);
+  expect(await pill.boundingBox()).toEqual(box);
+  await pill.click();
+  await expect(pill).toHaveAccessibleName('Spill av tempo, 120 BPM');
+  expect(await background()).toBe(rest);
+});
+
 test('#216 5: playback stops when the song is left, Innstillinger opens or the app is hidden, and does not start again', async ({
   page,
 }) => {

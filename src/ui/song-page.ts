@@ -58,6 +58,9 @@ export function startSongPage(
     chartReleasedState = false;
   const chorusWrites = new Set<Promise<unknown>>();
   const tempoPlayer = createTempoPlayer();
+  document.addEventListener('app-layout', () => {
+    if (currentPage() !== 'reader') tempoPlayer.stop();
+  });
   let sessionEdited = false,
     creating = false,
     leaving = false,
