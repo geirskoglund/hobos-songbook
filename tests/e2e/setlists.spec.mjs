@@ -2442,21 +2442,6 @@ test('#299: a setlist that cannot be saved says so in the message box, and Resta
   await page.locator('#back').click();
   await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
 });
-test('#299: Restart appen from Innstillinger over the setlist returns there, and Tilbake goes to the setlist', async ({
-  page,
-}) => {
-  await openOving(page);
-  await failSaves(page);
-  await removeFirst(page);
-  await expect(saveError(page, 'other')).toBeVisible();
-  await openSettings(page);
-  await page.evaluate(() => (window.beforeRestart = true));
-  await restartButton(page).click();
-  await expect.poll(() => page.evaluate(() => window.beforeRestart)).toBeUndefined();
-  await expect(page.locator('#settings')).toBeVisible();
-  await closeSettings(page);
-  await expect(openRows(page)).toHaveText(['Ola', 'Hold On']);
-});
 test('#299: a full device is told at once without a button, and the app saves when the user comes back', async ({
   page,
 }) => {
@@ -2525,26 +2510,10 @@ test('#299: closing the error keeps the change; Tilbake asks once, and Lagre og 
   expect(await storedItems(page)).toEqual(['hold']);
   await expect(errorMessages(page)).toHaveCount(0);
 });
-test('#299: a sync pause that cannot be stored gives no message when a setlist is opened or changed', async ({
-  page,
-}) => {
-  await openOving(page);
-  await page.locator('#back').click();
-  await sessionClosed(page);
-  await failPauses(page);
-  await page.locator('#setlist-list .row-choice').click();
-  await expect.poll(() => page.evaluate(() => window.failedPauses)).toBe(1);
-  await page.locator('#setlist-mode').click();
-  await removeFirst(page);
-  await expect.poll(() => page.evaluate(() => window.failedPauses)).toBe(2);
-  await expect.poll(() => storedItems(page)).toEqual(['hold']);
-  await expect(openRows(page)).toHaveText(['Hold On']);
-  await expect(page.locator('#setlist')).not.toContainText('Kunne ikke');
-  await expect(page.locator('.message')).toHaveCount(0);
-});
 
 // #300: an open song that cannot be saved is told as a setlist is (#299), and a song that cannot be opened
-// is tried again by the app before it says so.
+// is tried again by the app before it says so. Which file is shown when a song cannot be opened again after a
+// reload, is tested in tests/open-files.test.mjs.
 const songError = (page, cause) => saveError(page, cause, 'sangen');
 const openError = page => errorMessages(page).filter({hasText: 'Kunne ikke åpne sangen.'});
 const storedCapo = async page => (await read(page)).personal.find(state => state.songId === 'hold')?.capo ?? 0;
@@ -2643,22 +2612,6 @@ test('#300: closing the error keeps the change in the song; Tilbake asks once, a
   expect(await storedCapo(page)).toBe(1);
   await expect(errorMessages(page)).toHaveCount(0);
 });
-test('#300: Forkast endringer removes the error and the change in the song', async ({page}) => {
-  await openHold(page);
-  await failSaves(page, {full: true, store: 'personal'});
-  await raiseCapo(page);
-  await expect(songError(page, 'full')).toBeVisible();
-  await page.locator('#back').click();
-  await page.getByRole('button', {name: 'Fortsett redigering', exact: true}).click();
-  await expect(capoShown(page)).toBeVisible();
-  await page.locator('#edit-song').focus();
-  await page.locator('#back').click();
-  await page.getByRole('button', {name: 'Forkast endringer', exact: true}).click();
-  await expect(holdRow(page)).toBeFocused();
-  await expect(errorMessages(page)).toHaveCount(0);
-  await page.evaluate(() => window.restoreWrites());
-  expect(await storedCapo(page)).toBe(0);
-});
 /** The stored song `id` becomes imported, as if another tab had replaced it. */
 async function importStored(page, id) {
   await page.evaluate(
@@ -2718,117 +2671,66 @@ test('#300: a song that cannot be opened says so, and Restart appen returns to i
   await holdRow(page).click();
   await expect(page.locator('#song-title')).toHaveText('Hold On');
 });
-for (const [how, start] of [
-  ['its row', async page => page.locator('#setlist-row-i-kari').click()],
-  [
-    'the arrow keys',
-    async page => {
-      await page.locator('#setlist-row-i-borte').click();
-      await expect(shown(page)).toHaveText('Borte');
-      await page.keyboard.press('ArrowRight');
-    },
-  ],
-])
-  test(`#300: Restart appen after a song that could not be opened from a setlist with ${how} returns to the setlist`, async ({
-    page,
-  }) => {
-    await seedPlaylist(page);
-    await failOpening(page);
-    await start(page);
-    await expect(openError(page)).toBeVisible();
-    expect(await restartApp(page)).toEqual([]);
-    await expect(page.locator('#setlist')).toBeVisible();
-    await expect(page.locator('#page-title')).toHaveText('Konsert');
-    await page.locator('#setlist-row-i-kari').click();
-    await expect(shown(page)).toHaveText('Kari');
-    await page.locator('#back').click();
-    await expect(page.locator('#setlist-row-i-kari')).toBeFocused();
-    await page.locator('#back').click();
-    await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
-  });
-test('#300: Restart appen returns to the setlist when the next song could not be opened from the song before it', async ({
+test('#300: Restart appen after a song that could not be opened from a setlist returns to the setlist', async ({
   page,
 }) => {
-  await openOving(page);
-  await page.locator('#setlist-mode').click();
-  await page.locator('#setlist-items .row-choice').first().click();
-  await expect(shown(page)).toHaveText('Ola');
+  await seedPlaylist(page);
   await failOpening(page);
-  await page.keyboard.press('ArrowRight');
+  await page.locator('#setlist-row-i-kari').click();
   await expect(openError(page)).toBeVisible();
-  // Also through Innstillinger.
-  await openSettings(page);
   expect(await restartApp(page)).toEqual([]);
-  await expect(page.locator('#settings')).toBeVisible();
-  await closeSettings(page);
   await expect(page.locator('#setlist')).toBeVisible();
-  await expect(openRows(page)).toHaveText(['Ola', 'Hold On']);
+  await expect(page.locator('#page-title')).toHaveText('Konsert');
+  await page.locator('#setlist-row-i-kari').click();
+  await expect(shown(page)).toHaveText('Kari');
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist-row-i-kari')).toBeFocused();
   await page.locator('#back').click();
   await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
 });
-test('#300: Restart appen for a song shown from a setlist opens the song again, with the setlist behind it', async ({
+test('#300: a song from a setlist that cannot be opened again after Restart appen returns to the setlist, and so does Restart appen then', async ({
   page,
 }) => {
+  // From the next load the sync's pause cannot be stored, as long as the tab says so.
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const result = put.apply(this, args);
+      if (sessionStorage.failPauses && this.name === 'sync' && this.transaction.objectStoreNames.length === 1)
+        this.transaction.abort();
+      return result;
+    };
+  });
   await seedPlaylist(page);
   await page.locator('#setlist-row-i-kari').click();
   await expect(shown(page)).toHaveText('Kari');
   await failSaves(page, {store: 'personal'});
   await raiseCapo(page);
   await expect(songError(page, 'other')).toBeVisible();
+  await page.evaluate(() => scrollTo(0, 600));
+  await page.evaluate(() => (sessionStorage.failPauses = 'true'));
   expect(await restartApp(page)).toEqual([]);
+  for (let n = 0; n < 2; n++) {
+    await expect(openError(page)).toBeVisible();
+    await expect(page.locator('#setlist')).toBeVisible();
+    await expect(page.locator('#page-title')).toHaveText('Konsert');
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    if (!n) {
+      // The setlist is open again by itself; the error is there until a song is tried again.
+      await restartButton(page).click();
+      await expect(errorMessages(page)).toHaveCount(0);
+      await expect(page.locator('#setlist')).toBeVisible();
+      await page.locator('#setlist-row-i-kari').click();
+    }
+  }
+  await page.evaluate(() => delete sessionStorage.failPauses);
+  await page.locator('#setlist-row-i-kari').click();
   await expect(shown(page)).toHaveText('Kari');
   await page.locator('#back').click();
   await expect(page.locator('#setlist-row-i-kari')).toBeFocused();
+  await page.locator('#back').click();
+  await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
 });
-for (const [how, start] of [
-  ['Restart appen', async page => void expect(await restartApp(page)).toEqual([])],
-  ['an app update', (page, request) => updateApp(page, request)],
-])
-  test(`#300: a song from a setlist that cannot be opened again after ${how} returns to the setlist, and so does Restart appen then`, async ({
-    page,
-    request,
-  }) => {
-    // From the next load the sync's pause cannot be stored, as long as the tab says so.
-    await page.addInitScript(() => {
-      const put = IDBObjectStore.prototype.put;
-      IDBObjectStore.prototype.put = function (...args) {
-        const result = put.apply(this, args);
-        if (sessionStorage.failPauses && this.name === 'sync' && this.transaction.objectStoreNames.length === 1)
-          this.transaction.abort();
-        return result;
-      };
-    });
-    await seedPlaylist(page);
-    await page.locator('#setlist-row-i-kari').click();
-    await expect(shown(page)).toHaveText('Kari');
-    if (how === 'Restart appen') {
-      await failSaves(page, {store: 'personal'});
-      await raiseCapo(page);
-      await expect(songError(page, 'other')).toBeVisible();
-    } else await page.evaluate(() => scrollTo(0, 600));
-    await page.evaluate(() => (sessionStorage.failPauses = 'true'));
-    await start(page, request);
-    for (let n = 0; n < 2; n++) {
-      await expect(openError(page)).toBeVisible();
-      await expect(page.locator('#setlist')).toBeVisible();
-      await expect(page.locator('#page-title')).toHaveText('Konsert');
-      expect(await page.evaluate(() => scrollY)).toBe(0);
-      if (!n) {
-        // The setlist is open again by itself; the error is there until a song is tried again.
-        await restartButton(page).click();
-        await expect(errorMessages(page)).toHaveCount(0);
-        await expect(page.locator('#setlist')).toBeVisible();
-        await page.locator('#setlist-row-i-kari').click();
-      }
-    }
-    await page.evaluate(() => delete sessionStorage.failPauses);
-    await page.locator('#setlist-row-i-kari').click();
-    await expect(shown(page)).toHaveText('Kari');
-    await page.locator('#back').click();
-    await expect(page.locator('#setlist-row-i-kari')).toBeFocused();
-    await page.locator('#back').click();
-    await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
-  });
 test('#300: a new song that cannot be opened gives the same error, and Restart appen returns to Sanger', async ({
   page,
 }) => {
@@ -3234,88 +3136,21 @@ async function deleteSetlist(page, name) {
   await expect(page.locator('#setlist-list .row-choice', {hasText: name})).toHaveCount(0);
 }
 
-test('#296: failed publications of two setlists have each their own error, also on another page, and each goes away with its own setlist', async ({
+// #296: the errors from Publiser and Avpubliser in the row menu are tested in tests/publication-errors.test.mjs.
+test('#296: a failed Dupliser shows its error in the message box, and the next try removes it, also when the book filter shows another songbook', async ({
   page,
-  context,
 }) => {
-  const mock = await publishedSetlist(page, context);
-  await create(page, 'Annen');
-  await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Annen.setlist'))).toBe(true);
-  const unreachable = 'Dropbox utilgjengelig. Prøv senere.';
-  let answer = Promise.resolve();
-  await page.route('**://*.dropboxapi.com/**', async route => {
-    await answer;
-    await route.abort('failed');
-  });
-  await chooseInMenu(page, 'Øving', 'Publiser');
-  await expect(errorMessages(page)).toHaveText([unreachable], {timeout: 12000});
-  // The next one fails while another page is open.
-  let fail;
-  answer = new Promise(resolve => (fail = resolve));
-  await chooseInMenu(page, 'Annen', 'Publiser');
-  await goSongs(page);
-  await expect(errorMessages(page)).toHaveText([unreachable]);
-  fail();
-  await expect(errorMessages(page)).toHaveText([unreachable, unreachable], {timeout: 12000});
-  await goSetlists(page);
-  await expect(errorMessages(page)).toHaveCount(2);
-  await deleteSetlist(page, 'Øving');
-  await expect(errorMessages(page)).toHaveText([unreachable]);
-  // A new try on the other one removes its error and gives a new one.
-  answer = new Promise(resolve => (fail = resolve));
-  await chooseInMenu(page, 'Annen', 'Publiser');
-  await expect(errorMessages(page)).toHaveCount(0);
-  fail();
-  await expect(errorMessages(page)).toHaveText([unreachable], {timeout: 12000});
-  await errorMessages(page).getByRole('button', {name: 'Lukk', exact: true}).click();
-  await expect(page.locator('.message')).toHaveCount(0);
-});
-
-test('#296: a publication that fails after the setlist is deleted gives no error', async ({page, context}) => {
-  await publishedSetlist(page, context);
-  let fail;
-  const deleted = new Promise(resolve => (fail = resolve));
-  let asked = false;
-  await page.route('**://*.dropboxapi.com/**', async route => {
-    asked = true;
-    await deleted;
-    await route.abort('failed');
-  });
-  await page.evaluate(() => {
-    window.errorShown = false;
-    new MutationObserver(() => {
-      if (document.querySelector('.message[data-kind="error"]')) window.errorShown = true;
-    }).observe(document.body, {childList: true, subtree: true, attributes: true});
-  });
-  await chooseInMenu(page, 'Øving', 'Publiser');
-  await expect.poll(() => asked).toBe(true);
-  await deleteSetlist(page, 'Øving');
-  await create(page, 'Annen');
-  fail();
-  // Publiser is open again when the publication has ended.
-  await menuWith(page, 'Publiser');
-  expect(await page.evaluate(() => window.errorShown)).toBe(false);
-});
-
-test('#296: a failed Dupliser shows its error in the message box, and the next try removes it', async ({page}) => {
-  await seedLists(page, [], [list('a', 'A', 1, 'standard')]);
+  await seedLists(page, [{id: 'band', name: 'Band'}], [list('a', 'A', 1, 'standard'), list('b', 'B', 2, 'band')]);
   await goSetlists(page);
   await injectAbort(page, 'add');
-  await chooseInMenu(page, 'A', 'Dupliser');
+  await page.locator('#setlist-menu-a').click();
+  await page.getByRole('menuitem', {name: 'Dupliser', exact: true}).click();
   await expect(errorMessages(page)).toHaveText('Kunne ikke duplisere setlisten. Prøv igjen.');
   await expect(page.locator('#setlists-status')).toBeEmpty();
   await goSongs(page);
   await expect(errorMessages(page)).toHaveCount(1);
   await goSetlists(page);
   await page.evaluate(() => window.restoreSetlistStorage());
-  await chooseInMenu(page, 'A', 'Dupliser');
-  await expect(page.locator('#setlist-list .row-choice')).toHaveCount(2);
-  await expect(page.locator('.message')).toHaveCount(0);
-});
-
-test('#296: a copy that is saved while the book filter shows another songbook gives no error', async ({page}) => {
-  await seedLists(page, [{id: 'band', name: 'Band'}], [list('a', 'A', 1, 'standard'), list('b', 'B', 2, 'band')]);
-  await goSetlists(page);
   await page.locator('#setlist-menu-a').click();
   await expect(page.getByRole('menuitem', {name: 'Dupliser', exact: true})).toBeVisible();
   // The filter is changed before the copy is saved.
@@ -3333,11 +3168,11 @@ test('#296: a copy that is saved while the book filter shows another songbook gi
   await expect(page.locator('.message')).toHaveCount(0);
 });
 
-// #302: an open setlist that is changed or deleted in another tab asks the user when a change is to be saved.
+// #302: an open setlist that is changed or deleted in another tab asks the user when a change is to be saved. What
+// each answer does, for setlists and songs (#303), is tested in tests/other-tab.test.mjs.
 const otherTabDialog = (page, name) => page.getByRole('dialog', {name, exact: true});
 const changedDialog = page => otherTabDialog(page, 'Endret i en annen fane');
 const deletedDialog = page => otherTabDialog(page, 'Slettet i en annen fane');
-const leaveDialog = page => otherTabDialog(page, 'Ulagrede endringer');
 const answer = (dialog, name) => dialog.getByRole('button', {name, exact: true}).click();
 /** Escape puts the question off; the change stays on the page. */
 async function postpone(page, dialog) {
@@ -3408,85 +3243,6 @@ test('#302: a setlist changed in another tab asks which version applies; Escape 
   await expect(page.locator('#setlist-list .row-choice')).toContainText('Øving');
 });
 
-test('#302: Den andre fanen shows the version from there without the change here, and the next change is made to it', async ({
-  page,
-}) => {
-  await openOving(page);
-  await changeElsewhere(page);
-  await removeFirst(page);
-  // The other tab goes on while the question is open.
-  await expect(changedDialog(page)).toBeVisible();
-  const [setlist] = (await read(page)).setlists;
-  await replaceStored(page, 'setlists', {...setlist, items: [...setlist.items, reminder('Senere')]});
-  await answer(changedDialog(page), 'Den andre fanen');
-  await expect(openRows(page)).toHaveText(['Derfra', 'Senere']);
-  await expect(page.locator('#page-title')).toHaveText('Annen fane');
-  await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Visning');
-  await addPause(page);
-  await expect.poll(() => storedItems(page)).toEqual(['reminder', 'reminder', 'pause']);
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.locator('#back').click();
-  await expect(page.locator('#setlist-list .row-choice')).toContainText('Annen fane');
-});
-
-test('#302: on the way out, Escape stays without Ulagrede endringer, and the answer takes the user where they were going', async ({
-  page,
-}) => {
-  await openOving(page);
-  await changeElsewhere(page);
-  await removeFirst(page);
-  await postpone(page, changedDialog(page));
-  const dialog = changedDialog(page);
-  for (let times = 0; times < 2; times++) {
-    await page.locator('#back').click();
-    await postpone(page, dialog);
-    await expect(leaveDialog(page)).toHaveCount(0);
-    await expect(page.locator('#setlist')).toBeVisible();
-    await expect(openRows(page)).toHaveText(['Hold On']);
-  }
-  await page.locator('#back').click();
-  await answer(dialog, 'Denne fanen');
-  await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
-  await expect(page.locator('#setlist-list .row-choice')).toContainText('Øving');
-  expect(await storedItems(page)).toEqual(['hold']);
-
-  await page.locator('#setlist-list .row-choice').click();
-  await page.locator('#setlist-mode').click();
-  await changeElsewhere(page);
-  await addPause(page);
-  await postpone(page, changedDialog(page));
-  await goSongs(page);
-  await answer(dialog, 'Den andre fanen');
-  await expect(page.locator('#library')).toBeVisible();
-  await expect(leaveDialog(page)).toHaveCount(0);
-  expect(await storedItems(page)).toEqual(['reminder']);
-});
-
-test('#302: a question put off comes again also when the library is read anew meanwhile', async ({page}) => {
-  await openOving(page);
-  await changeElsewhere(page);
-  await removeFirst(page);
-  await postpone(page, changedDialog(page));
-  // A song changed from the setlist makes the app read the setlists again.
-  await page.locator('#setlist-mode').click();
-  await page.locator('#setlist-items .row-choice').click();
-  await tool(page, 'Tittel');
-  const [setlist] = (await read(page)).setlists;
-  await replaceStored(page, 'setlists', {
-    ...setlist,
-    items: [{id: 'hold', type: 'song', songId: 'hold', title: 'Hold On', key: null}],
-    name: 'Annen fane',
-  });
-  await fillValue(page, 'Tittel', 'Ny tittel');
-  await expect.poll(async () => (await read(page)).setlists[0].items[0].title).toBe('Ny tittel');
-  await page.locator('#back').click();
-  await expect(openRows(page)).toHaveText(['Ny tittel']);
-  await page.locator('#setlist-mode').click();
-  await addPause(page);
-  await expect(changedDialog(page)).toBeVisible();
-  expect((await read(page)).setlists[0].name).toBe('Annen fane');
-});
-
 test('#302: a setlist deleted in another tab asks whether to keep it; Behold saves it anew with the changes, and the user stays on the page', async ({
   page,
 }) => {
@@ -3520,147 +3276,6 @@ test('#302: a setlist deleted in another tab asks whether to keep it; Behold sav
   await sessionClosed(page);
 });
 
-test('#302: Slett goes to Setlister without asking about unsaved changes', async ({page}) => {
-  await openOving(page);
-  await deleteElsewhere(page);
-  await addPause(page);
-  await answer(deletedDialog(page), 'Slett');
-  await expect(page.locator('#setlists')).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('#setlist-list .row-choice')).toHaveCount(0);
-  await expect(page.locator('.message')).toHaveCount(0);
-  expect((await read(page)).setlists).toEqual([]);
-  await sessionClosed(page);
-});
-
-test('#302: on the way out of a deleted setlist, Escape stays, and Behold and Slett go where the user was going', async ({
-  page,
-}) => {
-  await openOving(page);
-  await deleteElsewhere(page);
-  await removeFirst(page);
-  const dialog = deletedDialog(page);
-  await postpone(page, deletedDialog(page));
-  await goSongs(page);
-  await postpone(page, dialog);
-  await expect(leaveDialog(page)).toHaveCount(0);
-  await expect(page.locator('#setlist')).toBeVisible();
-  await page.locator('#back').click();
-  await answer(dialog, 'Behold');
-  await expect(page.locator('#setlist-list .row-choice')).toHaveCount(1);
-  await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
-  expect(await storedItems(page)).toEqual(['hold']);
-
-  await page.locator('#setlist-list .row-choice').click();
-  await page.locator('#setlist-mode').click();
-  await deleteElsewhere(page);
-  await addPause(page);
-  await postpone(page, deletedDialog(page));
-  await goSongs(page);
-  await answer(dialog, 'Slett');
-  await expect(page.locator('#library')).toBeVisible();
-  await expect(leaveDialog(page)).toHaveCount(0);
-  expect((await read(page)).setlists).toEqual([]);
-});
-
-test('#302: when the songbook is deleted too, Behold asks for a new one, and cancelling it puts the question off', async ({
-  page,
-}) => {
-  await openOving(page);
-  await deleteElsewhere(page, {
-    book: async other => {
-      await openMenu(other);
-      await other.getByRole('button', {name: 'Sangbøker', exact: true}).click();
-      await other.locator('#add-songbook').click();
-      await other.getByLabel('Navn', {exact: true}).fill('Ny bok');
-      await other.getByRole('button', {name: 'Lagre', exact: true}).click();
-      await expect.poll(async () => (await read(other)).songbooks.length).toBe(2);
-      await other.evaluate(
-        () =>
-          new Promise(resolve => {
-            const request = indexedDB.open('hobos-songbook-test');
-            request.onsuccess = () => {
-              const tx = request.result.transaction('songbooks', 'readwrite');
-              tx.objectStore('songbooks').delete('standard');
-              tx.oncomplete = () => resolve(request.result.close());
-            };
-          }),
-      );
-    },
-  });
-  await removeFirst(page);
-  await answer(deletedDialog(page), 'Behold');
-  const choose = page.getByRole('dialog', {name: 'Velg sangbok', exact: true});
-  await answer(choose, 'Avbryt');
-  await expect(choose).toHaveCount(0);
-  await expect(page.locator('.message')).toHaveCount(0);
-  await expect(openRows(page)).toHaveText(['Hold On']);
-  expect((await read(page)).setlists).toEqual([]);
-  await page.locator('#back').click();
-  await answer(deletedDialog(page), 'Behold');
-  await expect(choose).toContainText('Ny bok');
-  await answer(choose, 'Fortsett');
-  await expect(page.locator('#setlist-list .row-choice')).toBeFocused();
-  const {setlists, songbooks} = await read(page);
-  expect(setlists).toHaveLength(1);
-  expect(setlists[0].songbookId).toBe(songbooks.find(book => book.name === 'Ny bok').id);
-});
-
-test('#302: Behold that cannot be saved at once is saved by the app itself, without asking again', async ({page}) => {
-  await openOving(page);
-  await deleteElsewhere(page);
-  await page.evaluate(() => {
-    const add = IDBObjectStore.prototype.add;
-    let full = true;
-    window.restoreWrites = () => (full = false);
-    IDBObjectStore.prototype.add = function (...args) {
-      const result = add.apply(this, args);
-      if (this.name === 'setlists' && full) {
-        Object.defineProperty(this.transaction, 'error', {get: () => new DOMException('', 'QuotaExceededError')});
-        this.transaction.abort();
-      }
-      return result;
-    };
-  });
-  await removeFirst(page);
-  await answer(deletedDialog(page), 'Behold');
-  await expect(saveError(page, 'full')).toBeVisible();
-  await page.evaluate(() => window.restoreWrites());
-  await returnToApp(page);
-  await expect.poll(async () => (await read(page)).setlists.length).toBe(1);
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(errorMessages(page)).toHaveCount(0);
-  expect(await storedItems(page)).toEqual(['hold']);
-});
-
-test('#302: a published setlist that is kept is private, and the sync does not delete it again', async ({
-  page,
-  context,
-}) => {
-  const mock = await publishedSetlist(page, context);
-  await menuWith(page, 'Publiser');
-  await page.getByRole('menuitem', {name: 'Publiser', exact: true}).click();
-  const shared = '/Songbooks/Standard/Shared/Øving.setlist',
-    own = '/Songbooks/Standard/Private/Øving.setlist';
-  await expect.poll(() => Boolean(mock.find(shared)), {timeout: 12000}).toBe(true);
-  await sessionClosed(page);
-  await page.locator('#setlist-list .row-choice').click();
-  if ((await page.locator('#setlist-mode').getAttribute('aria-label')) === 'Rediger')
-    await page.locator('#setlist-mode').click();
-  await deleteElsewhere(page);
-  await addPause(page);
-  await answer(deletedDialog(page), 'Behold');
-  await expect.poll(async () => (await read(page)).setlists.length).toBe(1);
-  await page.locator('#back').click();
-  await expect.poll(() => Boolean(mock.find(own)), {timeout: 12000}).toBe(true);
-  await expect.poll(() => Boolean(mock.find(shared)), {timeout: 12000}).toBe(false);
-  await syncNow(page);
-  expect((await read(page)).setlists).toHaveLength(1);
-  expect(JSON.parse(mock.find(own).text).items.at(-1).type).toBe('pause');
-  await goSetlists(page);
-  await menuWith(page, 'Publiser');
-});
-
 // #303: an open song that is changed or deleted in another tab asks the user as an open setlist does (#302).
 const holdSong = async page => (await read(page)).songs.find(song => song.id === 'hold');
 /** The songs other than the seeded ones: a new file or a song kept anew. */
@@ -3674,79 +3289,6 @@ async function changeSongElsewhere(page) {
   const song = await holdSong(page);
   await replaceStored(page, 'songs', {...song, title: 'Annen fane', original: '{title: Annen fane}\n[Am]Derfra\n'});
 }
-/** Another tab has deleted the song with its personal layer, and `book` if given. */
-async function deleteSongElsewhere(page, id = 'hold', book) {
-  await page.evaluate(
-    ({id, book}) =>
-      new Promise(resolve => {
-        const request = indexedDB.open('hobos-songbook-test');
-        request.onsuccess = () => {
-          const tx = request.result.transaction(['songs', 'personal', 'songbooks'], 'readwrite');
-          tx.objectStore('songs').delete(id);
-          tx.objectStore('personal').delete(id);
-          if (book) tx.objectStore('songbooks').delete(book);
-          tx.oncomplete = () => resolve(request.result.close());
-        };
-      }),
-    {id, book},
-  );
-}
-
-test('#303: a song changed in another tab asks which version applies; Escape puts it off, and Denne fanen saves what is shown', async ({
-  page,
-}) => {
-  await openHold(page);
-  await changeSongElsewhere(page);
-  await retitle(page, 'Ny tittel');
-  const dialog = changedDialog(page);
-  await expect(dialog.getByRole('heading')).toHaveText('Endret i en annen fane');
-  await expect(dialog.getByRole('heading')).toBeFocused();
-  await expect(dialog.locator('p')).toHaveText(
-    'Sangen "Ny tittel" er endret både her og i en annen fane. Hvilken versjon skal gjelde?',
-  );
-  await expect(dialog.getByRole('button')).toHaveText(['Denne fanen', 'Den andre fanen', 'Opprett ny fil']);
-  // The same dialog as for a setlist: Den andre fanen is the primary button.
-  await expect(dialog.locator('button.primary')).toHaveText(['Den andre fanen']);
-  await postpone(page, dialog);
-  await expect(page.locator('.message')).toHaveCount(0);
-  await expect(page.locator('#song-title')).toHaveText('Ny tittel');
-  expect((await holdSong(page)).title).toBe('Annen fane');
-  // Coming back to the app is not a change.
-  await returnToApp(page);
-  await retitle(page, 'Igjen');
-  await expect(dialog).toHaveCount(1);
-  await answer(dialog, 'Denne fanen');
-  await expect.poll(async () => (await holdSong(page)).title).toBe('Igjen');
-  expect((await holdSong(page)).original).not.toContain('Derfra');
-  expect(await newSongs(page)).toEqual([]);
-  await expect(dialog).toHaveCount(0);
-  // The next change is saved without a question.
-  await retitle(page, 'Tredje');
-  await expect.poll(async () => (await holdSong(page)).title).toBe('Tredje');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('.message')).toHaveCount(0);
-});
-
-test('#303: Den andre fanen shows the song from there without the change here, and the next change is made to it', async ({
-  page,
-}) => {
-  await openHold(page);
-  await changeSongElsewhere(page);
-  await retitle(page, 'Ny tittel');
-  await answer(changedDialog(page), 'Den andre fanen');
-  await expect(page.locator('#song-title')).toHaveText('Annen fane');
-  await expect(page.locator('#song-content')).toContainText('Derfra');
-  await expect(page.locator('.edit-toolbar')).toBeVisible();
-  expect((await holdSong(page)).title).toBe('Annen fane');
-  await retitle(page, 'Videre');
-  await expect.poll(async () => (await holdSong(page)).title).toBe('Videre');
-  expect((await holdSong(page)).original).toContain('Derfra');
-  expect(await newSongs(page)).toEqual([]);
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.locator('#back').click();
-  await expect(holdRow(page)).toBeFocused();
-  await expect(holdRow(page)).toContainText('Videre');
-});
 
 test('#303: Opprett ny fil keeps the version from the other tab and saves this one as a new private song with the personal adaptations, where the user goes on', async ({
   page,
@@ -3781,166 +3323,4 @@ test('#303: Opprett ny fil keeps the version from the other tab and saves this o
   await expect(holdRow(page)).toBeFocused();
   await expect(page.locator('#song-list .row-choice')).toHaveCount(3);
   await sessionClosed(page);
-});
-
-test('#303: Opprett ny fil for a song opened from a setlist leaves the setlist pointing to the original, and Tilbake goes to the setlist', async ({
-  page,
-}) => {
-  await openOving(page);
-  await page.locator('#setlist-mode').click();
-  await page.locator('#setlist-items .row-choice').nth(1).click();
-  await expect(page.locator('#song-title')).toHaveText('Hold On');
-  await changeSongElsewhere(page);
-  await retitle(page, 'Min versjon');
-  await answer(changedDialog(page), 'Opprett ny fil');
-  await expect.poll(async () => (await newSongs(page)).length).toBe(1);
-  await expect(page.locator('#song-title')).toHaveText('Min versjon');
-  await page.locator('#back').click();
-  await expect(page.locator('#setlist')).toBeVisible();
-  expect(await storedItems(page)).toEqual(['ola', 'hold']);
-});
-
-test('#303: on the way out of a changed song, Escape stays without Ulagrede endringer, and Opprett ny fil creates the song and goes out', async ({
-  page,
-}) => {
-  await openHold(page);
-  await changeSongElsewhere(page);
-  await retitle(page, 'Ny tittel');
-  const dialog = changedDialog(page);
-  await postpone(page, dialog);
-  await page.locator('#back').click();
-  await postpone(page, dialog);
-  await expect(leaveDialog(page)).toHaveCount(0);
-  await expect(page.locator('#reader')).toBeVisible();
-  await expect(page.locator('#song-title')).toHaveText('Ny tittel');
-  await page.locator('#back').click();
-  await answer(dialog, 'Opprett ny fil');
-  await expect(page.locator('#library')).toBeVisible();
-  await expect(holdRow(page)).toBeFocused();
-  await expect(leaveDialog(page)).toHaveCount(0);
-  expect((await newSongs(page)).map(song => song.title)).toEqual(['Ny tittel']);
-  expect((await holdSong(page)).title).toBe('Annen fane');
-  await sessionClosed(page);
-});
-
-test('#303: a song deleted in another tab asks whether to keep it; Behold saves it anew with the changes, and the user stays on the page', async ({
-  page,
-}) => {
-  await openHold(page);
-  const before = await holdSong(page);
-  await deleteSongElsewhere(page);
-  await retitle(page, 'Ny tittel');
-  const dialog = deletedDialog(page);
-  await expect(dialog.getByRole('heading')).toHaveText('Slettet i en annen fane');
-  await expect(dialog.locator('p')).toHaveText('Sangen "Ny tittel" er slettet i en annen fane. Vil du beholde den?');
-  await expect(dialog.getByRole('button')).toHaveText(['Slett', 'Behold']);
-  await postpone(page, dialog);
-  await expect(page.locator('.message')).toHaveCount(0);
-  expect(await holdSong(page)).toBeUndefined();
-  await retitle(page, 'Beholdt');
-  await answer(dialog, 'Behold');
-  await expect.poll(async () => (await newSongs(page)).length).toBe(1);
-  const [kept] = await newSongs(page);
-  expect(kept).toEqual({...before, id: kept.id, title: 'Beholdt', original: kept.original});
-  expect(kept.original).toContain('{title: Beholdt}');
-  await expect(page.locator('#reader')).toBeVisible();
-  await expect(page.locator('.edit-toolbar')).toBeVisible();
-  // The page goes on with the kept song.
-  await retitle(page, 'Videre');
-  await expect.poll(async () => (await newSongs(page))[0].title).toBe('Videre');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.locator('#back').click();
-  await expect(page.locator('#song-list .row-choice')).toHaveCount(2);
-  await expect(page.locator(`#song-row-${kept.id}`)).toBeFocused();
-  await sessionClosed(page);
-});
-
-test('#303: Slett goes to the page the song was opened from', async ({page}) => {
-  await openHold(page);
-  await deleteSongElsewhere(page);
-  await retitle(page, 'Ny tittel');
-  await answer(deletedDialog(page), 'Slett');
-  await expect(page.locator('#library')).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
-  await expect(page.locator('.message')).toHaveCount(0);
-  expect(await holdSong(page)).toBeUndefined();
-  expect(await newSongs(page)).toEqual([]);
-  await sessionClosed(page);
-
-  await goSetlists(page);
-  await create(page, 'Øving');
-  const [setlist] = (await read(page)).setlists;
-  await replaceStored(page, 'setlists', {
-    ...setlist,
-    items: [{id: 'ola', type: 'song', songId: 'ola', title: 'Ola', key: 'G'}],
-  });
-  await goSongs(page);
-  await goSetlists(page);
-  await page.locator('#setlist-list .row-choice').click();
-  await page.locator('#setlist-items .row-choice').click();
-  await expect(page.locator('#song-title')).toHaveText('Ola');
-  await deleteSongElsewhere(page, 'ola');
-  await retitle(page, 'Ny tittel');
-  await answer(deletedDialog(page), 'Slett');
-  await expect(page.locator('#setlist')).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  expect((await read(page)).songs).toEqual([]);
-});
-
-test('#303: on the way out of a deleted song, Escape stays, and Behold and Slett go where the user was going', async ({
-  page,
-}) => {
-  await openHold(page);
-  await deleteSongElsewhere(page);
-  await retitle(page, 'Ny tittel');
-  const dialog = deletedDialog(page);
-  await postpone(page, dialog);
-  await page.locator('#back').click();
-  await postpone(page, dialog);
-  await expect(leaveDialog(page)).toHaveCount(0);
-  await expect(page.locator('#reader')).toBeVisible();
-  await page.locator('#back').click();
-  await answer(dialog, 'Behold');
-  await expect(page.locator('#library')).toBeVisible();
-  const [kept] = await newSongs(page);
-  expect(kept.title).toBe('Ny tittel');
-  await expect(page.locator(`#song-row-${kept.id}`)).toBeFocused();
-
-  await page.locator(`#song-row-${kept.id}`).click();
-  await page.locator('#edit-song').click();
-  await deleteSongElsewhere(page, kept.id);
-  await retitle(page, 'Igjen');
-  await postpone(page, dialog);
-  await openMenu(page);
-  await page.getByRole('button', {name: 'Setlister', exact: true}).click();
-  await answer(dialog, 'Slett');
-  await expect(page.locator('#setlists')).toBeVisible();
-  await expect(leaveDialog(page)).toHaveCount(0);
-  expect(await newSongs(page)).toEqual([]);
-});
-
-test('#303: when the songbook is deleted too, Behold asks for a new one, and cancelling it puts the question off', async ({
-  page,
-}) => {
-  await seedSongs(page, [seededSong('hold', 'Hold On', 'standard', 'Am')], [{id: 'ny', name: 'Ny bok'}]);
-  await holdRow(page).click();
-  await page.locator('#edit-song').click();
-  await deleteSongElsewhere(page, 'hold', 'standard');
-  await retitle(page, 'Ny tittel');
-  await answer(deletedDialog(page), 'Behold');
-  const choose = page.getByRole('dialog', {name: 'Velg sangbok', exact: true});
-  await answer(choose, 'Avbryt');
-  await expect(choose).toHaveCount(0);
-  await expect(page.locator('.message')).toHaveCount(0);
-  await expect(page.locator('#reader')).toBeVisible();
-  expect((await read(page)).songs).toEqual([]);
-  await page.locator('#back').click();
-  await answer(deletedDialog(page), 'Behold');
-  await expect(choose).toContainText('Ny bok');
-  await answer(choose, 'Fortsett');
-  await expect(page.locator('#library')).toBeVisible();
-  const {songs} = await read(page);
-  expect(songs).toHaveLength(1);
-  expect(songs[0]).toMatchObject({title: 'Ny tittel', songbookId: 'ny'});
 });

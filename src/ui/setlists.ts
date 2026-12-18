@@ -13,6 +13,7 @@ import {setlistPage} from './setlist-page.ts';
 import {listReturn, returnToList, restoreUpdateView, type UpdateView} from './update-view.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
 import type {Messages} from './messages.ts';
+import {publicationErrors} from './publication-errors.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {PublicationChoice, PublicationResult, PublicationView} from '../sync/model.ts';
 import {publicationError} from '../sync/publication.ts';
@@ -86,11 +87,11 @@ export function startSetlists(
   /** Det radene i oversikten sist ble tegnet med. */
   let drawn = '';
   let writing: Promise<void> | undefined, nameEditor: ReturnType<typeof nameDialog> | undefined;
-  /**
-   * #185: valgene i Publiser og Avpubliser som mislyktes, etter setlistens ID, med feilmeldingen. Feilen
-   * forsvinner når valget er fullført, også når Synkroniser fullfører det, eller setlisten er slettet.
-   */
-  const unfinished = new Map<string, {published: boolean; message: ReturnType<Messages['begin']>}>();
+  /** #185: feilene fra Publiser og Avpubliser, én per setliste. */
+  const publicationFailures = publicationErrors(messages, {
+    publication: () => options.publication(),
+    setlists: () => options.setlists(),
+  });
   let publishing = false,
     opening = false;
   const filter = songbookFilter('setlist-songbook-filter', 'setlists', options.books, options.selected, options.select);
@@ -156,7 +157,7 @@ export function startSetlists(
     window.scrollTo(0, 0);
   }
   function draw() {
-    void settle();
+    void publicationFailures.settle();
     filter.render();
     const all = options.setlists(),
       error = options.readError();
@@ -258,37 +259,15 @@ export function startSetlists(
   async function publish(item: Setlist, published: boolean) {
     if (publishing) return;
     publishing = true;
-    unfinished.delete(item.id);
-    const message = messages.begin(`publish:${item.id}`);
-    let failure: string | undefined;
-    try {
-      failure = (await options.publish([{id: item.id, published, field: 'setlists'}])).message;
-    } catch (cause) {
-      failure = publicationError(cause, 'setlists');
-    }
-    if (failure && !(await fulfilled(item.id, published))) {
-      message.error(failure);
-      unfinished.set(item.id, {published, message});
-    }
+    await publicationFailures.publish(item.id, published, async () => {
+      try {
+        return (await options.publish([{id: item.id, published, field: 'setlists'}])).message;
+      } catch (cause) {
+        return publicationError(cause, 'setlists');
+      }
+    });
     publishing = false;
     draw();
-  }
-  /** Setlisten har publiseringsstatusen valget gjaldt, eller finnes ikke lenger. */
-  async function fulfilled(id: string, published: boolean) {
-    const view = await options.publication().catch(() => undefined),
-      all = options.setlists();
-    return (
-      Boolean(all && !all.some(item => item.id === id)) ||
-      view?.setlists.find(setlist => setlist.id === id)?.published === published
-    );
-  }
-  /** Fjerner feilene om valg som er fullført. */
-  async function settle() {
-    for (const [id, waiting] of [...unfinished]) {
-      if (!(await fulfilled(id, waiting.published)) || unfinished.get(id) !== waiting) continue;
-      unfinished.delete(id);
-      waiting.message.end();
-    }
   }
   /** Biblioteket har lest setlistene på nytt, eller en er lagret: oversikten og åpen setliste viser dem. */
   function shown() {

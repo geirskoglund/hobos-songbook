@@ -6,7 +6,8 @@ import {createSongEditor} from './song-editor.ts';
 import {renderSongView, type SongView} from './song-view.ts';
 import {createTempoPlayer} from './tempo-player.ts';
 import {confirmLeave} from './leave-dialog.ts';
-import {ChoicePostponed, createDraftSaver, retried, type DraftKind} from './draft-saver.ts';
+import {createDraftSaver, retried} from './draft-saver.ts';
+import {songKind} from './song-draft.ts';
 import {askConflict} from './dialog.ts';
 import {attachAnnotationGeometry} from './annotations.ts';
 import {attachSongSpacing} from './song-spacing.ts';
@@ -19,8 +20,7 @@ import {parseChordPro} from '../domain/chordpro.ts';
 import {createEditSession, type EditSession} from '../domain/edit-session.ts';
 import {newSong} from '../domain/original.ts';
 import {shownTempo} from '../domain/song-details.ts';
-import {copyPersonal, importedSong} from '../domain/song.ts';
-import {MissingSongbookError} from '../domain/songbook.ts';
+import {importedSong} from '../domain/song.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {songStorage} from '../storage/songs.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
@@ -62,114 +62,18 @@ export function startSongPage(
     creating = false,
     leaving = false,
     switchingMode = false;
-  /**
-   * Hva neste lagring gjør (#303): lagrer endringen, henter sangen fra den andre fanen i stedet for utkastet,
-   * eller lagrer utkastet som en ny sang, ved Opprett ny fil eller Behold.
-   */
-  let next: 'change' | 'fetch' | 'copy' | 'keep' = 'change';
-  /** Denne fanen (#303): sangen fra den andre fanen, som utkastet lagres over. */
-  let against: Song | undefined;
   const personalState = () => session!.personal;
   const dirty = () => Boolean(session?.dirty() || editor?.dirty() || originalModal?.dirty());
-  /** Sangen som filtype for den felles lagringen av utkastet (#180 5). */
-  const kind: DraftKind<EditSession, ReturnType<EditSession['snapshot']>, 'songs'> = {
-    field: 'songs',
-    holder: 'song',
-    message: {messages, name: 'sangen', restart: () => void restart('song')},
-    unsaved: 'Fullfør Råtekst eller den åpne kontrollen, og kontroller lokal lagring før oppdatering.',
-    async write(draft, snapshot) {
-      if (next === 'fetch') return fetchStored(draft, snapshot.song.id);
-      if (next !== 'change') return keep(draft, snapshot, next);
-      await storage.saveDraft(snapshot.song, against ?? draft.baselineSong, draft.pendingChange());
-      against = undefined;
-      return {file: snapshot.song, personal: snapshot.personal};
-    },
-    async replaced(draft, stored, leaving) {
-      next = 'change';
-      against = undefined;
-      const {id, title} = draft.song;
-      if (stored) {
-        const choice = await askConflict<'here' | 'there' | 'copy'>(
-          'Endret i en annen fane',
-          `Sangen "${title}" er endret både her og i en annen fane. Hvilken versjon skal gjelde?`,
-          [
-            {id: 'here', label: 'Denne fanen', value: 'here'},
-            {id: 'there', label: 'Den andre fanen', value: 'there', primary: true},
-            {id: 'copy', label: 'Opprett ny fil', value: 'copy'},
-          ],
-        );
-        if (!choice) throw new ChoicePostponed();
-        if (choice === 'here') against = stored;
-        else next = choice === 'there' ? 'fetch' : 'copy';
-        return;
-      }
-      const choice = await askConflict<'delete' | 'keep'>(
-        'Slettet i en annen fane',
-        `Sangen "${title}" er slettet i en annen fane. Vil du beholde den?`,
-        [
-          {id: 'delete', label: 'Slett', value: 'delete'},
-          {id: 'keep', label: 'Behold', value: 'keep', primary: true},
-        ],
-      );
-      if (!choice) throw new ChoicePostponed();
-      if (choice === 'keep') next = 'keep';
-      else {
-        // Endringene forkastes.
-        draft.markSaved(draft.snapshot());
-        library.deleted('songs', id);
-        if (!leaving()) deleted();
-      }
-    },
-    created: {
-      book: (draft, snapshot) => (draft.baselineSong ? null : snapshot.song.songbookId),
-      assign: (draft, id) => draft.assignNewSongbook(id),
-    },
-  };
-  /** Den andre fanen (#303): sangen derfra vises, og utkastet forkastes. */
-  async function fetchStored(draft: EditSession, id: string) {
-    const stored = await storage.storedSong(id);
-    next = 'change';
-    draft.reload(stored.song, stored.personal);
-    redraw();
-    return {file: stored.song, personal: stored.personal, saved: draft.snapshot()};
-  }
-  /**
-   * Opprett ny fil og Behold (#303): utkastet lagres som en ny sang med det personlige laget, og brukeren
-   * fortsetter i den. Er sangboken slettet, åpnes bokvalget som for en ny sang, og Avbryt der utsetter valget.
-   */
-  async function keep(draft: EditSession, snapshot: ReturnType<EditSession['snapshot']>, how: 'copy' | 'keep') {
-    const old = snapshot.song.id,
-      id = crypto.randomUUID();
-    // Den nye sangen er en egen sang, som ved Opprett ny fil ved synkkonflikt. En importert sang med ny ID
-    // ville synken ellers ikke lagre i Dropbox.
-    const song: Song = {...snapshot.song, id, origin: {...snapshot.song.origin, kind: 'local'}};
-    const personal = copyPersonal(snapshot.personal, id);
-    let saved: Song | null;
-    try {
-      saved = await storage.keepSong(song, personal, song.songbookId);
-    } catch (error) {
-      if (!(error instanceof MissingSongbookError)) throw error;
-      saved = await library.saveInBook(
-        song.songbookId,
-        () => (originalModal?.isOpen() ? byId('original-text') : editMenu),
-        book => storage.keepSong(song, personal, book),
-      );
-    }
-    next = 'change';
-    if (!saved) throw new ChoicePostponed();
-    draft.moveTo(saved);
-    active = draft.song;
-    if (how === 'keep') {
-      library.deleted('songs', old);
-      // Tilbake går til raden sangen har nå.
-      if (listView?.focusId === `song-row-${old}`) listView.focusId = `song-row-${id}`;
-      if (listView?.anchor?.itemId === old) listView.anchor.itemId = id;
-    }
-    // Kan synkpausen ikke lagres, kan brukeren arbeide videre uten melding (#300).
-    void files.replaced(kind.holder, id).catch(() => {});
-    redraw();
-    return {file: saved, personal, saved: {song: saved, personal}};
-  }
+  const {kind, reset: resetNext} = songKind(storage, library, files, {
+    messages,
+    restart: () => void restart('song'),
+    ask: askConflict,
+    opener: () => (originalModal?.isOpen() ? byId('original-text') : editMenu),
+    redraw: () => redraw(),
+    moved: draft => (active = draft.song),
+    listView: () => listView,
+    deleted,
+  });
   const saver = createDraftSaver(kind, library, () => files, {
     draft: () => (active ? session : undefined),
     dirty,
@@ -287,8 +191,7 @@ export function startSongPage(
     try {
       if (session && !(await saver.leave())) return;
       const song = newSong(songbookId);
-      next = 'change';
-      against = undefined;
+      resetNext();
       session = createEditSession(song, {songId: song.id, chorus: {}, version: 3}, null);
       editing = {from: 'library'};
       await openSong(song, undefined, true);
@@ -348,8 +251,7 @@ export function startSongPage(
     if (!session || session.song.id !== song.id) {
       editor?.dispose();
       editor = undefined;
-      next = 'change';
-      against = undefined;
+      resetNext();
       session = createEditSession(song, personal);
       chartReleasedState = Boolean(resume?.chartReleased);
     }
@@ -438,8 +340,7 @@ export function startSongPage(
     article.replaceChildren();
     session = undefined;
     active = null;
-    next = 'change';
-    against = undefined;
+    resetNext();
     saver.reset();
     await files.close('song');
   }
