@@ -11,7 +11,11 @@ export interface ShareLinkParts {
   /** Lytter etter at brukeren bytter side, og gir funksjonen som slutter å lytte. */
   onPageChange: (listener: () => void) => () => void;
   shareBook: (id: string) => Promise<string | undefined>;
-  copy: (url: string) => Promise<void>;
+  /**
+   * Kalles idet brukeren velger handlingen, så telefonen godtar at utklippstavlen brukes. Lenken kommer når
+   * Dropbox har den, eller avvises når ingenting skal kopieres (#297).
+   */
+  copy: (link: Promise<string>) => Promise<void>;
   /** Lenken kunne ikke kopieres, så brukeren får den i et felt og kopierer den selv. */
   copyByHand: (id: string, url: string) => void;
 }
@@ -41,13 +45,21 @@ export function shareLink({messages, account: currentAccount, online, here, onPa
     });
     const stillHere = () => currentAccount() === account && !left;
     message.status('Henter delingslenke fra Dropbox…');
+    let deliver!: (url: string) => void, withhold!: () => void;
+    const link = new Promise<string>((resolve, reject) => {
+      deliver = resolve;
+      withhold = () => reject(new Error('Ingen delingslenke å kopiere.'));
+    });
+    const copied = parts.copy(link);
+    copied.catch(() => {});
     try {
       const url = await parts.shareBook(id);
       stopListening();
       if (!stillHere()) return message.cancel();
       if (!url) return message.end();
+      deliver(url);
       try {
-        await parts.copy(url);
+        await copied;
         message.info('Delingslenken er kopiert.');
       } catch {
         message.end();
@@ -65,6 +77,7 @@ export function shareLink({messages, account: currentAccount, online, here, onPa
               : 'Uten nett. Delingslenken krever forbindelse til Dropbox.',
         );
     } finally {
+      withhold();
       stopListening();
       sharing = false;
     }

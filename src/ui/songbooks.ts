@@ -13,7 +13,7 @@ import {choiceControl, contextMenu, floatingAction, listRow, songCount} from './
 import {nameDialog} from './name-dialog.ts';
 import {currentPage} from './layout.ts';
 import type {Messages} from './messages.ts';
-import {copyText} from './clipboard.ts';
+import {copyWhenReady} from './clipboard.ts';
 import {shareLink} from './share-link.ts';
 import {songbookDownload} from '../domain/download.ts';
 import {downloadFile} from './download.ts';
@@ -131,7 +131,7 @@ export function startSongbooks(
       return () => document.removeEventListener('app-layout', listener);
     },
     shareBook: options.shareBook,
-    copy: url => copyText(url, document.getElementById('songbooks')!),
+    copy: link => copyWhenReady(link, document.getElementById('songbooks')!),
     copyByHand(id, url) {
       const box = dialogFrame('Delingslenke', 'name-dialog');
       const heading = controlHeading('Kopier delingslenken', 'status-delt');

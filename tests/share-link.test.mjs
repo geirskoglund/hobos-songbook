@@ -23,6 +23,7 @@ function songbooks() {
   const shown = [],
     copied = [],
     byHand = [],
+    clipboard = {asked: 0, withheld: 0},
     listeners = new Set(),
     answers = [];
   const state = {page: 'songbooks', online: true, account: 'konto', copyFails: false};
@@ -60,7 +61,12 @@ function songbooks() {
     },
     shareBook: () =>
       new Promise((resolve, reject) => answers.push(answer => (answer instanceof Error ? reject : resolve)(answer))),
-    async copy(url) {
+    async copy(link) {
+      clipboard.asked++;
+      const url = await link.catch(error => {
+        clipboard.withheld++;
+        throw error;
+      });
       if (state.copyFails) throw new Error('Utklippstavlen er utilgjengelig.');
       copied.push(url);
     },
@@ -71,6 +77,7 @@ function songbooks() {
     shown,
     copied,
     byHand,
+    clipboard,
     texts: () => shown.map(box => box.text),
     choose: (authorized = true) => share.copy('standard', authorized),
     busy: () => share.busy(),
@@ -221,4 +228,42 @@ test('only one link is fetched at a time, and none without a network or outside 
   void page.choose();
   await run();
   assert.equal(page.asked(), 0);
+});
+
+// #297: telefonen godtar bare at utklippstavlen bes om idet brukeren trykker, ikke når lenken kommer fra Dropbox.
+test('the clipboard is asked for the moment the user chooses, and gets the link when Dropbox has it', async () => {
+  const page = songbooks();
+  const done = page.choose();
+  assert.equal(page.clipboard.asked, 1);
+  assert.deepEqual(page.copied, []);
+  await page.answer(link);
+  await done;
+  assert.deepEqual(page.copied, [link]);
+  assert.deepEqual(page.texts(), ['Delingslenken er kopiert.']);
+});
+
+for (const [what, answer] of [
+  ['no link', undefined],
+  ['an error', new Error('409')],
+])
+  test(`the clipboard gets nothing when Dropbox gives ${what}`, async () => {
+    const page = songbooks();
+    const done = page.choose();
+    await page.answer(answer);
+    await done;
+    await run();
+    assert.equal(page.clipboard.withheld, 1);
+    assert.deepEqual(page.copied, []);
+    assert.deepEqual(page.byHand, []);
+  });
+
+test('the clipboard gets nothing when the user leaves Sangbøker before the link is ready', async () => {
+  const page = songbooks();
+  const done = page.choose();
+  await page.go('library');
+  await page.answer(link);
+  await done;
+  await run();
+  assert.equal(page.clipboard.withheld, 1);
+  assert.deepEqual(page.copied, []);
 });
