@@ -19,7 +19,8 @@ function fake({lag = 0, dead = false, mute = false, latency = 0} = {}) {
     changes = [];
   let silenced = 0,
     cut = 0;
-  const audio = () => (dead ? 1000 : Math.max(1000, now - lag));
+  let frozen;
+  const audio = () => frozen ?? (dead ? 1000 : Math.max(1000, now - lag));
   const later = (run, ms) => {
     const id = next++;
     timers.set(id, {at: now + ms, run});
@@ -59,13 +60,17 @@ function fake({lag = 0, dead = false, mute = false, latency = 0} = {}) {
     const id = later(run, ms);
     return () => timers.delete(id);
   };
-  const metronome = createMetronome({sound, changed: playing => changes.push(playing), wait});
+  const metronome = createMetronome({sound, changed: playing => changes.push(playing), wait, clock: () => now});
   return {
     metronome,
     clicks,
     changes,
     silenced: () => silenced,
     cut: () => cut,
+    /** Forsinkelsen ut til høyttaleren endres mens klikkene spilles. */
+    setLatency: ms => (latency = ms),
+    /** Lydkildens tid stanser her. */
+    freeze: () => (frozen = audio()),
     advance(ms) {
       const end = now + ms;
       for (;;) {
@@ -316,4 +321,38 @@ test('#307: when the sound stands still, the pulse ends with the playback', () =
   t.advance(60000);
   assert.equal(t.metronome.playing(), false);
   assert.equal(t.metronome.pulse(), undefined);
+});
+
+test('#307: the first beat lights up once, also when the delay to the speaker is known only after it', () => {
+  for (const latency of [40, 250]) {
+    const t = fake();
+    t.metronome.start('a', 120);
+    t.advance(20);
+    let before = t.metronome.pulse();
+    assert.ok(before > 0.9);
+    t.setLatency(latency);
+    // Mykt ned til hvile, uten å lyse opp igjen før andre slag høres.
+    for (let ms = 20; ms < 10 + 500 + latency - 10; ms += 10) {
+      const strength = t.metronome.pulse();
+      assert.ok(strength <= before, `${ms} ms: ${strength} etter ${before}`);
+      before = strength;
+      t.advance(10);
+    }
+    assert.equal(before, 0);
+    t.advance(10);
+    near(t.metronome.pulse(), 1, 'andre slag');
+  }
+});
+
+test('#307: when the sound stops in the middle of a beat, the beat still fades out', () => {
+  const t = fake({mute: true});
+  t.metronome.start('a', 60);
+  t.advance(10 + 2000 + 100);
+  assert.ok(t.metronome.pulse() > 0.9);
+  t.freeze();
+  t.advance(250);
+  near(t.metronome.pulse(), 0.5, 'halvveis');
+  t.advance(351);
+  assert.equal(t.metronome.pulse(), 0);
+  assert.equal(t.metronome.playing(), true);
 });
