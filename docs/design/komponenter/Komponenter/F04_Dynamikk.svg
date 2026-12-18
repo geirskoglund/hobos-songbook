@@ -2,13 +2,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="620" height="310" viewBox="0 0 620 310" role="img">
   <rect x="0" y="0" width="620" height="310" fill="#272421"/>
   <text x="20" y="28" fill="#C7BAA9" font-size="14" font-weight="600" font-family="Inter,Arial,sans-serif">VISNING</text>
-  <rect x="45" y="54" width="10" height="45.2" fill="#9B8573"/>
+  <path fill="#75645A" transform="translate(45 54)" d="M0 0h5.3v1.3H0zM0 2h5.2v1.3H0zM0 4h5.4v1.3H0zM0 6h5.8v1.3H0zM0 8h5.4v1.3H0zM0 10h5.0v1.3H0zM0 12h5.7v1.3H0zM0 14h5.2v1.3H0zM0 16h4.8v1.3H0zM0 18h5.8v1.3H0zM0 20h5.8v1.3H0zM0 22h8.2v1.3H0zM0 24h5.4v1.3H0zM0 26h8.2v1.3H0zM0 28h7.3v1.3H0zM0 30h6.6v1.3H0zM0 32h7.6v1.3H0zM0 34h6.0v1.3H0zM0 36h8.4v1.3H0zM0 38h6.4v1.3H0zM0 40h8.4v1.3H0zM0 42h6.9v1.3H0zM0 44h7.5v1.3H0z"/>
   <text x="92" y="81" fill="#F4EDE3" font-size="17" font-weight="400" font-family="Gentium Book Plus,Georgia,serif">Linje én</text>
-  <rect x="45" y="99" width="18" height="45.2" fill="#9B8573"/>
+  <path fill="#A2705C" transform="translate(45 54)" d="M0 46h22.5v1.3H0zM0 48h22.5v1.3H0zM0 50h19.4v1.3H0zM0 52h11.3v1.3H0zM0 54h12.4v1.3H0zM0 56h19.2v1.3H0zM0 58h13.4v1.3H0zM0 60h11.7v1.3H0zM0 62h15.7v1.3H0zM0 64h15.9v1.3H0zM0 66h13.3v1.3H0zM0 68h16.1v1.3H0zM0 70h12.2v1.3H0zM0 72h13.7v1.3H0zM0 74h12.1v1.3H0zM0 76h13.4v1.3H0zM0 78h17.7v1.3H0zM0 80h12.2v1.3H0zM0 82h15.0v1.3H0zM0 84h17.2v1.3H0zM0 86h17.0v1.3H0zM0 88h13.3v1.3H0z"/>
   <text x="92" y="126" fill="#F4EDE3" font-size="17" font-weight="400" font-family="Gentium Book Plus,Georgia,serif">Linje to</text>
-  <rect x="45" y="144" width="25" height="45.2" fill="#9B8573"/>
+  <path fill="#B8775F" transform="translate(45 54)" d="M0 90h28.0v1.3H0zM0 92h28.0v1.3H0zM0 94h14.6v1.3H0zM0 96h15.8v1.3H0zM0 98h15.2v1.3H0zM0 100h20.8v1.3H0zM0 102h15.6v1.3H0zM0 104h17.0v1.3H0zM0 106h20.7v1.3H0zM0 108h14.2v1.3H0zM0 110h15.1v1.3H0zM0 112h16.3v1.3H0zM0 114h14.6v1.3H0zM0 116h16.9v1.3H0zM0 118h15.4v1.3H0zM0 120h17.0v1.3H0zM0 122h16.1v1.3H0zM0 124h14.3v1.3H0zM0 126h21.6v1.3H0zM0 128h18.3v1.3H0zM0 130h15.2v1.3H0zM0 132h17.2v1.3H0zM0 134h16.5v1.3H0z"/>
   <text x="92" y="171" fill="#F4EDE3" font-size="17" font-weight="400" font-family="Gentium Book Plus,Georgia,serif">Linje tre</text>
-  <rect x="45" y="189" width="15" height="45.2" fill="#9B8573"/>
+  <path fill="#8C6C5C" transform="translate(45 54)" d="M0 136h8.8v1.3H0zM0 138h10.0v1.3H0zM0 140h12.8v1.3H0zM0 142h10.7v1.3H0zM0 144h8.6v1.3H0zM0 146h8.9v1.3H0zM0 148h10.5v1.3H0zM0 150h13.2v1.3H0zM0 152h11.3v1.3H0zM0 154h9.4v1.3H0zM0 156h9.1v1.3H0zM0 158h10.1v1.3H0zM0 160h9.1v1.3H0zM0 162h10.3v1.3H0zM0 164h11.8v1.3H0zM0 166h12.1v1.3H0zM0 168h11.0v1.3H0zM0 170h11.9v1.3H0zM0 172h11.1v1.3H0zM0 174h10.8v1.3H0zM0 176h13.4v1.3H0zM0 178h13.3v1.3H0z"/>
   <text x="92" y="216" fill="#F4EDE3" font-size="17" font-weight="400" font-family="Gentium Book Plus,Georgia,serif">Linje fire</text>
   <text x="322" y="28" fill="#C7BAA9" font-size="14" font-weight="600" font-family="Inter,Arial,sans-serif">REDIGERING</text>
   <rect x="345" y="62" width="37" height="39" fill="#403831" stroke="#8F7B69" stroke-width="1" rx="6"/>
