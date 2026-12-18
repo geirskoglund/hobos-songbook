@@ -13,8 +13,6 @@ const pulseFade = 700,
 /** Lydkilden: tiden den planlegger klikk etter, i millisekunder. */
 export interface ClickSound {
   now(): number;
-  /** Tiden for det som høres akkurat nå: `now` minus forsinkelsen ut til høyttaleren. */
-  heard(): number;
   /** Planlegger ett klikk ved tiden `at`; `ended` kalles når klikket er spilt ferdig. */
   play(at: number, ended?: () => void): void;
   /** Klikk som ikke er spilt ennå, høres ikke. */
@@ -100,9 +98,8 @@ export function createMetronome(options: {
       if (!beats) return undefined;
       const gap = 60000 / beats.bpm,
         fade = Math.min(pulseFade, gap * pulseShare),
-        time = sound.heard() - beats.first,
+        time = sound.now() - beats.first,
         beat = Math.min(Math.floor(time / gap), metronomeClicks - 1);
-      // Et slag lyser bare opp én gang, selv om tiden går bakover når forsinkelsen ut til høyttaleren blir kjent.
       if (beat > beats.shown) {
         beats.shown = beat;
         beats.lit = clock() - (time - beat * gap);

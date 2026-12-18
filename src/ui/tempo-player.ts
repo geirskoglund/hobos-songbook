@@ -32,7 +32,6 @@ function webAudioSound(): ClickSound & {release(): void} {
   }
   return {
     now: () => ready().currentTime * 1000,
-    heard: () => (context ? (context.currentTime - (context.outputLatency || 0)) * 1000 : 0),
     play(at, ended) {
       const audio = ready(),
         source = audio.createBufferSource();

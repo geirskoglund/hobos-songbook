@@ -8,10 +8,9 @@ const clickLength = 30;
 /**
  * Falsk klokke og falsk lydkilde. Lydkildens tid står stille de første `lag` ms, som når lyden kommer
  * sent i gang. Et klikk er hørt når det er spilt ferdig; stilnes det mens det spilles, er det kuttet.
- * Lyden høres `latency` ms etter lydkildens tid, som i en trådløs høyttaler.
  * Med `dead` står lydkildens tid stille for godt, og med `mute` blir klikkene aldri spilt ferdig.
  */
-function fake({lag = 0, dead = false, mute = false, latency = 0} = {}) {
+function fake({lag = 0, dead = false, mute = false} = {}) {
   let now = 1000,
     next = 1;
   const timers = new Map(),
@@ -28,7 +27,6 @@ function fake({lag = 0, dead = false, mute = false, latency = 0} = {}) {
   };
   const sound = {
     now: audio,
-    heard: () => audio() - latency,
     play(at, ended) {
       const click = {at, done: false};
       if (dead || mute) {
@@ -67,8 +65,6 @@ function fake({lag = 0, dead = false, mute = false, latency = 0} = {}) {
     changes,
     silenced: () => silenced,
     cut: () => cut,
-    /** Forsinkelsen ut til høyttaleren endres mens klikkene spilles. */
-    setLatency: ms => (latency = ms),
     /** Lydkildens tid stanser her. */
     freeze: () => (frozen = audio()),
     advance(ms) {
@@ -270,15 +266,13 @@ test('#307: above 240 BPM there is no pulse, but the clicks are as before', () =
   assert.equal(t.heard().length, 16);
 });
 
-test('#307: the pulse comes when the click is heard, also when the sound starts late or is heard late', () => {
-  for (const options of [{lag: 400}, {latency: 400}]) {
-    const t = fake(options);
-    t.metronome.start('a', 60);
-    t.advance(405);
-    assert.equal(t.metronome.pulse(), 0);
-    t.advance(5);
-    near(t.metronome.pulse(), 1, 'første slag');
-  }
+test('#307: the pulse comes with the click, also when the sound starts late', () => {
+  const t = fake({lag: 400});
+  t.metronome.start('a', 60);
+  t.advance(405);
+  assert.equal(t.metronome.pulse(), 0);
+  t.advance(5);
+  near(t.metronome.pulse(), 1, 'første slag');
 });
 
 test('#307: stop removes the pulse at once, also while the last beat fades', () => {
@@ -321,27 +315,6 @@ test('#307: when the sound stands still, the pulse ends with the playback', () =
   t.advance(60000);
   assert.equal(t.metronome.playing(), false);
   assert.equal(t.metronome.pulse(), undefined);
-});
-
-test('#307: the first beat lights up once, also when the delay to the speaker is known only after it', () => {
-  for (const latency of [40, 250]) {
-    const t = fake();
-    t.metronome.start('a', 120);
-    t.advance(20);
-    let before = t.metronome.pulse();
-    assert.ok(before > 0.9);
-    t.setLatency(latency);
-    // Mykt ned til hvile, uten å lyse opp igjen før andre slag høres.
-    for (let ms = 20; ms < 10 + 500 + latency - 10; ms += 10) {
-      const strength = t.metronome.pulse();
-      assert.ok(strength <= before, `${ms} ms: ${strength} etter ${before}`);
-      before = strength;
-      t.advance(10);
-    }
-    assert.equal(before, 0);
-    t.advance(10);
-    near(t.metronome.pulse(), 1, 'andre slag');
-  }
 });
 
 test('#307: when the sound stops in the middle of a beat, the beat still fades out', () => {
