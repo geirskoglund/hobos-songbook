@@ -30,6 +30,7 @@ import {
 import {rowHandle} from './row-drag.ts';
 import {noteDialog} from './setlist-note-dialog.ts';
 import type {OpenFiles} from './open-files.ts';
+import {confirmLeave} from './leave-dialog.ts';
 import {ChoicePostponed, createDraftSaver, type DraftKind} from './draft-saver.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {Messages} from './messages.ts';
@@ -230,6 +231,7 @@ export function setlistPage(
   const saver = createDraftSaver(kind, library, options.files, {
     draft: () => draft,
     dirty: () => Boolean(draft?.dirty()),
+    confirmLeave,
   });
 
   function setEditing(next: boolean) {

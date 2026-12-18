@@ -5,7 +5,8 @@ import {openRawEditor} from './original-editor.ts';
 import {createSongEditor} from './song-editor.ts';
 import {renderSongView, type SongView} from './song-view.ts';
 import {createTempoPlayer} from './tempo-player.ts';
-import {ChoicePostponed, createDraftSaver, failureCause, retryPauses, type DraftKind} from './draft-saver.ts';
+import {confirmLeave} from './leave-dialog.ts';
+import {ChoicePostponed, createDraftSaver, retried, type DraftKind} from './draft-saver.ts';
 import {askConflict} from './dialog.ts';
 import {attachAnnotationGeometry} from './annotations.ts';
 import {attachSongSpacing} from './song-spacing.ts';
@@ -175,6 +176,7 @@ export function startSongPage(
     holding: () => Boolean(editor?.dirty()),
     rawOpen: () => Boolean(originalModal?.isOpen()),
     saved: () => editor?.markSaved(),
+    confirmLeave,
   });
   const {flush} = saver;
   const editMenu = actionButton(
@@ -318,30 +320,23 @@ export function startSongPage(
   async function prepare(song: Song, draft?: SongPersonal): Promise<SongPersonal | undefined> {
     const turn = ++opening,
       page = currentPage(),
-      pauses = [...retryPauses],
       message = messages.begin('open:song');
-    for (;;) {
-      let personal: SongPersonal | undefined, pause: number | undefined;
-      try {
+    const personal = await retried<SongPersonal>(
+      async () => {
         // Mens en annen fane sperrer, svarer ikke synkpausen.
-        if (!storage.blocked()) {
-          if (active?.id !== song.id) await files.open('song', song.id, sessionEdited || Boolean(editing));
-          personal = draft ?? (await storage.personal(song.id)) ?? {songId: song.id, chorus: {}, version: 3};
-        }
-      } catch (error) {
-        if (failureCause(error) === 'other') pause = pauses.shift();
-      }
-      if (!personal && pause !== undefined) await new Promise(resolve => setTimeout(resolve, pause));
-      if (turn !== opening) return;
-      const left = page !== currentPage();
-      if (personal && !left) return personal;
-      if (!left && pause !== undefined) continue;
-      listView = undefined;
-      // Feilen venter ikke på økten: sperrer en annen fane, svarer den ikke.
-      void files.close('song').catch(() => {});
-      if (!left) message.error('Kunne ikke åpne sangen.', {label: 'Restart appen', run: () => void restart()});
-      return;
-    }
+        if (storage.blocked()) return;
+        if (active?.id !== song.id) await files.open('song', song.id, sessionEdited || Boolean(editing));
+        return draft ?? (await storage.personal(song.id)) ?? {songId: song.id, chorus: {}, version: 3};
+      },
+      () => turn !== opening || page !== currentPage(),
+    );
+    if (turn !== opening) return;
+    const left = page !== currentPage();
+    if (personal && !left) return personal;
+    listView = undefined;
+    // Feilen venter ikke på økten: sperrer en annen fane, svarer den ikke.
+    void files.close('song').catch(() => {});
+    if (!left) message.error('Kunne ikke åpne sangen.', {label: 'Restart appen', run: () => void restart()});
   }
   async function openSong(song: Song, resume?: UpdateView, draft = false) {
     let personal = draft ? session?.personal : undefined;

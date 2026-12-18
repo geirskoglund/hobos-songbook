@@ -2,7 +2,8 @@ import {test, expect} from './fixtures.mjs';
 import {goSongs, openMenu} from './song-helpers.mjs';
 
 // #293: meldingsboksen prøves alene, over den ekte appen og med den ekte CSS-en. Klokken står stille, så hver
-// test bestemmer selv hvor lang tid som går. Animasjonene følger ikke klokken.
+// test bestemmer selv hvor lang tid som går. Animasjonene følger ikke klokken. Reglene for når meldinger vises
+// og forsvinner, prøves i tests/messages.test.mjs.
 const url = '/hobos-songbook/test/';
 const start = new Date('2026-01-01T12:00:00Z');
 const boxes = page => page.locator('.message');
@@ -280,179 +281,6 @@ test('a full stack stops below the header and scrolls, with the newest messages 
   await expect(boxes(page)).toHaveCount(19);
 });
 
-test('a status is shown after half a second, follows the work and gives way to the result in the same box', async ({
-  page,
-}) => {
-  await open(page);
-  await begin(page, 'import');
-  await tell(page, 'import', 'status', 'Importerer 1 av 51…');
-  await page.clock.runFor(499);
-  await expect(boxes(page)).toHaveCount(0);
-  await tell(page, 'import', 'status', 'Importerer 2 av 51…');
-  await page.clock.runFor(1);
-  await expect(boxes(page)).toHaveText(['Importerer 2 av 51…']);
-  // Statusen forsvinner av seg selv og har ikke kryss. Resultatet har det.
-  await expect(close(boxes(page))).toHaveCount(0);
-  await boxes(page).evaluate(node => (node.dataset.same = 'yes'));
-  await page.clock.runFor(1500);
-  await tell(page, 'import', 'status', 'Importerer 3 av 51…');
-  await expect(boxes(page)).toHaveText(['Importerer 3 av 51…']);
-
-  // Statusen har stått i 1,5 sekund. Resultatet venter til den har stått i to.
-  await tell(page, 'import', 'info', 'Ferdig.');
-  await page.clock.runFor(499);
-  await expect(boxes(page)).toHaveText(['Importerer 3 av 51…']);
-  await page.clock.runFor(1);
-  await expect(boxes(page)).toHaveText(['Ferdig.']);
-  await expect(boxes(page)).toHaveAttribute('data-same', 'yes');
-  await expect(close(boxes(page))).toBeVisible();
-  await page.clock.runFor(600_000);
-  await expect(boxes(page)).toHaveText(['Ferdig.']);
-});
-
-test('the half second counts from when the work began', async ({page}) => {
-  await open(page);
-  await begin(page, 'import');
-  await page.clock.runFor(2000);
-  await tell(page, 'import', 'status', 'Importerer 1 av 2…');
-  await expect(boxes(page)).toHaveText(['Importerer 1 av 2…']);
-});
-
-test('work that ends within half a second shows no status, and its result comes at once', async ({page}) => {
-  await open(page);
-  for (const [topic, kind] of [
-    ['stille', undefined],
-    ['lenke', 'info'],
-    ['flytt', 'error'],
-  ]) {
-    await begin(page, topic);
-    await tell(page, topic, 'status', `Status for ${topic}…`);
-    await page.clock.runFor(400);
-    if (kind) await tell(page, topic, kind, `Resultat for ${topic}.`);
-    else await end(page, topic);
-    await expect(boxes(page).filter({hasText: `for ${topic}`})).toHaveText(kind ? [`Resultat for ${topic}.`] : []);
-  }
-  await page.clock.runFor(10_000);
-  await expect(boxes(page)).toHaveCount(2);
-  await expect(box(page, 'Status')).toHaveCount(0);
-});
-
-test('a message that goes by itself stands for two seconds, but an error takes its place at once', async ({page}) => {
-  await open(page);
-  for (const topic of ['sang', 'lenke']) {
-    await begin(page, topic);
-    await tell(page, topic, 'status', `Status for ${topic}…`);
-  }
-  await page.clock.runFor(500);
-  await expect(boxes(page)).toHaveCount(2);
-  await end(page, 'sang');
-  await tell(page, 'lenke', 'error', 'Feil for lenke.');
-  await expect(box(page, 'for lenke')).toHaveText(['Feil for lenke.']);
-  await page.clock.runFor(1999);
-  await expect(box(page, 'for sang')).toHaveCount(1);
-  await page.clock.runFor(1);
-  await expect(box(page, 'for sang')).toHaveCount(0);
-
-  // En feil som er løst, følger samme regel. Den har alt stått i to sekunder.
-  await end(page, 'lenke');
-  await expect(boxes(page)).toHaveCount(0);
-  await say(page, 'info', 'Uten nett.');
-  await page.clock.runFor(1000);
-  await end(page, 'Uten nett.');
-  await page.clock.runFor(999);
-  await expect(boxes(page)).toHaveCount(1);
-  await page.clock.runFor(1);
-  await expect(boxes(page)).toHaveCount(0);
-});
-
-test('a new attempt removes the error, also when it succeeds without a message', async ({page}) => {
-  await open(page);
-  await begin(page, 'flytt');
-  await tell(page, 'flytt', 'error', 'Kunne ikke flytte sangen.');
-  await say(page, 'error', 'En annen sak.');
-  await begin(page, 'flytt');
-  await expect(boxes(page)).toHaveText(['En annen sak.']);
-  await end(page, 'flytt');
-  await expect(boxes(page)).toHaveText(['En annen sak.']);
-});
-
-test('a new attempt replaces the old message in the same box, and the old attempt is silent', async ({page}) => {
-  await open(page, {reducedMotion: 'no-preference'});
-  await begin(page, 'lenke', 'old');
-  await tell(page, 'old', 'info', 'Delingslenken er kopiert.');
-  await boxes(page).evaluate(node => (node.dataset.same = 'yes'));
-  await begin(page, 'lenke', 'new');
-  await tell(page, 'new', 'status', 'Henter delingslenke fra Dropbox…');
-  await page.clock.runFor(500);
-  await expect(boxes(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
-  await expect(close(boxes(page))).toHaveCount(0);
-  await tell(page, 'old', 'error', 'For sent.');
-  await end(page, 'old');
-  await tell(page, 'new', 'error', 'Uten nett.');
-  await expect(boxes(page)).toHaveText(['Uten nett.']);
-
-  // Et forsøk som mislykkes med en gang, bruker boksen som var på vei ut.
-  await page.evaluate(() => window.messages.begin('lenke').error('Uten nett ennå.'));
-  await expect(boxes(page)).toHaveText(['Uten nett ennå.']);
-  await expect(boxes(page)).toHaveAttribute('data-same', 'yes');
-  await expect(boxes(page)).toHaveCSS('opacity', '1');
-  await close(boxes(page)).click();
-  await expect(boxes(page)).toHaveCount(0);
-});
-
-test('a cancelled attempt ends its own status, but leaves an earlier result it had not replaced', async ({page}) => {
-  await open(page);
-  const cancel = name => page.evaluate(name => window.tries[name].cancel(), name);
-  await begin(page, 'lenke', 'old');
-  await tell(page, 'old', 'info', 'Delingslenken er kopiert.');
-  await begin(page, 'lenke', 'early');
-  await tell(page, 'early', 'status', 'Henter delingslenke fra Dropbox…');
-  await page.clock.runFor(499);
-  await cancel('early');
-  await page.clock.runFor(5000);
-  await expect(boxes(page)).toHaveText(['Delingslenken er kopiert.']);
-
-  await begin(page, 'lenke', 'late');
-  await tell(page, 'late', 'status', 'Henter delingslenke fra Dropbox…');
-  await page.clock.runFor(500);
-  await cancel('late');
-  await page.clock.runFor(1999);
-  await expect(boxes(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
-  await page.clock.runFor(1);
-  await expect(boxes(page)).toHaveCount(0);
-});
-
-test('a message about a page the user leaves goes at once, also while it stands its two seconds', async ({page}) => {
-  await open(page);
-  const close = name => page.evaluate(name => window.tries[name].close(), name);
-  await say(page, 'info', 'Ny.');
-  await close('Ny.');
-  await expect(boxes(page)).toHaveCount(0);
-  await say(page, 'info', 'På vei bort.');
-  await end(page, 'På vei bort.');
-  await expect(box(page, 'På vei bort.')).toBeVisible();
-  await close('På vei bort.');
-  await expect(boxes(page)).toHaveCount(0);
-  // Et gammelt forsøk lukker ikke meldingen fra et nytt.
-  await begin(page, 'sak', 'første');
-  await begin(page, 'sak', 'andre');
-  await tell(page, 'andre', 'info', 'Fra det nye.');
-  await close('første');
-  await expect(boxes(page)).toHaveText(['Fra det nye.']);
-});
-
-test('a status left by the old attempt stands its two seconds while the new one works', async ({page}) => {
-  await open(page);
-  await begin(page, 'lenke', 'old');
-  await tell(page, 'old', 'status', 'Gammel status…');
-  await page.clock.runFor(500);
-  await begin(page, 'lenke', 'new');
-  await page.clock.runFor(1999);
-  await expect(boxes(page)).toHaveText(['Gammel status…']);
-  await page.clock.runFor(1);
-  await expect(boxes(page)).toHaveCount(0);
-});
-
 test('a message that comes while a dialog is open lies under it and follows the usual rules', async ({page}) => {
   await open(page, {width: 320, height: 300});
   await begin(page, 'sang');
@@ -468,6 +296,9 @@ test('a message that comes while a dialog is open lies under it and follows the 
   await say(page, 'info', 'Delingslenken er kopiert.');
   await page.clock.runFor(500);
   await expect(boxes(page)).toHaveCount(2);
+  // Statusen forsvinner av seg selv og har ikke kryss. Resultatet har det.
+  await expect(close(box(page, 'Leser og lagrer'))).toHaveCount(0);
+  await expect(close(box(page, 'Delingslenken'))).toHaveCount(1);
   const b = await box(page, 'Delingslenken').boundingBox();
   expect(
     await page.evaluate(

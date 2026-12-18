@@ -1,5 +1,4 @@
 import {byId} from './dom.ts';
-import {confirmLeave} from './leave-dialog.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {OpenFiles} from './open-files.ts';
 import type {SongPersonal} from '../core/song.ts';
@@ -27,11 +26,33 @@ export const retryPauses = [200, 300, 500];
  * Hva brukeren kan gjøre når lagringen eller åpningen mislykkes: frigjøre plass, lukke den andre fanen,
  * eller ingen av delene. De to første hjelper det ikke å prøve på nytt for før brukeren har vært ute av appen.
  */
-export function failureCause(error: unknown): 'full' | 'blocked' | 'other' {
+function failureCause(error: unknown): 'full' | 'blocked' | 'other' {
   if (error instanceof SyncFailure && error.info.action === 'close-tabs') return 'blocked';
   return error instanceof Error && error.cause instanceof DOMException && error.cause.name === 'QuotaExceededError'
     ? 'full'
     : 'other';
+}
+
+/**
+ * Prøver `attempt` på nytt etter pausene i `retryPauses` når den mislykkes av en ukjent årsak, som åpningen av
+ * en sang (#300). Svarer `attempt` ingenting, eller er enheten full eller sperret av en annen fane, prøves den
+ * ikke igjen. Prøver ikke igjen når `stop` svarer ja etter et forsøk. Gir svaret, eller ingenting når det
+ * ikke kom.
+ */
+export async function retried<T>(attempt: () => Promise<T | undefined>, stop: () => boolean) {
+  const pauses = [...retryPauses];
+  for (;;) {
+    let pause: number | undefined;
+    try {
+      const result = await attempt();
+      if (result !== undefined) return result;
+    } catch (error) {
+      if (failureCause(error) === 'other') pause = pauses.shift();
+    }
+    if (pause === undefined) return;
+    await new Promise(resolve => setTimeout(resolve, pause));
+    if (stop()) return;
+  }
 }
 
 /** Feilen fra lagringen i meldingsboksen, og det appen trenger for å prøve på nytt selv (#299). */
@@ -97,6 +118,8 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     /** Råtekst er åpen: utkastet lagres bare når Råtekst lagrer. */
     rawOpen?: () => boolean;
     saved?: () => void;
+    /** Spør hva som skal skje med ulagrede endringer når brukeren går ut (leave-dialog.ts). */
+    confirmLeave: () => Promise<'save' | 'discard' | 'cancel'>;
   },
 ) {
   const rawOpen = () => Boolean(options.rawOpen?.());
@@ -263,7 +286,7 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
         await finish(true);
         if (!options.dirty()) return true;
         if (postponed) return false;
-        const choice = await confirmLeave();
+        const choice = await options.confirmLeave();
         // Det brukeren forkaster, lagrer ikke appen selv senere.
         if (choice === 'discard') waiting = false;
         if (choice !== 'cancel') return choice === 'discard' || (await flush());
