@@ -4,6 +4,7 @@ import {syncEngine} from '../src/sync/engine.ts';
 import {publicationError, publicationView} from '../src/sync/publication.ts';
 import {DeferredSync, PublicationInProgress, RetrySync, SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {fixture} from './sync-fixture.mjs';
+import {rememberDeleted, restoreDeleted} from '../src/storage/journal.ts';
 
 // #185: setlister publiseres og avpubliseres fra radmenyen i Setlister, gjennom samme publisering som sangene.
 const engine = f => syncEngine(f.storage, f.files, 'account', {valid: () => true, changed() {}});
@@ -125,6 +126,37 @@ test('#185: messages about a setlist do not mention songs or the Publisering pag
     assert.equal(publicationError(failure, 'setlists'), 'Publisering feilet. Prøv senere.', failure.message);
     assert.notEqual(publicationError(failure), 'Publisering feilet. Prøv senere.', failure.message);
   }
+});
+
+// #302: Behold legger en setliste som ble slettet i en annen fane, tilbake der den lå (etter brukertest).
+test('#302: a published setlist deleted in another tab and kept with Behold stays published, with the change, and gets no deletion mark', async () => {
+  const f = fixture();
+  f.change(d => d.setlists.push(setlist()));
+  await f.run();
+  const published = await engine(f).executePublication([choice()]);
+  assert.deepEqual(published.completed, ['setlist:sl'], published.message);
+  const fileId = f.data.state.manifest.setlists.sl.fileId;
+  // The other tab deletes it while it is open here, so the sync waits.
+  const kept = f.data.setlists.find(item => item.id === 'sl');
+  f.change(d => {
+    d.setlists = d.setlists.filter(item => item.id !== 'sl');
+    rememberDeleted(d.journal, 'setlists', 'sl');
+  });
+  // Behold stores it anew under its ID, with the change.
+  f.change(d => {
+    d.setlists.push({...kept, items: kept.items.slice(1)});
+    restoreDeleted(d.journal, 'setlists', 'sl');
+  });
+  await f.run();
+  assert.equal(f.data.state.manifest.deletedSetlists?.sl, undefined);
+  assert.equal(f.data.state.manifest.setlists.sl.fileId, fileId);
+  const file = physical(f, fileId);
+  assert.equal(file.path, '/Songbooks/Standard/Shared/Øving.setlist');
+  assert.deepEqual(
+    JSON.parse(file.text).items.map(item => item.id),
+    ['i2', 'i3', 'i4'],
+  );
+  assert.deepEqual(shown(publicationView(await f.storage.snapshot())), [{id: 'sl', published: true}]);
 });
 
 // #132 (#128 F14): når en sangbok slettes, følger publiserte setlister sangene til målbokens Private.

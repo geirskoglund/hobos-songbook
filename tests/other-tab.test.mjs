@@ -7,6 +7,8 @@ import {songKind} from '../src/ui/song-draft.ts';
 import {createEditSession} from '../src/domain/edit-session.ts';
 import {MissingSongbookError} from '../src/domain/songbook.ts';
 import {ReplacedFile} from '../src/storage/songs.ts';
+import {rememberDeleted, restoreDeleted} from '../src/storage/journal.ts';
+import {emptyJournal} from '../src/core/sync-model.ts';
 
 // #302, #303: en åpen setliste eller sang som er endret eller slettet i en annen fane, med falsk lagring, falske
 // dialogsvar og en klokke som står stille. Dialogen selv, og flyten på siden, prøves i
@@ -103,7 +105,6 @@ const oving = {id: 'øving', name: 'Øving', createdAt: 1, songbookId: 'standard
 function openSetlist() {
   const stored = new Map([[oving.id, oving]]),
     bookIds = new Set(['standard', 'ny']),
-    kept = [],
     deleted = [],
     fail = [];
   const you = user(),
@@ -137,7 +138,6 @@ function openSetlist() {
     restart() {},
     ask: you.ask,
     opener: () => 'Rediger',
-    kept: id => kept.push(id),
     deleted: leaving => deleted.push(leaving),
   });
   // Biblioteket gir siden den lagrede setlisten tilbake, som oversikten gjør.
@@ -151,7 +151,6 @@ function openSetlist() {
     ...you,
     saver,
     stored,
-    kept,
     deleted,
     fail,
     shown: box.shown,
@@ -286,11 +285,8 @@ test('#302: a setlist deleted in another tab asks whether to keep it; Behold sav
   assert.deepEqual(page.shown(), []);
   page.answers.push('keep');
   assert.equal(await page.change(list => [...list, item('pause')]), true);
-  // Den beholdte setlisten har en ny ID, så den er en ny, privat fil for synken.
-  const [kept] = page.stored.values();
-  assert.notEqual(kept.id, 'øving');
-  assert.deepEqual(kept, {...oving, id: kept.id, items: [item('hold'), item('pause')]});
-  assert.deepEqual(page.kept, [kept.id]);
+  // Den beholdte setlisten har samme ID som før, så det som viser til den, finner den fortsatt (etter brukertest).
+  assert.deepEqual([...page.stored.values()], [{...oving, items: [item('hold'), item('pause')]}]);
   assert.deepEqual(page.deleted, []);
   // Siden fortsetter med den beholdte setlisten.
   assert.equal(await page.change(), true);
@@ -342,8 +338,10 @@ test('#302: when the songbook is deleted too, Behold asks for a new one, and can
   page.books.push('ny');
   assert.equal(await page.saver.leave(), true);
   assert.equal(page.asked.length, 4);
-  const [kept] = page.stored.values();
-  assert.equal(kept.songbookId, 'ny');
+  assert.deepEqual(
+    [...page.stored.values()].map(({id, songbookId}) => ({id, songbookId})),
+    [{id: 'øving', songbookId: 'ny'}],
+  );
   assert.deepEqual(page.left, []);
 });
 
@@ -358,8 +356,19 @@ test('#302: Behold that cannot be saved at once is saved by the app itself, with
   await run(2000);
   assert.equal(page.asked.length, 1);
   assert.deepEqual(page.ids(), [['hold']]);
-  assert.equal(page.kept.length, 1);
+  assert.deepEqual([...page.stored.keys()], ['øving']);
   assert.deepEqual(page.shown(), []);
+});
+
+test('#302, #303: a file kept with Behold is taken out of the deletion journal, so the sync does not delete it again', () => {
+  const journal = emptyJournal();
+  rememberDeleted(journal, 'setlists', 'øving');
+  rememberDeleted(journal, 'setlists', 'annen');
+  rememberDeleted(journal, 'songs', 'hold');
+  restoreDeleted(journal, 'setlists', 'øving');
+  restoreDeleted(journal, 'songs', 'hold');
+  restoreDeleted(journal, 'songs', 'aldri-slettet');
+  assert.deepEqual(journal.deleted, {setlists: ['annen'], songs: []});
 });
 
 const hold = {
@@ -402,6 +411,7 @@ function openSong({song = hold, personal = {songId: 'hold', chorus: {}, version:
     },
     async keepSong(next, layer, book) {
       if (!books.has(book)) throw new MissingSongbookError();
+      if (songs.has(next.id)) throw new Error('Finnes.');
       const saved = {...next, songbookId: book};
       songs.set(saved.id, saved);
       personals.set(saved.id, layer);
@@ -424,7 +434,6 @@ function openSong({song = hold, personal = {songId: 'hold', chorus: {}, version:
       opener: () => 'Rediger',
       redraw: () => events.push('redraw'),
       moved: draft => events.push(`moved:${draft.song.id}`),
-      listView: () => listView,
       deleted: () => events.push('deleted'),
     },
   );
@@ -572,27 +581,27 @@ test('#303: a song deleted in another tab asks whether to keep it; Behold saves 
   assert.equal(page.songs.size, 0);
   page.answers.push('keep');
   assert.equal(await page.retitle('Beholdt'), true);
-  const [kept] = page.others();
-  assert.deepEqual(kept, {...retitled(hold, 'Beholdt'), id: kept.id});
-  assert.deepEqual(page.removed, ['hold']);
-  assert.deepEqual(page.events, [`moved:${kept.id}`, 'redraw']);
-  // Tilbake går til raden sangen har nå.
-  assert.deepEqual(page.listView, {page: 'library', focusId: `song-row-${kept.id}`, anchor: {itemId: kept.id}});
+  // Sangen har samme ID som før, så setlister som har den, finner den fortsatt (etter brukertest).
+  assert.deepEqual([...page.songs.values()], [retitled(hold, 'Beholdt')]);
+  assert.deepEqual(page.removed, []);
+  assert.deepEqual(page.replaced, []);
+  assert.deepEqual(page.events, ['moved:hold', 'redraw']);
+  // Tilbake går til raden sangen ble åpnet fra.
+  assert.deepEqual(page.listView, {page: 'library', focusId: 'song-row-hold', anchor: {itemId: 'hold'}});
   assert.equal(await page.retitle('Videre'), true);
-  assert.equal(page.songs.get(kept.id).title, 'Videre');
+  assert.equal(page.songs.get('hold').title, 'Videre');
   assert.equal(page.asked.length, 2);
 });
 
-test('#303: an imported song deleted in another tab and kept with Behold is a private own song', async () => {
+test('#303: an imported song deleted in another tab and kept with Behold is put back as it was, with the personal adaptations', async () => {
   const imported = {...hold, origin: {kind: 'external', filename: 'Hold On.cho', importedAt: 'nå'}};
   const page = openSong({song: imported});
   page.deleteElsewhere();
   page.answers.push('keep');
   page.session.update(personal => ({...personal, capo: 1}));
   assert.equal(await page.saver.flush(), true);
-  const [kept] = page.others();
-  assert.deepEqual(kept, {...imported, id: kept.id, origin: {...imported.origin, kind: 'local'}});
-  assert.equal(page.personals.get(kept.id).capo, 1);
+  assert.deepEqual([...page.songs.values()], [imported]);
+  assert.equal(page.personals.get('hold').capo, 1);
 });
 
 test('#303: Slett discards the change and goes to the page the song was opened from', async () => {
@@ -617,12 +626,12 @@ test('#303: on the way out of a deleted song, a question put off stays, and Beho
     assert.equal(await page.saver.leave(), true);
     assert.deepEqual(page.left, []);
     assert.deepEqual(
-      page.others().map(song => song.title),
-      choice === 'keep' ? ['Ny tittel'] : [],
+      [...page.songs.values()].map(song => [song.id, song.title]),
+      choice === 'keep' ? [['hold', 'Ny tittel']] : [],
     );
     // Slett på vei ut: brukeren går dit den var på vei, ikke dit sangen ble åpnet fra.
     assert.equal(page.events.includes('deleted'), false);
-    if (choice === 'keep') assert.equal(page.listView.focusId, `song-row-${page.others()[0].id}`);
+    assert.equal(page.listView.focusId, 'song-row-hold');
   }
 });
 
@@ -640,7 +649,8 @@ test('#303: when the songbook is deleted too, Behold asks for a new one, and can
   page.answers.push('keep');
   page.books.push('ny');
   assert.equal(await page.saver.leave(), true);
-  const [kept] = page.others();
-  assert.equal(kept.title, 'Ny tittel');
-  assert.equal(kept.songbookId, 'ny');
+  assert.deepEqual(
+    [...page.songs.values()].map(({id, title, songbookId}) => ({id, title, songbookId})),
+    [{id: 'hold', title: 'Ny tittel', songbookId: 'ny'}],
+  );
 });

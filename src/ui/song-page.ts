@@ -71,7 +71,6 @@ export function startSongPage(
     opener: () => (originalModal?.isOpen() ? byId('original-text') : editMenu),
     redraw: () => redraw(),
     moved: draft => (active = draft.song),
-    listView: () => listView,
     deleted,
   });
   const saver = createDraftSaver(kind, library, () => files, {

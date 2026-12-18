@@ -14,7 +14,7 @@ export function setlistDraft(saved: Setlist) {
     baseline = saved;
   /**
    * Hva neste lagring gjør: lagrer endringen, henter versjonen fra den andre fanen i stedet for utkastet,
-   * eller lagrer en slettet setliste på nytt (#302).
+   * eller lagrer en slettet setliste på nytt under samme ID (#302).
    */
   let next: 'change' | 'fetch' | 'keep' = 'change';
   return {
@@ -55,9 +55,8 @@ export function setlistDraft(saved: Setlist) {
     fetch() {
       next = 'fetch';
     },
-    /** Behold: den slettede setlisten lagres som en ny, med en ny ID. */
+    /** Behold: den slettede setlisten lagres på nytt, med samme ID som før. */
     keep() {
-      draft = {...draft, id: crypto.randomUUID()};
       next = 'keep';
     },
     /** Slett: endringene forkastes. */
@@ -89,15 +88,14 @@ export function setlistKind(
     ask: AskConflict;
     /** Kontrollen bokvalget åpnes fra når sangboken er slettet. */
     opener: () => HTMLElement;
-    /** #302: brukeren beholdt setlisten som ble slettet i en annen fane; den har fått ID-en `id`. */
-    kept: (id: string) => void;
     /** #302: brukeren lar setlisten være slettet. `leaving`: og er alt på vei ut av den. */
     deleted: (leaving: boolean) => void;
   },
 ): DraftKind<SetlistDraft, Setlist, 'setlists'> {
   /**
-   * Behold (#302): setlisten lagres på nytt i sangboken sin. Er sangboken også slettet, åpnes bokvalget som
-   * for en ny sang, og Avbryt der utsetter valget.
+   * Behold (#302): setlisten lagres på nytt i sangboken sin, med samme ID, så det som viser til den, finner den
+   * fortsatt, og var den publisert, er den det fortsatt. Er sangboken også slettet, åpnes bokvalget som for en
+   * ny sang, og Avbryt der utsetter valget.
    */
   async function keep(draft: SetlistDraft, setlist: Setlist) {
     let saved: Setlist | null;
@@ -111,7 +109,6 @@ export function setlistKind(
       draft.ask();
       throw new ChoicePostponed();
     }
-    options.kept(saved.id);
     return saved;
   }
   return {

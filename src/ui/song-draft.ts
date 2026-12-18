@@ -8,7 +8,6 @@ import type {Messages} from './messages.ts';
 import type {OpenFiles} from './open-files.ts';
 import type {AskConflict} from './setlist-draft.ts';
 import type {SongLibrary} from './song-library.ts';
-import type {UpdateView} from './update-view.ts';
 
 /**
  * Sangen som filtype for den felles lagringen av utkastet (#180 5), med spørsmålet når den er endret eller
@@ -29,15 +28,13 @@ export function songKind(
     redraw: () => void;
     /** Utkastet er lagret som en ny sang, og brukeren fortsetter i den. */
     moved: (draft: EditSession) => void;
-    /** Raden sangen ble åpnet fra; Tilbake går dit. */
-    listView: () => UpdateView | undefined;
     /** #303: brukeren lar sangen være slettet i en annen fane, og går dit sangen ble åpnet fra. */
     deleted: () => void;
   },
 ) {
   /**
    * Hva neste lagring gjør (#303): lagrer endringen, henter sangen fra den andre fanen i stedet for utkastet,
-   * eller lagrer utkastet som en ny sang, ved Opprett ny fil eller Behold.
+   * lagrer utkastet som en ny sang ved Opprett ny fil, eller lagrer den slettede sangen på nytt ved Behold.
    */
   let next: 'change' | 'fetch' | 'copy' | 'keep' = 'change';
   /** Denne fanen (#303): sangen fra den andre fanen, som utkastet lagres over. */
@@ -51,15 +48,17 @@ export function songKind(
     return {file: stored.song, personal: stored.personal, saved: draft.snapshot()};
   }
   /**
-   * Opprett ny fil og Behold (#303): utkastet lagres som en ny sang med det personlige laget, og brukeren
-   * fortsetter i den. Er sangboken slettet, åpnes bokvalget som for en ny sang, og Avbryt der utsetter valget.
+   * Opprett ny fil (#303): utkastet lagres som en ny sang med det personlige laget, og brukeren fortsetter i
+   * den. Behold: sangen som ble slettet, lagres på nytt med samme ID, så setlister som har den, finner den
+   * fortsatt, og var den publisert, er den det fortsatt. Er sangboken slettet, åpnes bokvalget som for en ny
+   * sang, og Avbryt der utsetter valget.
    */
   async function keep(draft: EditSession, snapshot: ReturnType<EditSession['snapshot']>, how: 'copy' | 'keep') {
-    const old = snapshot.song.id,
-      id = crypto.randomUUID();
+    const id = how === 'copy' ? crypto.randomUUID() : snapshot.song.id;
     // Den nye sangen er en egen sang, som ved Opprett ny fil ved synkkonflikt. En importert sang med ny ID
     // ville synken ellers ikke lagre i Dropbox.
-    const song: Song = {...snapshot.song, id, origin: {...snapshot.song.origin, kind: 'local'}};
+    const song: Song =
+      how === 'copy' ? {...snapshot.song, id, origin: {...snapshot.song.origin, kind: 'local'}} : snapshot.song;
     const personal = copyPersonal(snapshot.personal, id);
     let saved: Song | null;
     try {
@@ -72,15 +71,8 @@ export function songKind(
     if (!saved) throw new ChoicePostponed();
     draft.moveTo(saved);
     options.moved(draft);
-    if (how === 'keep') {
-      library.deleted('songs', old);
-      // Tilbake går til raden sangen har nå.
-      const listView = options.listView();
-      if (listView?.focusId === `song-row-${old}`) listView.focusId = `song-row-${id}`;
-      if (listView?.anchor?.itemId === old) listView.anchor.itemId = id;
-    }
     // Kan synkpausen ikke lagres, kan brukeren arbeide videre uten melding (#300).
-    void files.replaced(kind.holder, id).catch(() => {});
+    if (how === 'copy') void files.replaced(kind.holder, id).catch(() => {});
     options.redraw();
     return {file: saved, personal, saved: {song: saved, personal}};
   }

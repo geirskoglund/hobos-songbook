@@ -55,8 +55,6 @@ export function setlistPage(
     /** #299: feilen når setlisten ikke kan lagres, og omlastingen den tilbyr. */
     messages: Messages;
     restart: () => void;
-    /** #302: brukeren beholdt setlisten som ble slettet i en annen fane; den har fått ID-en `id`. */
-    kept: (id: string) => void;
     /** #302: brukeren lar setlisten være slettet. `leaving`: og er alt på vei ut av den. */
     deleted: (leaving: boolean) => void;
   },
@@ -100,7 +98,6 @@ export function setlistPage(
     restart: options.restart,
     ask: askConflict,
     opener: () => mode,
-    kept: options.kept,
     deleted: options.deleted,
   });
   const saver = createDraftSaver(kind, library, options.files, {

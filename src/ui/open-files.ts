@@ -111,7 +111,7 @@ export function openFiles(cloud: Pick<ReturnType<typeof syncController>, 'begin'
       edited = true;
       return cloud.begin(shown()!, true);
     },
-    /** Den åpne filen er lagret på nytt med en ny ID og er fortsatt åpen (#302). */
+    /** Den åpne filen er lagret som en ny fil med en ny ID og er fortsatt åpen (#303: Opprett ny fil). */
     replaced(holder: string, id: string) {
       if (!open.has(holder)) return Promise.resolve();
       open.set(holder, id);

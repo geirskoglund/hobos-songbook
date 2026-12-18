@@ -106,19 +106,6 @@ export function startSetlists(
     files: options.files,
     messages,
     restart: options.restart,
-    kept(id) {
-      const old = selected!;
-      selected = id;
-      // Tilbake går til raden setlisten har nå.
-      if (returnView?.focusId === `setlist-${old}`) returnView.focusId = `setlist-${id}`;
-      if (returnView?.anchor?.itemId === old) returnView.anchor.itemId = id;
-      options.deleted(old);
-      // Kan synkpausen ikke lagres, kan brukeren arbeide videre uten melding (#299).
-      void options
-        .files()
-        .replaced('setlist', id)
-        .catch(() => {});
-    },
     deleted(leaving) {
       const view = returnView;
       options.deleted(selected!);

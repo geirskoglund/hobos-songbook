@@ -9,7 +9,7 @@ import {
   type Setlist,
   type SetlistItem,
 } from '../domain/setlist.ts';
-import {rememberDeleted, trackLocal} from './journal.ts';
+import {rememberDeleted, restoreDeleted, trackLocal} from './journal.ts';
 import {copySong, importedSong} from '../domain/song.ts';
 import {readOnlyImport} from '../domain/edit-session.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
@@ -354,7 +354,8 @@ export function songStorage(namespace: string) {
   /**
    * Den ene lagringen av en fil på enheten, for sanger og setlister (#180 5): opprette, endre, gi nytt
    * navn, slette og oppdatere sist kjent tittel og toneart. Alt skrives i én transaksjon som føres i
-   * journalen og varsler synken (`trackLocal`); en sletting føres i slettejournalen (#179). Filtypen
+   * journalen og varsler synken (`trackLocal`); en sletting føres i slettejournalen (#179), og et element som
+   * lagres på nytt under samme ID, tas ut av den (#302, #303). Filtypen
    * skiller bare i lagene som hører til elementet (F1 c). `id` er elementet som skrives; uten `id`
    * gjelder `next` hvert element i lageret. Svarer elementene som ble lagret.
    */
@@ -403,6 +404,7 @@ export function songStorage(namespace: string) {
             };
             const targets: (T | undefined)[] = id === null ? context.all : [current!.result as T | undefined];
             let removed = false;
+            const added: string[] = [];
             for (const target of targets) {
               const next = write.next(target, context);
               if (next === null) {
@@ -412,13 +414,20 @@ export function songStorage(namespace: string) {
               } else if (next) {
                 // A new item is added, so an item stored meanwhile is never overwritten.
                 if (target) store.put(next);
-                else store.add(next);
+                else {
+                  store.add(next);
+                  added.push(next.id);
+                }
                 saved.push(next);
               }
             }
             for (const [layer, value] of puts) tx.objectStore(layer).put(value);
+            // Et element lagret på nytt under en slettet ID, som ved Behold (#302, #303), er ikke lenger slettet.
             if (removed || saved.length || puts.length)
-              trackLocal(tx, removed ? journal => rememberDeleted(journal, field, id!) : undefined);
+              trackLocal(tx, journal => {
+                if (removed) rememberDeleted(journal, field, id!);
+                for (const item of added) restoreDeleted(journal, field, item);
+              });
           } catch {
             try {
               tx.abort();
@@ -513,8 +522,8 @@ export function songStorage(namespace: string) {
     return readSetlist(stored);
   }
   /**
-   * Lagrer en setliste som ble slettet mens den var åpen, på nytt i sangboken `songbookId` (#302). Den har
-   * fått en ny ID, så slettingen og publiseringen av den gamle ikke gjelder den.
+   * Lagrer en setliste som ble slettet mens den var åpen, på nytt i sangboken `songbookId` (#302), med samme
+   * ID. Da er den ikke lenger slettet, og synken sletter den ikke igjen.
    */
   async function keepSetlist(setlist: Setlist, songbookId: string): Promise<Setlist> {
     if (blocked) throw blockedStorage();
@@ -850,9 +859,9 @@ export function songStorage(namespace: string) {
       return {song, personal: (await readPersonal(id)) ?? {songId: id, chorus: {}, version: 3}};
     },
     /**
-     * Lagrer en åpen sang som en ny sang med det personlige laget, i sangboken `songbookId` (#303): ved
-     * Opprett ny fil, og ved Behold når sangen ble slettet mens den var åpen. Den har en ny ID, så slettingen
-     * og publiseringen av den gamle ikke gjelder den.
+     * Lagrer en åpen sang med det personlige laget i sangboken `songbookId` (#303): som en ny sang med ny ID
+     * ved Opprett ny fil, og på nytt med samme ID ved Behold når sangen ble slettet mens den var åpen. Da er
+     * den ikke lenger slettet, og synken sletter den ikke igjen.
      */
     async keepSong(song: Song, personal: SongPersonal, songbookId: string): Promise<Song> {
       if (blocked) throw blockedStorage();

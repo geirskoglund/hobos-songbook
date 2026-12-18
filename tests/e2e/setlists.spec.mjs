@@ -3196,6 +3196,9 @@ async function deleteElsewhere(page, {book} = {}) {
   if (book) await book(other);
   await other.close();
 }
+/** The setlists in the deletion journal, which the sync deletes in Dropbox. */
+const deletedHere = async page =>
+  (await read(page)).sync?.find(record => record.id === 'private-local-v1')?.deleted?.setlists ?? [];
 /** The other tab has ended its session; the setlist open here still has its own. */
 const sessionHeldOnlyBy = page =>
   expect
@@ -3258,12 +3261,15 @@ test('#302: a setlist deleted in another tab asks whether to keep it; Behold sav
   await expect(page.locator('.message')).toHaveCount(0);
   await expect(openRows(page)).toHaveText(['Hold On']);
   expect((await read(page)).setlists).toEqual([]);
+  expect(await deletedHere(page)).toEqual([before.id]);
   await addPause(page);
   await answer(dialog, 'Behold');
   await expect.poll(async () => (await read(page)).setlists.length).toBe(1);
   expect(await storedItems(page)).toEqual(['hold', 'pause']);
+  // It has the same ID as before, and is no longer deleted for the sync.
   const [kept] = (await read(page)).setlists;
-  expect(kept).toEqual({...before, id: kept.id, items: kept.items});
+  expect(kept).toEqual({...before, items: kept.items});
+  expect(await deletedHere(page)).toEqual([]);
   await expect(page.locator('#setlist')).toBeVisible();
   await expect(page.locator('#setlist-mode')).toHaveAccessibleName('Visning');
   // The page goes on with the kept setlist.

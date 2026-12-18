@@ -29,3 +29,12 @@ export function rememberDeleted(journal: LocalJournal, field: 'songs' | 'setlist
   const ids = ((journal.deleted ??= {})[field] ??= []);
   if (!ids.includes(id)) ids.push(id);
 }
+
+/**
+ * En sang eller setliste som er lagret på nytt under sin ID etter slettingen, med Behold når den ble slettet
+ * i en annen fane (#302, #303), er ikke lenger slettet: synken skal ikke slette den igjen.
+ */
+export function restoreDeleted(journal: LocalJournal, field: 'songs' | 'setlists', id: string) {
+  const ids = journal.deleted?.[field];
+  if (ids?.includes(id)) ids.splice(ids.indexOf(id), 1);
+}
