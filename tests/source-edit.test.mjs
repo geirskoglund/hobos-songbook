@@ -51,6 +51,14 @@ test('chorus boundaries are whole source lines; resizing/removing keeps words an
   assert.equal(resized.original, 'Før\r\n{soc}\r\nEn\r\n{eoc}\r\nTo\r\nEtter\r\n');
   assert.equal(setChorus(song('En'), 0, 0).original, '{soc}\nEn\n{eoc}\n');
 });
+test('#301: a chorus without an end that blocks a new chorus asks for Råtekst; a real overlap keeps its text', () => {
+  const open = song('Før\n{soc}\nKor\nEtter\nSist\n');
+  assert.throws(() => setChorus(open, 3, 4), {message: 'Et refreng mangler slutt. Rett det i Råtekst først.'});
+  const closed = song('Før\n{soc}\nKor\n{eoc}\nEtter\n');
+  assert.throws(() => setChorus(closed, 2, 4), {
+    message: 'Refreng kan ikke overlappe. Juster utvalget eller bruk Råtekst.',
+  });
+});
 test('moving a chord preserves lyrics and exact unrelated bytes and creates one atomic history step', () => {
   const source = '\uFEFF{t: Flytt}\r\n[C]abcdef [G/B]ord\rNeste\n{x_future: behold}\r\n',
     initial = song(source),

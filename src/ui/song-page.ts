@@ -385,7 +385,8 @@ export function startSongPage(
     disposeView();
     editor?.unmount();
     if (!previous) editor?.element.remove();
-    if (!editor) editor = createSongEditor(session!, changed, () => showOriginal());
+    if (!editor) editor = createSongEditor(session!, changed, () => showOriginal(), messages);
+    if (!editing) editor.leave();
     const view = renderSongView(
       article,
       {

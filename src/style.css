@@ -818,11 +818,6 @@ code {
   margin: 0 12px;
   background: var(--border);
 }
-.editor-error {
-  margin: 4px 0;
-  color: var(--accent);
-  font-size: 14px;
-}
 .chord,
 .comment,
 .chorus > h2 {

@@ -130,18 +130,5 @@ export function createEditorToolbar(
           else if (toggles.includes(name)) b.setAttribute('aria-pressed', String(state.tool === name));
         }
     },
-    showError(text: string) {
-      let p = toolbar.querySelector<HTMLElement>('.editor-error');
-      if (!p) {
-        p = document.createElement('p');
-        p.className = 'editor-error';
-        p.setAttribute('role', 'alert');
-        toolbar.append(p);
-      }
-      p.textContent = text;
-    },
-    clearError() {
-      toolbar.querySelector('.editor-error')?.remove();
-    },
   };
 }

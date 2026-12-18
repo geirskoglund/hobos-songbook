@@ -77,7 +77,7 @@ function showChorusHandles(root: HTMLElement, ctx: EditorContext, index: number)
           ),
         );
       } catch (e) {
-        ctx.showError(String(e));
+        ctx.showError(e instanceof Error ? e.message : 'Kunne ikke endre refrenget.');
       }
     });
     section.append(h);

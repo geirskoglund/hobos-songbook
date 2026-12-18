@@ -124,7 +124,7 @@ export function attachEditorInput(root: HTMLElement, ctx: EditorContext) {
         const index = Number(target.dataset.sourceLine);
         if (chorusKeyboardStart === undefined) {
           chorusKeyboardStart = index;
-          ctx.showError('Velg siste refrenglinje med Tab og Enter.');
+          ctx.showInfo('Velg siste refrenglinje med Tab og Enter.');
         } else {
           try {
             const first = chorusKeyboardStart;
@@ -132,7 +132,7 @@ export function attachEditorInput(root: HTMLElement, ctx: EditorContext) {
             ctx.setTool();
             ctx.original(setChorus(ctx.session.song, first, index));
           } catch (e) {
-            ctx.showError(String(e));
+            ctx.showError(e instanceof Error ? e.message : 'Kunne ikke endre refrenget.');
           }
         }
       } else {

@@ -19,12 +19,18 @@ import {parseChordPro} from '../domain/chordpro.ts';
 import {readOnlyImport, type EditSession} from '../domain/edit-session.ts';
 import {importedSong} from '../domain/song.ts';
 import {personalTempoAllowed} from '../domain/song-details.ts';
+import type {Messages} from './messages.ts';
 
 /**
  * Redigeringsmodus for én sang. Editoren eier verktøyet, valget og den åpne kontrollen; delmodulene
  * (verktøylinje, valg, plassering, refreng, akkorddrag, skjemadialog) får dem gjennom `EditorContext`.
  */
-export function createSongEditor(session: EditSession, change: (source?: boolean) => void, raw: () => void) {
+export function createSongEditor(
+  session: EditSession,
+  change: (source?: boolean) => void,
+  raw: () => void,
+  messages: Messages,
+) {
   let tool: string | undefined;
   let selected: ElementChoice | undefined;
   let body: HTMLElement | undefined,
@@ -50,6 +56,30 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
     file: !imported,
     personalTempo: personalTempoAllowed(parseChordPro(session.song.original, session.song.title).tempo, imported),
   });
+  /** Feilen eller veiledningen som vises i meldingsboksen (#301). */
+  let message: ReturnType<Messages['begin']> | undefined;
+  function say(kind: 'info' | 'error', text: string) {
+    message = messages.begin('edit:song');
+    if (kind === 'info') message.info(text);
+    else
+      message.error(
+        text,
+        text.includes('Råtekst')
+          ? {
+              label: 'Råtekst',
+              run: () => {
+                if (body) run('raw', toolbar.element);
+              },
+            }
+          : undefined,
+      );
+  }
+  const showError = (text: string) => say('error', text);
+  /** Feilen eller veiledningen gjelder ikke lenger, og forsvinner av seg selv. */
+  function clearMessage() {
+    message?.end();
+    message = undefined;
+  }
   function paintTools() {
     toolbar.paint({canUndo: session.canUndo(), canRedo: session.canRedo(), selected: Boolean(selected), tool});
     body?.setAttribute('data-tool', tool ?? '');
@@ -57,7 +87,7 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
     if (body) reflectSelection(body, session, selected);
   }
   const setTool = (value?: string) => {
-    toolbar.clearError();
+    clearMessage();
     tool = value;
     selected = undefined;
     highlighter?.clear();
@@ -65,15 +95,16 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
   };
   const update = (fn: (state: SongPersonal) => SongPersonal) => {
     session.update(fn);
+    clearMessage();
     if (body) paintAnnotations(body, session.song, session.personal);
     paintTools();
     change();
   };
   const original = (next: Song, fn?: (state: SongPersonal) => SongPersonal) => {
-    toolbar.clearError();
+    clearMessage();
     // #101 F16: the file content of an imported song is never changed.
     if (importedSong(session.song)) {
-      toolbar.showError(readOnlyImport);
+      showError(readOnlyImport);
       return;
     }
     session.replaceOriginal(next, fn);
@@ -131,7 +162,7 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
     closePopup();
     setTool();
     if (shared && gridWithoutEnd(session)) {
-      toolbar.showError('Skjemaet mangler en entydig slutt. Rett det i Råtekst først.');
+      showError('Akkordskjemaet mangler slutt. Rett det i Råtekst først.');
       return;
     }
     popup = openGridDialog(session, anchor, shared, {update, original, closed: () => (popup = undefined)});
@@ -169,6 +200,7 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
     if (name === 'undo' || name === 'redo') {
       selected = undefined;
       if (name === 'undo' ? session.undo() : session.redo()) {
+        clearMessage();
         change(true);
         paintTools();
       }
@@ -275,7 +307,7 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
       removeChoice(session, choice, {update, original});
       paintTools();
     } catch (error) {
-      toolbar.showError(error instanceof Error ? error.message : 'Kunne ikke fjerne elementet.');
+      showError(error instanceof Error ? error.message : 'Kunne ikke fjerne elementet.');
     }
   }
   function moveChordTo(start: number, line: number, offset: number) {
@@ -287,7 +319,7 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
       };
       original(moved.song);
     } catch (error) {
-      toolbar.showError(error instanceof Error ? error.message : 'Kunne ikke flytte akkorden.');
+      showError(error instanceof Error ? error.message : 'Kunne ikke flytte akkorden.');
     }
   }
   const context: EditorContext = {
@@ -306,7 +338,8 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
     moveChord: moveChordTo,
     run,
     save: () => change(),
-    showError: toolbar.showError,
+    showError,
+    showInfo: text => say('info', text),
   };
   /** Legger til sluttposisjonen og kobler akkordene i visningen til posisjonene deres i originalteksten. */
   function decorate(root: HTMLElement) {
@@ -430,6 +463,8 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
     settle: () => popup?.settle?.(),
     markSaved: paintTools,
     openGrid,
+    /** Brukeren går ut av redigeringen: feil og veiledning herfra gjelder ikke lenger (#301). */
+    leave: clearMessage,
     selection: () => highlighter?.selection(),
     select: (line: HTMLElement, _state: SongPersonal, range?: Highlight) => {
       if (range)
@@ -439,6 +474,7 @@ export function createSongEditor(session: EditSession, change: (source?: boolean
         };
     },
     dispose() {
+      clearMessage();
       popup?.discard?.();
       popup?.close();
       unmount();

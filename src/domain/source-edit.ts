@@ -306,8 +306,11 @@ export function setChorus(song: Song, from: number, to: number, existing?: numbe
     blocks = sourceBlocks(song.original, 'chorus');
   if (!first || !last) throw Error('Velg tekstlinjer til refrenget.');
   const old = blocks.find(b => b.start.index === existing);
-  if (blocks.some(b => b !== old && first.index <= (b.end?.index ?? rows.length) && last.index >= b.start.index))
-    throw Error('Refreng kan ikke overlappe. Juster utvalget eller bruk Råtekst.');
+  const overlapping = blocks.filter(
+    b => b !== old && first.index <= (b.end?.index ?? rows.length) && last.index >= b.start.index,
+  );
+  if (overlapping.some(b => !b.end)) throw Error('Et refreng mangler slutt. Rett det i Råtekst først.');
+  if (overlapping.length) throw Error('Refreng kan ikke overlappe. Juster utvalget eller bruk Råtekst.');
   const nl = lineEnding(song.original),
     edits: SourceEdit[] = [];
   if (old) {
