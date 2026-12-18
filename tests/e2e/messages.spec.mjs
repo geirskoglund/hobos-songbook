@@ -291,6 +291,8 @@ test('a status is shown after half a second, follows the work and gives way to t
   await tell(page, 'import', 'status', 'Importerer 2 av 51…');
   await page.clock.runFor(1);
   await expect(boxes(page)).toHaveText(['Importerer 2 av 51…']);
+  // Statusen forsvinner av seg selv og har ikke kryss. Resultatet har det.
+  await expect(close(boxes(page))).toHaveCount(0);
   await boxes(page).evaluate(node => (node.dataset.same = 'yes'));
   await page.clock.runFor(1500);
   await tell(page, 'import', 'status', 'Importerer 3 av 51…');
@@ -303,6 +305,7 @@ test('a status is shown after half a second, follows the work and gives way to t
   await page.clock.runFor(1);
   await expect(boxes(page)).toHaveText(['Ferdig.']);
   await expect(boxes(page)).toHaveAttribute('data-same', 'yes');
+  await expect(close(boxes(page))).toBeVisible();
   await page.clock.runFor(600_000);
   await expect(boxes(page)).toHaveText(['Ferdig.']);
 });
@@ -362,42 +365,6 @@ test('a message that goes by itself stands for two seconds, but an error takes i
   await expect(boxes(page)).toHaveCount(0);
 });
 
-test('a closed status does not come back, but the result does', async ({page}) => {
-  await open(page);
-  await begin(page, 'import');
-  await tell(page, 'import', 'status', 'Importerer 1 av 3…');
-  await page.clock.runFor(500);
-  await close(boxes(page)).click();
-  await expect(boxes(page)).toHaveCount(0);
-  await tell(page, 'import', 'status', 'Importerer 2 av 3…');
-  await page.clock.runFor(5000);
-  await expect(boxes(page)).toHaveCount(0);
-  await tell(page, 'import', 'error', 'En fil ble ikke importert.');
-  await expect(boxes(page)).toHaveText(['En fil ble ikke importert.']);
-
-  // Et nytt forsøk er nytt arbeid og viser statusen igjen.
-  await begin(page, 'import');
-  await tell(page, 'import', 'status', 'Importerer 1 av 1…');
-  await page.clock.runFor(500);
-  await expect(boxes(page)).toHaveText(['Importerer 1 av 1…']);
-
-  // Lukkes statusen mens resultatet venter på den, kommer resultatet med en gang.
-  await tell(page, 'import', 'info', 'Ferdig.');
-  await expect(boxes(page)).toHaveText(['Importerer 1 av 1…']);
-  await close(boxes(page)).click();
-  await expect(boxes(page)).toHaveText(['Ferdig.']);
-
-  // Arbeid som tar slutt uten resultat, gir ikke noe etter lukkingen.
-  await close(boxes(page)).click();
-  await begin(page, 'import');
-  await tell(page, 'import', 'status', 'Importerer 1 av 1…');
-  await page.clock.runFor(500);
-  await end(page, 'import');
-  await close(boxes(page)).click();
-  await page.clock.runFor(5000);
-  await expect(boxes(page)).toHaveCount(0);
-});
-
 test('a new attempt removes the error, also when it succeeds without a message', async ({page}) => {
   await open(page);
   await begin(page, 'flytt');
@@ -418,6 +385,7 @@ test('a new attempt replaces the old message in the same box, and the old attemp
   await tell(page, 'new', 'status', 'Henter delingslenke fra Dropbox…');
   await page.clock.runFor(500);
   await expect(boxes(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
+  await expect(close(boxes(page))).toHaveCount(0);
   await tell(page, 'old', 'error', 'For sent.');
   await end(page, 'old');
   await tell(page, 'new', 'error', 'Uten nett.');

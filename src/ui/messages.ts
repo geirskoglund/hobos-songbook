@@ -67,6 +67,9 @@ function messageBox(stack: HTMLElement, close: () => void, gone: () => void) {
       box.prepend(icon(kind === 'error' ? 'varsel' : 'info'));
       text.textContent = message;
       box.querySelector('.message-action')?.remove();
+      // Status forsvinner av seg selv og har ikke kryss.
+      if (kind === 'status') cross.remove();
+      else box.append(cross);
       if (button) {
         const node = actionButton(button.label, button.run);
         node.className = 'message-action';
@@ -123,10 +126,8 @@ function messageBox(stack: HTMLElement, close: () => void, gone: () => void) {
   };
 }
 
-interface AttemptState {
-  /** Brukeren har lukket statusen, og den kommer ikke tilbake i dette forsøket. */
-  statusClosed: boolean;
-}
+/** Ett forsøk. Bare identiteten brukes. */
+type AttemptState = object;
 interface Topic {
   attempt?: AttemptState;
   shown?: {box: ReturnType<typeof messageBox>; kind: Kind; since: number; attempt: AttemptState};
@@ -155,7 +156,6 @@ const leave = (topic: Topic) => topic.shown?.box.leave();
 function close(topic: Topic) {
   const {shown, result} = topic;
   if (!shown || shown.box.leaving) return;
-  if (shown.kind === 'status') shown.attempt.statusClosed = true;
   clearTimeout(topic.stay);
   topic.shown = topic.result = undefined;
   shown.box.leave();
@@ -184,7 +184,7 @@ export function createMessages() {
 
   function begin(name: string): Attempt {
     const topic = topics.get(name) ?? {},
-      attempt: AttemptState = {statusClosed: false},
+      attempt: AttemptState = {},
       began = performance.now();
     topics.set(name, topic);
     let statusText = '',
@@ -210,7 +210,7 @@ export function createMessages() {
     }
     return {
       status(message) {
-        if (!current() || settled || attempt.statusClosed) return;
+        if (!current() || settled) return;
         statusText = message;
         if (topic.shown?.attempt === attempt) topic.shown.box.setText(message);
         else if (topic.delay === undefined) {

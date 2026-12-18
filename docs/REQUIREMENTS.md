@@ -35,11 +35,11 @@ Meldinger om info og feil vises i meldingsboksen (M01 i [DESIGN](DESIGN.md#målr
 - **[B]** Noen få meldinger forsvinner også når de ikke gjelder lenger, for eksempel en feil som er løst.
 - **[B]** Meldinger om samme sak bruker samme boks: Resultatet erstatter statusen, og et nytt forsøk erstatter den gamle meldingen. En feil fjernes når brukeren prøver det samme på nytt, også når forsøket lykkes uten egen melding.
 - **[B]** En melding som forsvinner av seg selv, står i minst to sekunder. Resultatet av samme sak venter så lenge på statusen. Feil venter ikke, og krysset lukker alltid med en gang.
-- **[B]** Å lukke en status avbryter ikke arbeidet. Statusen kommer ikke tilbake, men resultatet vises som en ny melding.
+- **[B]** Status har ikke kryss. Informasjon og feil har kryss.
 - **[B]** Informasjon og feil står også når brukeren bytter side.
 - **[B]** Feil og veiledning under redigering av sang forsvinner av seg selv når brukeren velger et verktøy, gjør en endring som går bra, eller går ut av redigeringen.
 - **[B]** Meldingen om ny versjon kommer etter lukking først tilbake når det finnes en enda nyere versjon, eller når appen startes på nytt og versjonen fortsatt ikke er tatt i bruk.
-- **[B]** Flere meldinger kan stå samtidig, uten grense. Hver av dem kan leses og lukkes for seg.
+- **[B]** Flere meldinger kan stå samtidig, uten grense. Hver av dem kan leses for seg, og de med kryss kan lukkes for seg.
 - **[B]** En melding som kommer mens en dialog er åpen, ligger under dialogen og følger de samme reglene. Feil som gjelder selve dialogen, vises i dialogen.
 - **[B]** En melding har høyst én knapp i tillegg til krysset. Valg mellom to versjoner tas i en dialog.
 - **[B]** Skjermlesere leser opp meldingene når de kommer.

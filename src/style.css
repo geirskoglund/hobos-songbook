@@ -467,6 +467,10 @@ code {
   line-height: 1.4;
   pointer-events: auto;
 }
+/* Status har ikke kryss, og teksten får samme luft til høyre som til venstre. */
+.message:not(:has(.message-close)) {
+  padding-right: 18px;
+}
 .message[data-kind='error'] {
   border-color: var(--message-error-border);
   background: var(--message-error);
