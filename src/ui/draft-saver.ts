@@ -6,7 +6,7 @@ import type {SongPersonal} from '../core/song.ts';
 import {MissingSongbookError} from '../domain/songbook.ts';
 import {SyncFailure} from '../core/failure.ts';
 import type {Messages} from './messages.ts';
-import {ReplacedFile, type FileField, type LibraryFiles} from '../storage/songs.ts';
+import {RefusedChange, ReplacedFile, type FileField, type LibraryFiles} from '../storage/songs.ts';
 
 /** Brukeren utsetter et valg lagringen trenger: utkastet står ulagret, og spørsmålet kommer igjen (#302). */
 export class ChoicePostponed extends Error {}
@@ -115,6 +115,13 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     message = messages.begin(`save:${kind.holder}`);
   /** Lagringen mislyktes. Har brukeren lukket feilen, viser ikke appens egne forsøk den igjen. */
   function failed(error: unknown) {
+    // Kjenner appen årsaken, vises dens egen tekst (#300).
+    if (error instanceof RefusedChange) {
+      waiting = false;
+      told = undefined;
+      if (tell || message.open()) message.error(error.message);
+      return;
+    }
     const cause = failureCause(error);
     waiting = cause !== 'other';
     if (!tell && (!message.open() || cause === told)) return;
@@ -139,7 +146,8 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
   document.addEventListener('visibilitychange', returned);
   window.addEventListener('focus', returned);
   /**
-   * `rawCommit`: Råtekst lagrer, og viser selv feilen i dialogen. `own`: appen prøver på nytt selv, uten at
+   * `rawCommit`: Råtekst lagrer, og viser selv feilen i dialogen; kaster RefusedChange når appen kjenner
+   * årsaken. `own`: appen prøver på nytt selv, uten at
    * brukeren har gjort noe.
    */
   async function flush(rawCommit = false, own = false): Promise<boolean> {
@@ -148,6 +156,7 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     if (!own) tell = true;
     if (saving) return saving;
     postponed = false;
+    let refused: RefusedChange | undefined;
     saving = (async () => {
       let pauses = [...retryPauses];
       const saveOnce = async () => {
@@ -185,8 +194,14 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
               await kind.replaced(submitting, error.stored, () => asking);
               continue;
             }
-            // Avbryter brukeren et valg, spør ikke appen igjen av seg selv.
-            if (error instanceof ChoicePostponed || error instanceof MissingSongbookError) throw error;
+            // Avbryter brukeren et valg, spør ikke appen igjen av seg selv. Kjenner appen årsaken, hjelper det
+            // ikke å prøve på nytt (#300).
+            if (
+              error instanceof ChoicePostponed ||
+              error instanceof MissingSongbookError ||
+              error instanceof RefusedChange
+            )
+              throw error;
             const pause = failureCause(error) === 'other' ? pauses.shift() : undefined;
             if (pause === undefined) throw error;
             await new Promise(resolve => setTimeout(resolve, pause));
@@ -205,11 +220,14 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
           return false;
         }
         if (!rawCommit) failed(error);
+        else if (error instanceof RefusedChange) refused = error;
         return false;
       }
     })();
     try {
-      return await saving;
+      const ok = await saving;
+      if (!ok && refused) throw refused;
+      return ok;
     } finally {
       saving = undefined;
       tell = false;

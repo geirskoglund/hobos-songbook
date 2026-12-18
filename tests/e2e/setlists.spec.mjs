@@ -2780,6 +2780,64 @@ test('#300: a failed save from Råtekst is told in the dialog only', async ({pag
   await expect(page.locator('#song-content')).not.toContainText('Ny tekst');
   await expect(errorMessages(page)).toHaveCount(0);
 });
+/** The stored song `id` becomes imported, as if another tab had replaced it. */
+async function importStored(page, id) {
+  await page.evaluate(
+    id =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const db = request.result,
+            store = db.transaction('songs', 'readwrite').objectStore('songs');
+          store.get(id).onsuccess = event => {
+            const song = event.target.result;
+            store.put({...song, origin: {...song.origin, kind: 'external'}}).onsuccess = () => {
+              db.close();
+              resolve();
+            };
+          };
+        };
+      }),
+    id,
+  );
+}
+/** Counts the app's attempts to write a song in `window.songWrites`. */
+async function countSongWrites(page) {
+  await page.evaluate(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    window.songWrites = 0;
+    IDBDatabase.prototype.transaction = function (stores, mode, ...rest) {
+      if (mode === 'readwrite' && [stores].flat()[0] === 'songs') window.songWrites++;
+      return transaction.call(this, stores, mode, ...rest);
+    };
+  });
+}
+const songWrites = page => page.evaluate(() => window.songWrites);
+test('#300: a save the app knows is refused keeps its own text, at once and without Restart appen', async ({page}) => {
+  await openHold(page);
+  await importStored(page, 'hold');
+  await countSongWrites(page);
+  await tool(page, 'Takt');
+  await fillValue(page, 'Takt', '3/4');
+  const refused = errorMessages(page).filter({hasText: 'Importerte sanger kan ikke redigeres.'});
+  await expect(refused).toHaveText(/^Importerte sanger kan ikke redigeres\.\s*$/);
+  await expect(errorMessages(page)).toHaveCount(1);
+  await expect(restartButton(page)).toHaveCount(0);
+  expect(await songWrites(page)).toBe(1);
+});
+test('#300: a save from Råtekst the app knows is refused gives its own text in the dialog, at once', async ({page}) => {
+  await openHold(page);
+  await countErrors(page);
+  await tool(page, 'Råtekst');
+  await importStored(page, 'hold');
+  await countSongWrites(page);
+  await page.locator('#original-text').fill('{title: Hold On}\nNy tekst');
+  const raw = page.getByRole('dialog', {name: 'Råtekst', exact: true});
+  await raw.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await expect(raw.locator('.field-error')).toHaveText('Importerte sanger kan ikke redigeres.');
+  expect(await songWrites(page)).toBe(1);
+  expect(await page.evaluate(() => window.shownErrors)).toBe(0);
+});
 test('#300: a song that cannot be opened a few times is opened by the app itself, without a message', async ({
   page,
 }) => {

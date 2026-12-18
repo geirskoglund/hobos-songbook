@@ -124,6 +124,11 @@ export class ReplacedFile<T> extends Error {
     this.stored = stored;
   }
 }
+/**
+ * Lagringen avviser endringen av en årsak appen kjenner: teksten sier hva som er galt, og det hjelper ikke å
+ * prøve på nytt (#300).
+ */
+export class RefusedChange extends Error {}
 /** Sanglageret er lagret av en nyere versjon av appen. */
 export class NewerStorage extends Error {}
 
@@ -820,12 +825,13 @@ export function songStorage(namespace: string) {
           const next = cleanPersonal(change ? change(projected) : projected);
           let result: Song | undefined;
           if (!baseline) {
-            if (current) refuse('Sangen er allerede opprettet. Åpne den på nytt før videre redigering.');
+            if (current)
+              refuse(new RefusedChange('Sangen er allerede opprettet. Åpne den på nytt før videre redigering.'));
             result = song;
           } else if (baseline.original !== song.original) {
-            if (current && importedSong(current)) refuse(readOnlyImport);
+            if (current && importedSong(current)) refuse(new RefusedChange(readOnlyImport));
             if (replaced(baseline)) refuse(new ReplacedFile(current));
-            if (!song.title.trim()) refuse('Skriv en tittel før sangen lagres.');
+            if (!song.title.trim()) refuse(new RefusedChange('Skriv en tittel før sangen lagres.'));
             result = {...current!, original: song.original, title: song.title, key: song.key};
           } else if (change && replaced(baseline)) {
             refuse(new ReplacedFile(current));
