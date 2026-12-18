@@ -166,7 +166,9 @@ test('touch pin changes on release, remains usable when off and survives an edit
   }
 });
 
-test('dynamics have a straight left edge and exact fixed widths in a 30px margin', async ({page}, testInfo) => {
+test('dynamics are a waveform with a straight left edge, fixed widths and a colour for each level in a 30px margin', async ({
+  page,
+}, testInfo) => {
   const original =
     '{t: Dynamikk}\n{sog}\n| C . | G . |\n{eog}\nNormal\n{x_dyn: 1}\nEn\n\n{x_dyn: 2}\nTo\n{x_dyn: 3}\nTre\n{x_dyn: 4}\nFire\n{x_dyn: 5}\nFem\n{soc}\n{x_dyn: 4}\nRefreng\n{eoc}\n{x_dyn: 1}\nLavt\n{chorus}\nEtter';
   await page.setViewportSize({width: 390, height: 844});
@@ -184,42 +186,47 @@ test('dynamics have a straight left edge and exact fixed widths in a 30px margin
     ['Etter', 1],
   ])
     await expect(line(text)).toHaveAttribute('data-dynamic-level', String(level));
-  await expect(page.locator('#dynamics-profile path')).toHaveCount(1);
-  await expect(page.locator('#dynamics-profile path')).toHaveAttribute('d', /C/);
-  await expect(page.locator('#dynamics-profile rect')).toHaveCount(0);
+  await expect(page.locator('#dynamics-profile path')).toHaveCount(5);
+  const strokesBeside = text =>
+    line(text).evaluate(row => {
+      const svg = document.getElementById('dynamics-profile'),
+        top = svg.getBoundingClientRect().top,
+        rect = row.getBoundingClientRect();
+      return [...svg.querySelectorAll('path')].flatMap(path =>
+        [...path.getAttribute('d').matchAll(/M(\S+) ([\d.]+)h([\d.]+)/g)]
+          .map(([, x, y, width]) => ({
+            x: Number(x),
+            y: Number(y),
+            width: Number(width),
+            level: Number(path.dataset.level),
+            fill: getComputedStyle(path).fill,
+          }))
+          .filter(({y}) => y >= rect.top - top && y + 1.3 <= rect.bottom - top),
+      );
+    });
   for (const theme of ['dark'])
     for (const fontSize of [16, 36]) {
       await setDisplay(page, {theme, fontSize});
-      const widths = [];
-      for (const text of ['Normal', 'En', 'To', 'Tre', 'Fire', 'Fem']) {
-        const width = await line(text).evaluate(row => {
-          const svg = document.getElementById('dynamics-profile'),
-            path = svg.querySelector('path'),
-            rect = row.getBoundingClientRect(),
-            box = svg.getBoundingClientRect();
-          const y = rect.y + rect.height / 2 - box.y;
-          if (!path.isPointInFill(new DOMPoint(0.01, y)) || path.isPointInFill(new DOMPoint(-0.01, y)))
-            throw Error('Left edge is not fixed at zero');
-          let left = 0,
-            right = 30;
-          for (let n = 0; n < 20; n++) {
-            const mid = (left + right) / 2;
-            if (path.isPointInFill(new DOMPoint(mid, y))) left = mid;
-            else right = mid;
-          }
-          return left;
-        });
-        widths.push(width);
+      for (const [text, level, width, fill, attack] of [
+        ['Normal', 3, 14, 'rgb(140, 108, 92)', 0],
+        ['En', 1, 3.5, 'rgb(94, 84, 76)', 0],
+        ['To', 2, 8.5, 'rgb(117, 100, 90)', 3],
+        ['Tre', 3, 14, 'rgb(140, 108, 92)', 3],
+        ['Fire', 4, 19.5, 'rgb(162, 112, 92)', 3],
+        ['Fem', 5, 25, 'rgb(184, 119, 95)', 3],
+      ]) {
+        const strokes = await strokesBeside(text);
+        expect(strokes.length).toBeGreaterThan(5);
+        for (const stroke of strokes) expect(stroke).toMatchObject({x: 0, level, fill});
+        if (attack) expect(strokes.slice(0, 2).map(stroke => stroke.width)).toEqual([width + 3, width + 3]);
+        expect(Math.max(...strokes.slice(attack ? 2 : 0).map(stroke => stroke.width))).toBeLessThanOrEqual(width);
       }
-      for (const [index, expected] of [15, 5, 10, 15, 20, 25].entries())
-        expect(Math.abs(widths[index] - expected)).toBeLessThan(0.01);
       const profile = await page.locator('#dynamics-profile').boundingBox(),
         body = await page.locator('#song-body').boundingBox(),
         text = await line('Fem').boundingBox();
-      expect(profile.width).toBe(25);
+      expect(profile.width).toBe(28);
       expect(profile.x).toBe(body.x);
       expect(text.x - profile.x).toBe(30);
-      expect(text.x - profile.x - widths.at(-1)).toBeCloseTo(5, 2);
       expect(Math.abs(profile.height - body.height)).toBeLessThan(1);
       expect(profile.y).toBeGreaterThanOrEqual(
         (await page.locator('#chart-dock').boundingBox()).y + (await page.locator('#chart-dock').boundingBox()).height,
@@ -338,7 +345,7 @@ test('compact reader and charts fit all widths and the dark theme at both font l
             .evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1)),
         ).toBe(true);
         const profile = await page.locator('#dynamics-profile').boundingBox();
-        expect(profile.width).toBe(25);
+        expect(profile.width).toBe(28);
         await expect(page.locator('#song-body')).toHaveCSS('padding-left', '30px');
         expect((await page.locator('.topbar').boundingBox()).height).toBe(
           await page.evaluate(() =>

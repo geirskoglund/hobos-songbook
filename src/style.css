@@ -554,8 +554,20 @@ code {
   pointer-events: none;
   overflow: visible;
 }
-#dynamics-profile path {
-  fill: var(--dynamic-color);
+#dynamics-profile [data-level='1'] {
+  fill: var(--dynamic-1);
+}
+#dynamics-profile [data-level='2'] {
+  fill: var(--dynamic-2);
+}
+#dynamics-profile [data-level='3'] {
+  fill: var(--dynamic-3);
+}
+#dynamics-profile [data-level='4'] {
+  fill: var(--dynamic-4);
+}
+#dynamics-profile [data-level='5'] {
+  fill: var(--dynamic-5);
 }
 :root[data-dynamics='off'] #dynamics-profile,
 :root[data-dynamics='off'] .dynamic-announce,

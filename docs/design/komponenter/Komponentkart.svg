@@ -1253,13 +1253,13 @@
   <rect x="968.0" y="3323" width="406" height="245" fill="#272421" rx="10"/>
   <svg x="972.0" y="3346.0" width="398.0" height="199.0" viewBox="0 0 620 310"><rect x="0" y="0" width="620" height="310" fill="#272421"/>
   <text x="20" y="28" fill="#C7BAA9" font-size="14" font-weight="600" font-family="Inter,Arial,sans-serif">VISNING</text>
-  <rect x="45" y="54" width="10" height="45.2" fill="#9B8573"/>
+  <path fill="#75645A" transform="translate(45 54)" d="M0 0h3.9v1.3H0zM0 2h3.7v1.3H0zM0 4h4.1v1.3H0zM0 6h4.6v1.3H0zM0 8h4.1v1.3H0zM0 10h3.5v1.3H0zM0 12h4.5v1.3H0zM0 14h3.8v1.3H0zM0 16h3.2v1.3H0zM0 18h4.7v1.3H0zM0 20h4.7v1.3H0zM0 22h8.0v1.3H0zM0 24h4.1v1.3H0zM0 26h8.1v1.3H0zM0 28h6.8v1.3H0zM0 30h5.9v1.3H0zM0 32h7.2v1.3H0zM0 34h4.9v1.3H0zM0 36h8.4v1.3H0zM0 38h5.5v1.3H0zM0 40h8.4v1.3H0zM0 42h6.2v1.3H0zM0 44h7.1v1.3H0z"/>
   <text x="92" y="81" fill="#F4EDE3" font-size="17" font-weight="400" font-family="Gentium Book Plus,Georgia,serif">Linje én</text>
-  <rect x="45" y="99" width="18" height="45.2" fill="#9B8573"/>
+  <path fill="#A2705C" transform="translate(45 54)" d="M0 46h22.5v1.3H0zM0 48h22.5v1.3H0zM0 50h16.8v1.3H0zM0 52h9.8v1.3H0zM0 54h8.8v1.3H0zM0 56h10.2v1.3H0zM0 58h18.9v1.3H0zM0 60h11.2v1.3H0zM0 62h8.5v1.3H0zM0 64h14.2v1.3H0zM0 66h14.4v1.3H0zM0 68h10.5v1.3H0zM0 70h14.5v1.3H0zM0 72h9.0v1.3H0zM0 74h11.1v1.3H0zM0 76h8.8v1.3H0zM0 78h10.6v1.3H0zM0 80h16.6v1.3H0zM0 82h9.0v1.3H0zM0 84h12.9v1.3H0zM0 86h15.9v1.3H0zM0 88h15.7v1.3H0z"/>
   <text x="92" y="126" fill="#F4EDE3" font-size="17" font-weight="400" font-family="Gentium Book Plus,Georgia,serif">Linje to</text>
-  <rect x="45" y="144" width="25" height="45.2" fill="#9B8573"/>
+  <path fill="#B8775F" transform="translate(45 54)" d="M0 90h28.0v1.3H0zM0 92h28.0v1.3H0zM0 94h13.0v1.3H0zM0 96h15.2v1.3H0zM0 98h11.7v1.3H0zM0 100h10.9v1.3H0zM0 102h10.2v1.3H0zM0 104h9.0v1.3H0zM0 106h11.7v1.3H0zM0 108h13.6v1.3H0zM0 110h18.9v1.3H0zM0 112h9.7v1.3H0zM0 114h11.0v1.3H0zM0 116h12.8v1.3H0zM0 118h10.4v1.3H0zM0 120h13.7v1.3H0zM0 122h11.5v1.3H0zM0 124h13.8v1.3H0zM0 126h12.5v1.3H0zM0 128h10.0v1.3H0zM0 130h20.6v1.3H0zM0 132h15.8v1.3H0zM0 134h11.3v1.3H0z"/>
   <text x="92" y="171" fill="#F4EDE3" font-size="17" font-weight="400" font-family="Gentium Book Plus,Georgia,serif">Linje tre</text>
-  <rect x="45" y="189" width="15" height="45.2" fill="#9B8573"/>
+  <path fill="#8C6C5C" transform="translate(45 54)" d="M0 136h8.0v1.3H0zM0 138h7.4v1.3H0zM0 140h6.7v1.3H0zM0 142h8.5v1.3H0zM0 144h12.6v1.3H0zM0 146h9.5v1.3H0zM0 148h6.4v1.3H0zM0 150h6.9v1.3H0zM0 152h9.2v1.3H0zM0 154h13.1v1.3H0zM0 156h10.3v1.3H0zM0 158h7.5v1.3H0zM0 160h7.0v1.3H0zM0 162h8.5v1.3H0zM0 164h7.0v1.3H0zM0 166h8.7v1.3H0zM0 168h10.8v1.3H0zM0 170h11.3v1.3H0zM0 172h9.6v1.3H0zM0 174h11.0v1.3H0zM0 176h9.8v1.3H0zM0 178h9.4v1.3H0z"/>
   <text x="92" y="216" fill="#F4EDE3" font-size="17" font-weight="400" font-family="Gentium Book Plus,Georgia,serif">Linje fire</text>
   <text x="322" y="28" fill="#C7BAA9" font-size="14" font-weight="600" font-family="Inter,Arial,sans-serif">REDIGERING</text>
   <rect x="345" y="62" width="37" height="39" fill="#403831" stroke="#8F7B69" stroke-width="1" rx="6"/>
@@ -1287,8 +1287,16 @@
   <text x="991.0" y="3632" fill="#C7BAA9" font-size="12.3" font-family="Inter,Arial,sans-serif" font-weight="400">Hevet flate (#403831)</text>
   <rect x="973.0" y="3640" width="12" height="12" fill="#8F7B69" rx="2"/>
   <text x="991.0" y="3651" fill="#C7BAA9" font-size="12.3" font-family="Inter,Arial,sans-serif" font-weight="400">Kontur (#8F7B69)</text>
-  <rect x="973.0" y="3659" width="12" height="12" fill="#9B8573" rx="2"/>
-  <text x="991.0" y="3670" fill="#C7BAA9" font-size="12.3" font-family="Inter,Arial,sans-serif" font-weight="400">Dynamikk (#9B8573)</text>
+  <rect x="973.0" y="3659" width="12" height="12" fill="#5E544C" rx="2"/>
+  <text x="991.0" y="3670" fill="#C7BAA9" font-size="12.3" font-family="Inter,Arial,sans-serif" font-weight="400">Dynamikk 1 (#5E544C)</text>
+  <rect x="1138.0" y="3659" width="12" height="12" fill="#75645A" rx="2"/>
+  <text x="1156.0" y="3670" fill="#C7BAA9" font-size="12.3" font-family="Inter,Arial,sans-serif" font-weight="400">Dynamikk 2 (#75645A)</text>
+  <rect x="1303.0" y="3659" width="12" height="12" fill="#8C6C5C" rx="2"/>
+  <text x="1321.0" y="3670" fill="#C7BAA9" font-size="12.3" font-family="Inter,Arial,sans-serif" font-weight="400">Dynamikk 3 (#8C6C5C)</text>
+  <rect x="1468.0" y="3659" width="12" height="12" fill="#A2705C" rx="2"/>
+  <text x="1486.0" y="3670" fill="#C7BAA9" font-size="12.3" font-family="Inter,Arial,sans-serif" font-weight="400">Dynamikk 4 (#A2705C)</text>
+  <rect x="1633.0" y="3659" width="12" height="12" fill="#B8775F" rx="2"/>
+  <text x="1651.0" y="3670" fill="#C7BAA9" font-size="12.3" font-family="Inter,Arial,sans-serif" font-weight="400">Dynamikk 5 (#B8775F)</text>
   <rect x="1385.0" y="3602" width="12" height="12" fill="#C7BAA9" rx="2"/>
   <text x="1403.0" y="3613" fill="#C7BAA9" font-size="12.3" font-family="Inter,Arial,sans-serif" font-weight="400">Sekundærtekst (#C7BAA9)</text>
   <rect x="1385.0" y="3621" width="12" height="12" fill="#E2C097" rx="2"/>

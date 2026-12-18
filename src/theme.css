@@ -11,7 +11,12 @@
   --chord: #e5bd8d;
   --chorus: #d9a385;
   --comment: #c7baa9;
-  --dynamic-color: #9b8573;
+  /* Dynamikk, nivå 1–5. */
+  --dynamic-1: #5e544c;
+  --dynamic-2: #75645a;
+  --dynamic-3: #8c6c5c;
+  --dynamic-4: #a2705c;
+  --dynamic-5: #b8775f;
   --highlight: #d6b77c;
   /* Feilmeldinger: dempet rød med minst 4,5:1 kontrast mot --bg, --panel og --raised. */
   --error: #f0a093;
