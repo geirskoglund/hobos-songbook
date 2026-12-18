@@ -4,6 +4,11 @@ export const metronomeClicks = 16;
 const lead = 10;
 /** Så lenge etter siste klikk ventes det før avspillingen regnes som ferdig uten at lydkilden har meldt det. */
 const settle = 250;
+/** Over dette tempoet vises ingen puls. */
+const pulseMaxBpm = 240;
+/** Så lenge toner pulsen ut etter et slag, i millisekunder, men aldri lenger enn denne andelen av tiden til neste. */
+const pulseFade = 700,
+  pulseShare = 0.8;
 
 /** Lydkilden: tiden den planlegger klikk etter, i millisekunder. */
 export interface ClickSound {
@@ -26,13 +31,26 @@ const timeout: Wait = (run, ms) => {
  * starter, så avstanden mellom dem ikke avhenger av hva skjermen gjør. Avspillingen er ferdig når siste
  * klikk er spilt ferdig, eller når lydkilden ikke har meldt det innen siste klikk skulle vært spilt: står
  * lydkildens tid stille, eller har den passert siste klikk, stopper avspillingen. `changed` kalles når
- * avspillingen starter eller stopper.
+ * avspillingen starter eller stopper. Hvert pulsslag starter i samme tid som klikkene,
+ * men toner ut etter `clock`, så det toner ut også om lydkildens tid stanser.
  */
-export function createMetronome(options: {sound: ClickSound; changed: (playing: boolean) => void; wait?: Wait}) {
+export function createMetronome(options: {
+  sound: ClickSound;
+  changed: (playing: boolean) => void;
+  wait?: Wait;
+  clock?: () => number;
+}) {
   const {sound} = options,
-    wait = options.wait ?? timeout;
+    wait = options.wait ?? timeout,
+    clock = options.clock ?? (() => performance.now());
   let current: {owner: string; bpm: number; cancel?: () => void} | undefined;
+  /**
+   * Slagene pulsen følger; de står til siste slag er tonet ut, også når avspillingen er ferdig. `shown` er
+   * nummeret på slaget som vises, og `lit` når det lyste opp etter `clock`.
+   */
+  let beats: {owner: string; bpm: number; first: number; shown: number; lit: number} | undefined;
   function stop() {
+    beats = undefined;
     if (!current) return;
     current.cancel?.();
     current = undefined;
@@ -62,7 +80,8 @@ export function createMetronome(options: {sound: ClickSound; changed: (playing: 
       const check = () => {
         if (current !== run) return;
         const time = sound.now();
-        if (time === seen || time >= last + settle) stop();
+        if (time >= last + settle) ended();
+        else if (time === seen) stop();
         else {
           seen = time;
           run.cancel = wait(check, last + settle - time);
@@ -70,12 +89,33 @@ export function createMetronome(options: {sound: ClickSound; changed: (playing: 
       };
       run.cancel = wait(check, last + settle - seen);
       current = run;
+      if (bpm <= pulseMaxBpm) beats = {owner, bpm, first, shown: -1, lit: 0};
       options.changed(true);
     },
     stop,
+    /** Styrken på pulsen nå, fra 1 på slaget til 0 når det er tonet ut; undefined når ingen puls går. */
+    pulse(): number | undefined {
+      if (!beats) return undefined;
+      const gap = 60000 / beats.bpm,
+        fade = Math.min(pulseFade, gap * pulseShare),
+        time = sound.now() - beats.first,
+        beat = Math.min(Math.floor(time / gap), metronomeClicks - 1);
+      if (beat > beats.shown) {
+        beats.shown = beat;
+        beats.lit = clock() - (time - beat * gap);
+      }
+      if (beats.shown < 0) return 0;
+      const left = Math.max(0, 1 - (clock() - beats.lit) / fade);
+      if (!left && beats.shown === metronomeClicks - 1) {
+        beats = undefined;
+        return undefined;
+      }
+      return left * left * (3 - 2 * left);
+    },
     /** Sangvisningen viser `owner` med tempoet `bpm`: avspilling av en annen sang eller et annet tempo stopper. */
     shown(owner: string | null, bpm: number) {
-      if (current && (current.owner !== owner || current.bpm !== bpm)) stop();
+      const run = current ?? beats;
+      if (run && (run.owner !== owner || run.bpm !== bpm)) stop();
     },
   };
 }

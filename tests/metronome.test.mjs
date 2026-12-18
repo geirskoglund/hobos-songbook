@@ -18,7 +18,8 @@ function fake({lag = 0, dead = false, mute = false} = {}) {
     changes = [];
   let silenced = 0,
     cut = 0;
-  const audio = () => (dead ? 1000 : Math.max(1000, now - lag));
+  let frozen;
+  const audio = () => frozen ?? (dead ? 1000 : Math.max(1000, now - lag));
   const later = (run, ms) => {
     const id = next++;
     timers.set(id, {at: now + ms, run});
@@ -57,13 +58,15 @@ function fake({lag = 0, dead = false, mute = false} = {}) {
     const id = later(run, ms);
     return () => timers.delete(id);
   };
-  const metronome = createMetronome({sound, changed: playing => changes.push(playing), wait});
+  const metronome = createMetronome({sound, changed: playing => changes.push(playing), wait, clock: () => now});
   return {
     metronome,
     clicks,
     changes,
     silenced: () => silenced,
     cut: () => cut,
+    /** Lydkildens tid stanser her. */
+    freeze: () => (frozen = audio()),
     advance(ms) {
       const end = now + ms;
       for (;;) {
@@ -224,4 +227,105 @@ test('a stopped run that never finished does not stop the next run', () => {
   t.advance(1000);
   assert.equal(t.metronome.playing(), false);
   assert.deepEqual(t.changes, [true, false, true, false]);
+});
+
+/** Styrken på pulsen så mange millisekunder etter et slag, med et slag hvert `gap` ms. */
+const near = (actual, expected, text) =>
+  assert.ok(Math.abs(actual - expected) < 0.01, `${text}: ${actual}, ventet ${expected}`);
+
+test('#307: the pulse has full strength at each click, with no difference between the beats, and is gone before the next', () => {
+  for (const [bpm, fade] of [
+    [60, 700],
+    [120, 400],
+    [240, 200],
+  ]) {
+    const t = fake();
+    t.metronome.start('a', bpm);
+    assert.equal(t.metronome.pulse(), 0, 'før første klikk');
+    const gap = 60000 / bpm;
+    t.advance(t.clicks[0].at - 1000);
+    for (let beat = 0; beat < 16; beat++) {
+      near(t.metronome.pulse(), 1, `${bpm} BPM, slag ${beat + 1}`);
+      t.advance(fade / 2);
+      near(t.metronome.pulse(), 0.5, `${bpm} BPM, halvveis i slag ${beat + 1}`);
+      t.advance(fade / 2 - 1);
+      assert.ok(t.metronome.pulse() > 0, `${bpm} BPM, nesten ferdig`);
+      t.advance(2);
+      near(t.metronome.pulse() ?? 0, 0, `${bpm} BPM, uttonet`);
+      t.advance(gap - fade - 1);
+    }
+  }
+});
+
+test('#307: above 240 BPM there is no pulse, but the clicks are as before', () => {
+  const t = fake();
+  t.metronome.start('a', 241);
+  t.advance(10);
+  assert.equal(t.metronome.pulse(), undefined);
+  t.advance(60000);
+  assert.equal(t.heard().length, 16);
+});
+
+test('#307: the pulse comes with the click, also when the sound starts late', () => {
+  const t = fake({lag: 400});
+  t.metronome.start('a', 60);
+  t.advance(405);
+  assert.equal(t.metronome.pulse(), 0);
+  t.advance(5);
+  near(t.metronome.pulse(), 1, 'første slag');
+});
+
+test('#307: stop removes the pulse at once, also while the last beat fades', () => {
+  const ways = {
+    stop: t => t.metronome.stop(),
+    'ny sang': t => t.metronome.shown('b', 60),
+    'nytt tempo': t => t.metronome.shown('a', 61),
+  };
+  for (const [name, end] of Object.entries(ways))
+    for (const ms of [100, 15 * 1000 + 100]) {
+      const t = fake();
+      t.metronome.start('a', 60);
+      t.advance(ms);
+      assert.ok(t.metronome.pulse() > 0, name);
+      end(t);
+      assert.equal(t.metronome.pulse(), undefined, name);
+    }
+});
+
+test('#307: when playback stops by itself the last beat fades out in full, and no more beats come', () => {
+  // Også når lydkilden ikke melder at siste klikk er spilt ferdig.
+  for (const options of [{}, {mute: true}]) {
+    const t = fake(options);
+    t.metronome.start('a', 60);
+    t.advance(10 + 15 * 1000 + 350);
+    assert.equal(t.metronome.playing(), false);
+    near(t.metronome.pulse(), 0.5, 'halvveis i siste slag');
+    t.metronome.shown('a', 60);
+    near(t.metronome.pulse(), 0.5, 'samme sang tegnet på nytt');
+    t.advance(351);
+    assert.equal(t.metronome.pulse(), undefined);
+    t.advance(1000);
+    assert.equal(t.metronome.pulse(), undefined);
+  }
+});
+
+test('#307: when the sound stands still, the pulse ends with the playback', () => {
+  const t = fake({dead: true});
+  t.metronome.start('a', 60);
+  t.advance(60000);
+  assert.equal(t.metronome.playing(), false);
+  assert.equal(t.metronome.pulse(), undefined);
+});
+
+test('#307: when the sound stops in the middle of a beat, the beat still fades out', () => {
+  const t = fake({mute: true});
+  t.metronome.start('a', 60);
+  t.advance(10 + 2000 + 100);
+  assert.ok(t.metronome.pulse() > 0.9);
+  t.freeze();
+  t.advance(250);
+  near(t.metronome.pulse(), 0.5, 'halvveis');
+  t.advance(351);
+  assert.equal(t.metronome.pulse(), 0);
+  assert.equal(t.metronome.playing(), true);
 });
