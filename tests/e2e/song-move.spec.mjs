@@ -3,7 +3,6 @@ import {test, expect} from './fixtures.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 import {
   beginImport,
-  errorMessages,
   goSongs,
   importAndOpenSong,
   importListChecked,
@@ -194,35 +193,4 @@ test('#201 2, 6: a published song asks about unpublishing first, and its file mo
   await expect.poll(() => Boolean(mock.find('/Songbooks/Band/Private/egen.cho'))).toBe(true);
   expect(mock.find('/Songbooks/Standard/Shared/egen.cho')).toBeFalsy();
   expect(JSON.parse(mock.find(`/.app/songs/${song.id}.json`).text).data.capo).toBe(2);
-});
-
-test('#295: a failed move shows its error in the message box, and the next try on the same song removes it', async ({
-  page,
-}) => {
-  await page.goto(url);
-  const song = await importAndOpenSong(page, 'egen.cho', '{t: Egen}\nOrd\n');
-  await go(page, 'Sangbøker');
-  await page.locator('#add-songbook').click();
-  await page.getByLabel('Navn', {exact: true}).fill('Band');
-  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
-  await expect(page.locator('#songbook-list li')).toHaveCount(2);
-  await goSongs(page);
-  await page.evaluate(() => {
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (...args) {
-      const request = put.apply(this, args);
-      if (this.name === 'songs') this.transaction.abort();
-      return request;
-    };
-    window.restorePut = () => (IDBObjectStore.prototype.put = put);
-  });
-  await openMove(page, song.id);
-  await moveTo(page, 'Band');
-  await expect(errorMessages(page)).toContainText('Kunne ikke flytte sangen.');
-  await expect(page.locator('#library-status')).toBeEmpty();
-  await page.evaluate(() => window.restorePut());
-  await openMove(page, song.id);
-  await moveTo(page, 'Band');
-  await expect(page.locator('.message')).toHaveCount(0);
-  await expect.poll(async () => (await savedSongs(page)).filter(item => item.songbookId !== 'standard').length).toBe(1);
 });

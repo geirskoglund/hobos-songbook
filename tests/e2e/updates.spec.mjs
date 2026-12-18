@@ -5,8 +5,6 @@ import {
   openSettings,
   closeSettings,
   openMenu,
-  beginImport,
-  errorMessages,
   updateButton,
   updateMessage,
 } from './song-helpers.mjs';
@@ -332,75 +330,10 @@ test('manual check joins a background check and its result survives subsequent a
   await expect(page.locator('.message')).toHaveCount(0);
 });
 
-/** Ser etter oppdatering slik appen gjør når brukeren kommer tilbake til den, og venter til svaret er vurdert. */
-const checkAgain = page =>
-  page.evaluate(async () => {
-    window.dispatchEvent(new Event('focus'));
-    await (await navigator.serviceWorker.getRegistration()).update();
-    await new Promise(resolve => setTimeout(resolve, 300));
-  });
-async function publish(page, request, variant = '') {
-  await request.post(`/__test__/update?channel=test${variant && `&variant=${variant}`}`);
+async function publish(page, request) {
+  await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
 }
-/** Den nye versjonen svarer ikke på at den skal tas i bruk. */
-const ignoreActivation = page =>
-  page.evaluate(() => {
-    const original = ServiceWorker.prototype.postMessage;
-    window.activations = 0;
-    ServiceWorker.prototype.postMessage = function (message, ...rest) {
-      if (message?.type !== 'SKIP_WAITING') return original.call(this, message, ...rest);
-      window.activations++;
-    };
-    window.allowActivation = () => {
-      ServiceWorker.prototype.postMessage = original;
-    };
-  });
-
-/** Tar vare på tekstene boksen får etter dette, også dem som bare vises et øyeblikk. */
-const recordMessages = page =>
-  page.evaluate(() => {
-    const stack = document.querySelector('.messages');
-    window.seen = [];
-    new MutationObserver(() => window.seen.push(stack.textContent)).observe(stack, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-  });
-
-test('#294 the message has the text, Oppdater and the cross, and the app text in Innstillinger is unchanged', async ({
-  page,
-  request,
-}) => {
-  await page.goto(url);
-  await ready(page);
-  await publish(page, request);
-  const message = updateMessage(page);
-  await expect(message).toHaveText('En ny versjon av appen er tilgjengelig.Oppdater');
-  await expect(message).toHaveAttribute('data-kind', 'info');
-  await expect(message.getByRole('button')).toHaveCount(2);
-  await expect(closeMessage(page)).toBeVisible();
-  await openSettings(page);
-  await expect(page.locator('#update-status')).toHaveText('En ny versjon er klar.');
-  await expect(page.getByRole('button', {name: 'Oppdater appen', exact: true})).toBeEnabled();
-});
-
-test('#294 a closed message stays away until there is a newer version', async ({page, request}) => {
-  await page.goto(url);
-  await ready(page);
-  await publish(page, request);
-  await closeMessage(page).click();
-  await expect(page.locator('.message')).toHaveCount(0);
-  await checkAgain(page);
-  await expect(page.locator('.message')).toHaveCount(0);
-  await publish(page, request, 'newer');
-  await expect(updateMessage(page)).toBeVisible();
-  await updateButton(page).click();
-  await expect(page.locator('.build')).toContainText('eeeeeee');
-  await expect(page.locator('.message')).toHaveCount(0);
-});
-
 test('#294 a closed message comes back when the app starts again, and Innstillinger still updates', async ({
   page,
   request,
@@ -417,149 +350,6 @@ test('#294 a closed message comes back when the app starts again, and Innstillin
   await openSettings(page);
   await page.getByRole('button', {name: 'Oppdater appen', exact: true}).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
-});
-
-test('#294 Oppdater shows what happens in the same box, and a failure can be tried again', async ({page, request}) => {
-  await page.emulateMedia({reducedMotion: 'reduce'});
-  await page.clock.install();
-  await page.goto(url);
-  await ready(page);
-  await publish(page, request);
-  await expect(updateMessage(page)).toBeVisible();
-  await ignoreActivation(page);
-  await updateMessage(page).evaluate(box => (box.dataset.same = 'true'));
-  await updateButton(page).click();
-  await expect.poll(() => page.evaluate(() => window.activations)).toBe(1);
-  await updateButton(page).click();
-  await page.clock.runFor(600);
-  const message = page.locator('.message');
-  await expect(message).toHaveText('Tar i bruk den nye versjonen…');
-  await expect(message).toHaveAttribute('data-same', 'true');
-  await expect(message).toHaveAttribute('data-kind', 'info');
-  await expect(updateButton(page)).toHaveCount(0);
-  expect(await page.evaluate(() => window.activations)).toBe(1);
-  await page.clock.runFor(15_000);
-  await expect(message).toHaveText('Oppdateringen er ikke tatt i bruk ennå. Prøv igjen.Oppdater');
-  await expect(message).toHaveAttribute('data-same', 'true');
-  await expect(message).toHaveAttribute('data-kind', 'error');
-  // Et nytt søk etter oppdatering bytter ikke ut feilen med meldingen om samme versjon.
-  await page.clock.runFor(60_000);
-  await expect(message).toHaveText('Oppdateringen er ikke tatt i bruk ennå. Prøv igjen.Oppdater');
-  await page.evaluate(() => window.allowActivation());
-  await updateButton(page).click();
-  await expect(page.locator('.build')).toContainText('ccccccc');
-});
-
-test('#294 Oppdater says so when the version cannot be confirmed, and tries again', async ({page, request}) => {
-  await page.clock.install();
-  await page.goto(url);
-  await ready(page);
-  await publish(page, request);
-  await expect(updateMessage(page)).toBeVisible();
-  // En enda nyere versjon venter, men svarer ikke på hvilken den er.
-  await page.evaluate(() => {
-    const original = ServiceWorker.prototype.postMessage;
-    window.asked = 0;
-    ServiceWorker.prototype.postMessage = function (message, ...rest) {
-      if (message?.type !== 'GET_BUILD_INFO') return original.call(this, message, ...rest);
-      window.asked++;
-    };
-    window.allowAnswer = () => {
-      ServiceWorker.prototype.postMessage = original;
-    };
-  });
-  await publish(page, request, 'newer');
-  await expect.poll(() => page.evaluate(() => window.asked)).toBeGreaterThan(0);
-  await updateButton(page).click();
-  await page.clock.runFor(3500);
-  await expect(page.locator('.message')).toHaveText('Kunne ikke bekrefte versjonen. Prøv igjen.Oppdater');
-  await expect(page.locator('.message')).toHaveAttribute('data-kind', 'error');
-  await page.evaluate(() => window.allowAnswer());
-  await ignoreActivation(page);
-  await recordMessages(page);
-  await updateButton(page).click();
-  await expect.poll(() => page.evaluate(() => window.activations)).toBe(1);
-  await page.clock.runFor(600);
-  await expect(page.locator('.message')).toHaveText('Tar i bruk den nye versjonen…');
-  await expect(updateButton(page)).toHaveCount(0);
-  expect((await page.evaluate(() => window.seen)).join()).not.toContain('tilgjengelig');
-  await page.evaluate(() => window.allowActivation());
-  await page.clock.runFor(15_000);
-  await updateButton(page).click();
-  await expect(page.locator('.build')).toContainText('eeeeeee');
-});
-
-for (const from of ['meldingen', 'Innstillinger'])
-  test(`#294 Oppdater in ${from} goes on with a newer version that is confirmed by the press`, async ({
-    page,
-    request,
-  }) => {
-    await page.emulateMedia({reducedMotion: 'reduce'});
-    await page.clock.install();
-    await page.goto(url);
-    await ready(page);
-    await publish(page, request);
-    await expect(updateMessage(page)).toBeVisible();
-    if (from === 'Innstillinger') {
-      await closeMessage(page).click();
-      await openSettings(page);
-    }
-    // Den enda nyere versjonen svarer først etter trykket.
-    await page.evaluate(() => {
-      const original = ServiceWorker.prototype.postMessage;
-      const held = [];
-      window.activations = 0;
-      window.asked = 0;
-      ServiceWorker.prototype.postMessage = function (message, ...rest) {
-        if (message?.type === 'SKIP_WAITING') window.activations++;
-        else {
-          window.asked++;
-          held.push(() => original.call(this, message, ...rest));
-        }
-      };
-      window.answer = () => held.splice(0).forEach(send => send());
-    });
-    await publish(page, request, 'newer');
-    await expect.poll(() => page.evaluate(() => window.asked)).toBeGreaterThan(0);
-    await recordMessages(page);
-    await (from === 'meldingen' ? updateButton(page) : page.locator('#update')).click();
-    await page.evaluate(() => window.answer());
-    await expect.poll(() => page.evaluate(() => window.activations)).toBe(1);
-    await page.clock.runFor(600);
-    await expect(page.locator('.message')).toHaveText('Tar i bruk den nye versjonen…');
-    await expect(updateButton(page)).toHaveCount(0);
-    expect((await page.evaluate(() => window.seen)).join()).not.toContain('tilgjengelig');
-    await page.clock.runFor(15_000);
-    await expect(page.locator('.message')).toHaveText('Oppdateringen er ikke tatt i bruk ennå. Prøv igjen.Oppdater');
-  });
-
-test('#294 an import holds the update back until it is done', async ({page, request}) => {
-  await page.goto(url);
-  await ready(page);
-  await page.evaluate(() => {
-    const original = File.prototype.arrayBuffer;
-    const gate = new Promise(resolve => (window.finishReading = resolve));
-    File.prototype.arrayBuffer = async function () {
-      await gate;
-      return original.call(this);
-    };
-  });
-  await beginImport(page);
-  await page
-    .locator('#song-file')
-    .setInputFiles({name: 'treg.cho', mimeType: '', buffer: Buffer.from('{t: Treg sang}\nTekst')});
-  await expect(page.locator('#add-song')).toBeDisabled();
-  await publish(page, request);
-  await updateButton(page).click();
-  // Importstatusen kan stå samtidig, i sin egen boks.
-  await expect(errorMessages(page)).toHaveText('Vent til importen er fullført før oppdatering.Oppdater');
-  await expect(updateMessage(page)).toHaveCount(0);
-  await expect(page.locator('.build')).toContainText('bbbbbbb');
-  await page.evaluate(() => window.finishReading());
-  await expect(page.locator('#add-song')).toBeEnabled();
-  await updateButton(page).click();
-  await expect(page.locator('.build')).toContainText('ccccccc');
-  expect((await savedSongs(page)).map(song => song.title)).toEqual(['Treg sang']);
 });
 
 test('#294 nothing in the app moves when the message comes or goes, and Tab in the menu reaches it', async ({

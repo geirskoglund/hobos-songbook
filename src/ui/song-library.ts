@@ -11,31 +11,13 @@ import {deleteDialog} from './delete-dialog.ts';
 import {confirmCopy, confirmMove} from './dialog.ts';
 import type {Messages} from './messages.ts';
 import type {OpenFiles} from './open-files.ts';
-import {SyncFailure} from '../core/failure.ts';
+import {readLibrary, savedFilter, transfer, unreadable} from './library-rules.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {Setlist} from '../domain/setlist.ts';
 import {readSongbookFilter, saveSongbookFilter} from '../storage/songbook-filter.ts';
-import {
-  byField,
-  NewerStorage,
-  type FileField,
-  type LibraryFiles,
-  type LibrarySnapshot,
-  type songStorage,
-} from '../storage/songs.ts';
+import {byField, type FileField, type LibraryFiles, type LibrarySnapshot, type songStorage} from '../storage/songs.ts';
 
 export type SongLibrary = ReturnType<typeof startSongLibrary>;
-
-/** Pausene før biblioteket leses på nytt når lesingen mislykkes (#295). */
-const retryPauses = [200, 300, 500];
-/** Teksten på listens plass når biblioteket ikke kan leses. */
-function unreadable(cause: unknown) {
-  if (cause instanceof NewerStorage)
-    return 'Sangene er lagret av en nyere versjon av appen. De er trygge, men kan ikke åpnes i denne versjonen.';
-  return cause instanceof SyncFailure && cause.info.action === 'close-tabs'
-    ? 'Kunne ikke åpne sanglageret. Hvis du lukker de andre app-fanene, prøver jeg igjen.'
-    : 'Kunne ikke åpne sanglageret. Lukk appen helt og åpne den igjen.';
-}
 
 /**
  * Sanglisten med sangbokfilteret (D10) og Legg til sang. Eier filene, sanger og setlister, sangbøkene
@@ -99,11 +81,7 @@ export function startSongLibrary(
   let remoteFilterBook: Songbook | undefined;
   let lastUsedBook: string | null = null;
   const filterBooks = () => (remoteFilterBook ? [...songbooks, remoteFilterBook] : songbooks);
-  try {
-    selectedBook = readSongbookFilter(__APP_ENV__.namespace);
-  } catch {
-    messages.begin('songbook-filter').error('Sangbokvalget kunne ikke hentes. Viser alle sanger.');
-  }
+  selectedBook = savedFilter(() => readSongbookFilter(__APP_ENV__.namespace), messages);
   const libraryFilter = songbookFilter('songbook-filter', 'library', filterBooks, () => selectedBook, selectFilter);
   const filter = libraryFilter.button;
   filter.disabled = true;
@@ -275,8 +253,7 @@ export function startSongLibrary(
       options.chooseTarget('Flytt til sangbok', opener, null, resolve, () => resolve(null), song.songbookId),
     );
     if (!target) return;
-    const message = messages.begin(`move:${song.id}`);
-    try {
+    await transfer(messages, `move:${song.id}`, 'Kunne ikke flytte sangen. Prøv igjen.', async () => {
       const plan = await storage.prepareTransfer(song.songbookId, target, undefined, {songId: song.id});
       if (plan.matches.length && !(await confirmMove('same-title', opener))) return;
       const moved = await options.files().edit(song.id, () => storage.moveSong(song.id, target, plan));
@@ -290,9 +267,7 @@ export function startSongLibrary(
         ?.closest('.list-row')
         ?.querySelector<HTMLElement>('.row-menu');
       (menu ?? list.querySelector<HTMLElement>('.row-choice') ?? add).focus({preventScroll: true});
-    } catch (cause) {
-      message.error(cause instanceof Error ? cause.message : 'Kunne ikke flytte sangen. Prøv igjen.');
-    }
+    });
   }
   /**
    * #202: Kopier til sangbok. En annen sangbok velges i D10, og ligger det en sang med samme tittel der,
@@ -304,8 +279,7 @@ export function startSongLibrary(
       options.chooseTarget('Kopier til sangbok', opener, null, resolve, () => resolve(null), song.songbookId),
     );
     if (!target) return;
-    const message = messages.begin(`copy:${song.id}`);
-    try {
+    await transfer(messages, `copy:${song.id}`, 'Kunne ikke kopiere sangen. Prøv igjen.', async () => {
       const plan = await storage.prepareTransfer(song.songbookId, target, undefined, {songId: song.id});
       if (plan.matches.length && !(await confirmCopy(opener))) return;
       const id = crypto.randomUUID();
@@ -320,9 +294,7 @@ export function startSongLibrary(
         ?.closest('.list-row')
         ?.querySelector<HTMLElement>('.row-menu');
       (menu ?? list.querySelector<HTMLElement>('.row-choice') ?? add).focus({preventScroll: true});
-    } catch (cause) {
-      message.error(cause instanceof Error ? cause.message : 'Kunne ikke kopiere sangen. Prøv igjen.');
-    }
+    });
   }
   /**
    * #200: Slett bekreftes som Slett setliste, og sangen slettes med det personlige laget gjennom det
@@ -371,19 +343,12 @@ export function startSongLibrary(
     const generation = ++readGeneration;
     reading = true;
     options.changed({});
-    let result: PromiseSettledResult<LibrarySnapshot>, seen: number;
-    const pauses = [...retryPauses];
-    for (;;) {
-      // Endrer brukeren noe mens biblioteket leses, kan svaret være eldre enn endringen.
-      seen = edits;
-      [result] = await Promise.allSettled([storage.library()]);
-      if (generation !== readGeneration) return latestRead;
-      if (result.status === 'fulfilled' ? seen === edits : !pauses.length) break;
-      if (result.status === 'fulfilled') continue;
-      const pause = pauses.shift();
-      await new Promise(resolve => setTimeout(resolve, pause));
-      if (generation !== readGeneration) return latestRead;
-    }
+    const result = await readLibrary(
+      () => storage.library(),
+      () => edits,
+      () => generation === readGeneration,
+    );
+    if (!result) return latestRead;
     reading = false;
     try {
       if (result.status === 'rejected') throw result.reason;

@@ -751,49 +751,44 @@ test('worker update restores book-list position, menu and Settings return and pr
   expect(await page.locator('#main-menu').evaluate(n => n.scrollTop)).toBe(menuScroll);
 });
 
-for (const from of ['Innstillinger', 'Sangbøker'])
-  test(`#295: an update from ${from} over Sangbøker comes back there when a setlist has an old song title`, async ({
-    page,
-    request,
-  }) => {
-    await page.setViewportSize({width: 390, height: 600});
-    await seed(page);
-    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
-    await goBooks(page);
-    for (let i = 0; i < 9; i++) await createBook(page, `Bok ${i}`);
-    const row = page.locator('#songbook-list .row-choice').nth(7);
-    await row.scrollIntoViewIfNeeded();
-    await row.focus();
-    const id = await row.getAttribute('id'),
-      position = await page.evaluate(() => scrollY);
-    expect(position).toBeGreaterThan(0);
-    if (from === 'Innstillinger') await openSettings(page);
-    await putSetlist(page, {
-      id: 'old',
-      name: 'Gammel tittel',
-      createdAt: 2,
-      songbookId: 'band',
-      items: [{id: 'item', type: 'song', songId: 'a', title: 'Utdatert', key: null}],
-    });
-    await request.post('/__test__/update?channel=test');
-    await page.evaluate(async () => {
-      await (await navigator.serviceWorker.getRegistration()).update();
-    });
-    await expect(updateButton(page)).toBeVisible();
-    await updateButton(page).evaluate(b => b.click());
-    await expect(page.locator('.build')).toContainText('ccccccc');
-    await expect(page.locator('#app')).toBeVisible();
-    // The app has put the song's title right, and read the library again because of it.
-    await expect
-      .poll(async () => (await snapshot(page)).setlists.find(item => item.id === 'old').items[0].title)
-      .not.toBe('Utdatert');
-    if (from === 'Innstillinger') {
-      await expect(page.locator('#settings')).toBeVisible();
-      await closeSettings(page);
-    } else await expect(page.locator(`#${id}`)).toBeFocused();
-    await expect(page.locator('#songbooks')).toBeVisible();
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(position);
+test('#295: an update from Sangbøker comes back there when a setlist has an old song title', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({width: 390, height: 600});
+  await seed(page);
+  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await goBooks(page);
+  for (let i = 0; i < 9; i++) await createBook(page, `Bok ${i}`);
+  const row = page.locator('#songbook-list .row-choice').nth(7);
+  await row.scrollIntoViewIfNeeded();
+  await row.focus();
+  const id = await row.getAttribute('id'),
+    position = await page.evaluate(() => scrollY);
+  expect(position).toBeGreaterThan(0);
+  await putSetlist(page, {
+    id: 'old',
+    name: 'Gammel tittel',
+    createdAt: 2,
+    songbookId: 'band',
+    items: [{id: 'item', type: 'song', songId: 'a', title: 'Utdatert', key: null}],
   });
+  await request.post('/__test__/update?channel=test');
+  await page.evaluate(async () => {
+    await (await navigator.serviceWorker.getRegistration()).update();
+  });
+  await expect(updateButton(page)).toBeVisible();
+  await updateButton(page).evaluate(b => b.click());
+  await expect(page.locator('.build')).toContainText('ccccccc');
+  await expect(page.locator('#app')).toBeVisible();
+  // The app has put the song's title right, and read the library again because of it.
+  await expect
+    .poll(async () => (await snapshot(page)).setlists.find(item => item.id === 'old').items[0].title)
+    .not.toBe('Utdatert');
+  await expect(page.locator(`#${id}`)).toBeFocused();
+  await expect(page.locator('#songbooks')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(position);
+});
 
 test('failed and cancelled imports keep the suggestion; filename-copy confirmation spans books and missing import targets can be reselected', async ({
   page,

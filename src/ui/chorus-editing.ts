@@ -1,5 +1,6 @@
 import {actionButton} from './controls.ts';
 import type {EditorContext} from './editor-context.ts';
+import {chorusError} from './editor-messages.ts';
 import {setChorus, sourceBlocks, sourceLines} from '../domain/source-edit.ts';
 
 /** En pågående dragning med refrengverktøyet: ny blokk, eller flytting av en kant på en eksisterende. */
@@ -77,7 +78,7 @@ function showChorusHandles(root: HTMLElement, ctx: EditorContext, index: number)
           ),
         );
       } catch (e) {
-        ctx.showError(e instanceof Error ? e.message : 'Kunne ikke endre refrenget.');
+        ctx.showError(chorusError(e));
       }
     });
     section.append(h);

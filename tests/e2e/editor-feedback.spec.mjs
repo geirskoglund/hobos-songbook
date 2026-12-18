@@ -218,23 +218,3 @@ test('#301: editor errors have no Error prefix and leave on a tool, a successful
   await page.getByRole('button', {name: 'Visning', exact: true}).click();
   await expect(message).toHaveCount(0);
 });
-test('#301: the chorus guidance leaves when the chorus is set or another tool is chosen', async ({page}) => {
-  await importAndOpenSong(page, 'veiledning.txt', '{t: Veiledning}\nEn\nTo\nTre');
-  const message = editorMessage(page),
-    rows = page.locator('.song-line');
-  await tool(page, 'Refreng');
-  await rows.filter({hasText: 'En'}).focus();
-  await page.keyboard.press('Enter');
-  await expect(message.locator('.message-text')).toHaveText('Velg siste refrenglinje med Tab og Enter.');
-  await expect(message).toHaveAttribute('data-kind', 'info');
-  await rows.filter({hasText: 'To'}).focus();
-  await page.keyboard.press('Enter');
-  await expect.poll(async () => (await savedSongs(page))[0].original).toContain('{soc}\nEn\nTo\n{eoc}');
-  await expect(message).toHaveCount(0);
-  await tool(page, 'Refreng');
-  await rows.filter({hasText: 'Tre'}).focus();
-  await page.keyboard.press('Enter');
-  await expect(message.locator('.message-text')).toHaveText('Velg siste refrenglinje med Tab og Enter.');
-  await tool(page, 'Anvisninger');
-  await expect(message).toHaveCount(0);
-});

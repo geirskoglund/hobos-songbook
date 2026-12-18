@@ -5,6 +5,7 @@ import type {Songbook} from '../domain/songbook.ts';
 import {currentPage} from './layout.ts';
 import {listRow, setRowSelected, songbookFilter} from './list-controls.ts';
 import type {Messages} from './messages.ts';
+import {publicationMessages} from './publication-messages.ts';
 
 type Tab = 'unpublished' | 'published';
 const tabs: {id: Tab; label: string; icon: string}[] = [
@@ -176,20 +177,12 @@ export function publicationPage(
     }
     renderActions(visible);
   }
-  let readMessage: ReturnType<Messages['begin']> | undefined,
-    performMessage: ReturnType<Messages['begin']> | undefined,
-    offlineMessage: ReturnType<Messages['begin']> | undefined;
-  /** #298: vises bare her, hver gang siden åpnes uten nett og når nettet forsvinner mens den er åpen. */
-  function showOffline() {
-    offlineMessage = messages.begin('publication-offline');
-    offlineMessage.info('Uten nett. Publisering og avpublisering krever forbindelse til Dropbox.');
-  }
+  const said = publicationMessages(messages, () => navigator.onLine);
   async function open() {
-    // Siden kan også åpnes på nytt fra menyen mens den vises.
-    if (!navigator.onLine && !offlineMessage?.open()) showOffline();
+    said.opened();
     if (executing || !account) return;
     const now = ++ticket,
-      message = (readMessage = messages.begin('publication-read'));
+      message = said.reading();
     available = false;
     checking = true;
     render();
@@ -204,11 +197,9 @@ export function publicationPage(
       view = result.view;
       available = !result.message && navigator.onLine;
       if (available) bookFilter.refreshed(view.books);
-      // Uten nett er det boksen for uten nett som gjelder. Åpner brukeren en sang, er lesingen bare avbrutt.
-      if (result.message && navigator.onLine && (visible || !result.paused)) message.error(result.message);
+      if (result.message) message.failed(result.message, {visible, paused: result.paused});
     } catch {
-      if (now === ticket)
-        message.error('Kunne ikke lese publiseringsoversikten. Åpne Publisering igjen for å prøve på nytt.');
+      if (now === ticket) message.broke();
     } finally {
       if (now === ticket) {
         checking = false;
@@ -220,7 +211,7 @@ export function publicationPage(
     if (!enabled() || !chosen.size) return;
     const now = ticket,
       startedOnVisit = visit,
-      message = (performMessage = messages.begin('publication-perform'));
+      message = said.performing();
     const choices = Array.from(chosen, ([id, published]) => ({id, published}));
     executing = true;
     resultText = '';
@@ -236,13 +227,10 @@ export function publicationPage(
         resultText = actionText(published, moved.size - published);
       }
       const remaining = choices.length - result.completed.length;
-      const problem = remaining
-        ? `${remaining} gjenstår.${result.message ? ` ${result.message}` : ''}`
-        : result.message;
-      if (problem) message.error(problem);
+      message.done(remaining, result.message);
       available = !result.unavailable && navigator.onLine;
     } catch {
-      if (now === ticket) message.error('Kunne ikke kontrollere Dropbox-resultatet. De valgte handlingene er beholdt.');
+      if (now === ticket) message.broke();
     } finally {
       if (now === ticket) {
         executing = false;
@@ -256,19 +244,16 @@ export function publicationPage(
     visible = showing;
     visit++;
     resultText = '';
-    if (!visible) offlineMessage?.close();
-    else {
-      if (!navigator.onLine) showOffline();
-      render();
-    }
+    said.shown(visible);
+    if (visible) render();
   });
   window.addEventListener('online', () => {
-    offlineMessage?.end();
+    said.online();
     if (currentPage() === 'publication') void open();
   });
   window.addEventListener('offline', () => {
     available = false;
-    if (visible) showOffline();
+    said.offline(visible);
     render();
   });
   return {
@@ -282,8 +267,7 @@ export function publicationPage(
       view = {songs: [], setlists: [], books: []};
       resultText = '';
       available = checking = executing = false;
-      readMessage?.end();
-      performMessage?.end();
+      said.accountChanged();
       switcher.select('unpublished');
       if (id && currentPage() === 'publication') void open();
     },

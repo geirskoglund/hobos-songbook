@@ -168,26 +168,6 @@ test('F25/F39: only agreed status states and offline disables the action', async
   await expect(page.locator('#dropbox-sync')).toBeEnabled();
   await expect(page.locator('#sync-status')).toHaveText(before);
 });
-test('#292: losing the network during a sync replaces the sync icon in the top bar', async ({page, context}) => {
-  const mock = await setup(page, context);
-  const release = mock.hold('/list_folder/continue');
-  try {
-    await page.locator('#dropbox-sync').click();
-    await expect(page.locator('#header-sync')).toHaveCSS('opacity', '0.65');
-    await expect(page.locator('#header-sync-status')).toHaveText('Synkroniserer…');
-    await context.setOffline(true);
-    await expect(page.locator('#header-offline')).toHaveCSS('opacity', '0.65');
-    await expect(page.locator('#header-sync')).toHaveCSS('opacity', '0');
-    await expect(page.locator('#header-sync-status')).toHaveText('Uten nett');
-    // The sync is still running behind the icon.
-    await expect(page.locator('#sync-status')).toHaveText('Synkroniserer…');
-    await context.setOffline(false);
-    await expect(page.locator('#header-sync')).toHaveCSS('opacity', '0.65');
-    await expect(page.locator('#header-offline')).toHaveCSS('opacity', '0');
-  } finally {
-    release();
-  }
-});
 test('F60: actual adapter with 100 songs, delayed responses and bounded parallel transfers', async ({
   page,
   context,

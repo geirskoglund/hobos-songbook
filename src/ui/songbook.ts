@@ -3,6 +3,7 @@ import {byId} from './dom.ts';
 import {navigation} from './navigation.ts';
 import {currentPage, showPage, type Page} from './layout.ts';
 import type {Messages} from './messages.ts';
+import {headerStatus} from './header-status.ts';
 import {
   captureView,
   saveUpdateView,
@@ -227,12 +228,10 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
   }
   /** #292: the lost network goes before the sync icon. */
   function showHeaderStatus() {
-    const offline = !navigator.onLine,
-      syncing = !offline && cloud.syncing();
+    const {offline, syncing, hideEnvironment, text} = headerStatus(navigator.onLine, cloud.syncing());
     headerSync.parentElement!.toggleAttribute('data-offline', offline);
     headerSync.parentElement!.toggleAttribute('data-syncing', syncing);
-    environment?.setAttribute('aria-hidden', String(offline || syncing));
-    const text = offline ? 'Uten nett' : syncing ? 'Synkroniserer…' : '';
+    environment?.setAttribute('aria-hidden', String(hideEnvironment));
     if (text !== headerSyncStatus.textContent) headerSyncStatus.textContent = text;
   }
   window.addEventListener('online', showHeaderStatus);

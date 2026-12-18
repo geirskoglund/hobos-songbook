@@ -3,6 +3,7 @@ import {edgeScroll, lyricText} from './highlight-editor.ts';
 import {rowAt, type EditorContext} from './editor-context.ts';
 import {placeElement} from './element-placement.ts';
 import {clearChorusRange, finishChorusGesture, markChorusRange, type ChorusGesture} from './chorus-editing.ts';
+import {chorusError} from './editor-messages.ts';
 import {setChorus} from '../domain/source-edit.ts';
 
 /** Peker-, klikk- og tastaturbetjening av sangteksten i redigeringsmodus. Returnerer en funksjon som kobler fra. */
@@ -132,7 +133,7 @@ export function attachEditorInput(root: HTMLElement, ctx: EditorContext) {
             ctx.setTool();
             ctx.original(setChorus(ctx.session.song, first, index));
           } catch (e) {
-            ctx.showError(e instanceof Error ? e.message : 'Kunne ikke endre refrenget.');
+            ctx.showError(chorusError(e));
           }
         }
       } else {

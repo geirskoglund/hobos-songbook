@@ -14,7 +14,7 @@ import {nameDialog} from './name-dialog.ts';
 import {currentPage} from './layout.ts';
 import type {Messages} from './messages.ts';
 import {copyText} from './clipboard.ts';
-import {SyncFailure} from '../core/failure.ts';
+import {shareLink} from './share-link.ts';
 import {songbookDownload} from '../domain/download.ts';
 import {downloadFile} from './download.ts';
 
@@ -38,8 +38,7 @@ export function startSongbooks(
     status = document.getElementById('songbooks-status')!;
   let snapshot: LibrarySnapshot = {songs: [], songbooks: [], personal: [], setlists: []},
     writing: Promise<void> | undefined,
-    nameEditor: ReturnType<typeof nameDialog> | undefined,
-    sharing = false;
+    nameEditor: ReturnType<typeof nameDialog> | undefined;
   const add = floatingAction('Ny sangbok', () => edit(add));
   add.id = 'add-songbook';
   add.disabled = true;
@@ -79,9 +78,9 @@ export function startSongbooks(
                     {
                       name: 'Kopier delingslenke',
                       icon: 'status-delt',
-                      disabled: !navigator.onLine || sharing,
+                      disabled: !navigator.onLine || share.busy(),
                       run: () => {
-                        void copyShare(book.id);
+                        void share.copy(book.id);
                       },
                     },
                   ]
@@ -122,74 +121,36 @@ export function startSongbooks(
     if (render && currentPage() !== 'songbooks') draw();
     return read;
   }
-  /**
-   * Kopier delingslenke. Status og resultat vises i meldingsboksen. Går brukeren ut av Sangbøker før lenken
-   * er klar, er forsøket avbrutt, også om brukeren kommer tilbake før svaret (#297).
-   */
-  async function copyShare(id: string, authorized = true) {
-    if (!authorized) {
-      messages
-        .begin('share-link')
-        .error('Dropbox ga ikke tilgang til delingslenker. Velg Kopier delingslenke for å prøve igjen.');
-      return;
-    }
-    const account = options.account();
-    if (!account || sharing || !navigator.onLine || currentPage() !== 'songbooks') return;
-    sharing = true;
-    const message = messages.begin('share-link');
-    let left = false;
-    const leave = () => {
-      if (currentPage() === 'songbooks') return;
-      left = true;
-      message.cancel();
-    };
-    document.addEventListener('app-layout', leave);
-    const linkDone = () => document.removeEventListener('app-layout', leave);
-    const stillHere = () => options.account() === account && !left;
-    message.status('Henter delingslenke fra Dropbox…');
-    try {
-      const url = await options.shareBook(id);
-      linkDone();
-      if (!stillHere()) return message.cancel();
-      if (!url) return message.end();
-      try {
-        await copyText(url, document.getElementById('songbooks')!);
-        message.info('Delingslenken er kopiert.');
-      } catch {
-        message.end();
-        if (options.account() !== account || currentPage() !== 'songbooks') return;
-        const box = dialogFrame('Delingslenke', 'name-dialog');
-        const heading = controlHeading('Kopier delingslenken', 'status-delt');
-        const content = document.createElement('div');
-        const hint = document.createElement('p');
-        hint.textContent = 'Kopier lenken fra feltet nedenfor.';
-        const field = textInput('manual-share-link', url, 'Delingslenke');
-        field.readOnly = true;
-        field.dataset.copyable = '';
-        content.append(hint, field);
-        const actions = dialogFooter([{id: 'close', label: 'Lukk', icon: 'kryss', run: () => lifecycle.close()}]);
-        box.append(heading, content, actions);
-        const lifecycle = openDialog(box, {
-          opener: document.getElementById(`songbook-menu-${id}`) ?? add,
-          focus: field,
-        });
-        field.select();
-      }
-    } catch (error) {
-      if (!stillHere()) message.cancel();
-      else
-        message.error(
-          error instanceof SyncFailure && /^(dropbox\.sharing-|publication\.shared-folder)/.test(error.info.stage)
-            ? error.message
-            : navigator.onLine
-              ? 'Kunne ikke hente delingslenken fra Dropbox. Prøv igjen.'
-              : 'Uten nett. Delingslenken krever forbindelse til Dropbox.',
-        );
-    } finally {
-      linkDone();
-      sharing = false;
-    }
-  }
+  const share = shareLink({
+    messages,
+    account: options.account,
+    online: () => navigator.onLine,
+    here: () => currentPage() === 'songbooks',
+    onPageChange: listener => {
+      document.addEventListener('app-layout', listener);
+      return () => document.removeEventListener('app-layout', listener);
+    },
+    shareBook: options.shareBook,
+    copy: url => copyText(url, document.getElementById('songbooks')!),
+    copyByHand(id, url) {
+      const box = dialogFrame('Delingslenke', 'name-dialog');
+      const heading = controlHeading('Kopier delingslenken', 'status-delt');
+      const content = document.createElement('div');
+      const hint = document.createElement('p');
+      hint.textContent = 'Kopier lenken fra feltet nedenfor.';
+      const field = textInput('manual-share-link', url, 'Delingslenke');
+      field.readOnly = true;
+      field.dataset.copyable = '';
+      content.append(hint, field);
+      const actions = dialogFooter([{id: 'close', label: 'Lukk', icon: 'kryss', run: () => lifecycle.close()}]);
+      box.append(heading, content, actions);
+      const lifecycle = openDialog(box, {
+        opener: document.getElementById(`songbook-menu-${id}`) ?? add,
+        focus: field,
+      });
+      field.select();
+    },
+  });
   function edit(opener: HTMLElement, book?: Songbook, selected?: (id: string) => void) {
     const id = book?.id ?? crypto.randomUUID();
     nameEditor = nameDialog({
@@ -394,7 +355,7 @@ export function startSongbooks(
     chooseTarget,
     targetControl,
     bookName: (id: string) => snapshot.songbooks.find(book => book.id === id)?.name,
-    copyShare,
+    copyShare: share.copy,
     dirty: () => Boolean(writing || nameEditor?.dirty()),
     beforeUpdate: async () => {
       if (writing) await writing;

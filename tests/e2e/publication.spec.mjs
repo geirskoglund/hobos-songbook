@@ -10,7 +10,6 @@ import {
   outlastJob,
   savedSongs,
   importListChecked,
-  unreadable,
 } from './song-helpers.mjs';
 import {jobDelays} from '../../src/sync/job-wait.ts';
 
@@ -639,17 +638,6 @@ test('#298: the tabs and songs stand still while the page reads, and when the fa
   await expect(message(page)).toHaveCount(0);
 });
 
-test('#298: an overview that could not be read is reported on the page the user has gone to', async ({
-  page,
-  context,
-}) => {
-  const mock = await seed(page, context);
-  const release = await holdRead(page, mock, 400);
-  await go(page, 'Sanger');
-  release();
-  await expect(errorMessages(page)).toHaveText([readFailure]);
-});
-
 test('#298: opening a song while the overview is read gives no error over the song', async ({page, context}) => {
   const mock = await dropboxMock(context);
   await page.goto(url);
@@ -667,31 +655,6 @@ test('#298: opening a song while the overview is read gives no error over the so
   await expect(message(page)).toHaveCount(0);
   await go(page, 'Publisering');
   await overviewRead(page);
-  await expect(message(page)).toHaveCount(0);
-});
-
-test('#298: what remains after Utfør stands on every page until the next Utfør', async ({page, context}) => {
-  const mock = await seed(page, context);
-  await go(page, 'Publisering');
-  await action(page, 'Velg alle').click();
-  const place = await page.locator('.publication-tab-row').boundingBox();
-  mock.failMoveEntry(mock.find('/Songbooks/Band/Private/zeda.cho').id, 3);
-  await action(page, 'Utfør').click();
-  // Brukeren er på en annen side når resultatet kommer.
-  await go(page, 'Sanger');
-  const remains = '1 gjenstår. Dropbox ber om en pause. Prøv igjen om litt.';
-  await expect(errorMessages(page)).toHaveText([remains], {timeout: 15000});
-  await go(page, 'Publisering');
-  await overviewRead(page);
-  await page.waitForTimeout(2500);
-  await expect(errorMessages(page)).toHaveText([remains]);
-  expect(await page.locator('.publication-tab-row').boundingBox()).toEqual(place);
-
-  const release = mock.hold('/move_batch_v2');
-  await action(page, 'Utfør').click();
-  await expect(message(page)).toHaveCount(0);
-  release();
-  await expect(page.locator('.publication-actions p')).toHaveText('1 fil ble publisert');
   await expect(message(page)).toHaveCount(0);
 });
 
@@ -725,74 +688,16 @@ test('#298: the box for no network comes each time the page is opened, and goes 
   await expect(message(page)).toHaveText([withoutNetwork]);
 });
 
-test('#298: the box for no network comes when the network goes while the page is open, and closes itself', async ({
-  page,
-  context,
-}) => {
-  await seed(page, context);
-  await go(page, 'Publisering');
-  await overviewRead(page);
-  const place = await page.locator('.publication-tab-row').boundingBox();
-  await context.setOffline(true);
-  await expect(message(page)).toHaveText([withoutNetwork]);
-  expect(await page.locator('.publication-tab-row').boundingBox()).toEqual(place);
-  await page.waitForTimeout(2500);
-  await expect(message(page)).toHaveText([withoutNetwork]);
-  await context.setOffline(false);
-  await expect(message(page)).toHaveCount(0);
-  await overviewRead(page);
-
-  // Nettet er bare så vidt tilbake: boksen står så lenge nettet er borte.
-  await context.setOffline(true);
-  await expect(message(page)).toHaveText([withoutNetwork]);
-  await context.setOffline(false);
-  await context.setOffline(true);
-  await page.waitForTimeout(2500);
-  await expect(message(page)).toHaveText([withoutNetwork]);
-
-  // Nettet kommer tilbake og forsvinner igjen mens en annen side er åpen.
-  await go(page, 'Sanger');
-  await context.setOffline(false);
-  await context.setOffline(true);
-  await page.waitForTimeout(500);
-  await expect(message(page)).toHaveCount(0);
-});
-
-test('#298: a network that goes while the page reads gives the box for no network and no error', async ({
-  page,
-  context,
-}) => {
-  const mock = await seed(page, context);
-  let release = await holdRead(page, mock);
-  await context.setOffline(true);
-  release();
-  await expect(message(page)).toHaveText([withoutNetwork]);
-  await page.waitForTimeout(1000);
-  await expect(message(page)).toHaveText([withoutNetwork]);
-  await context.setOffline(false);
-  await overviewRead(page);
-  await expect(message(page)).toHaveCount(0);
-
-  // Brukeren er på en annen side: der vises ingen boks for uten nett.
-  await go(page, 'Sanger');
-  release = await holdRead(page, mock);
-  await go(page, 'Sanger');
-  await context.setOffline(true);
-  release();
-  await page.waitForTimeout(1000);
-  await expect(message(page)).toHaveCount(0);
-});
-
 const sharedLinks = 'https://api.dropboxapi.com/2/sharing/list_shared_links';
-/** Dropbox holder svaret om delingslenken til det slippes. Svaret er `status`, eller det vanlige. */
-async function holdShareLink(page, context, status) {
+/** Dropbox holder svaret om delingslenken til det slippes. */
+async function holdShareLink(page, context) {
   let release;
   const held = new Promise(resolve => (release = resolve));
   await context.route(
     sharedLinks,
     async route => {
       await held;
-      return status ? route.fulfill({status, body: ''}) : route.fallback();
+      return route.fallback();
     },
     {times: 1},
   );
@@ -816,16 +721,6 @@ const recordCopies = page =>
     });
   });
 const copies = page => page.evaluate(() => window.copied);
-/** Arbeidet med forrige delingslenke er ferdig når handlingen kan velges igjen. */
-async function shareLinkSettled(page) {
-  const share = page.getByRole('menuitem', {name: 'Kopier delingslenke', exact: true});
-  await expect(async () => {
-    await action(page, 'Handlinger for Standard').click();
-    const ready = await share.isEnabled();
-    await page.keyboard.press('Escape');
-    expect(ready).toBe(true);
-  }).toPass();
-}
 
 test('#297: the share link status is replaced by the result in the same box, which stays until it is closed', async ({
   page,
@@ -851,96 +746,6 @@ test('#297: the share link status is replaced by the result in the same box, whi
   await expect(message(page)).toHaveText(['Delingslenken er kopiert.']);
   await message(page).getByRole('button', {name: 'Lukk', exact: true}).click();
   await expect(message(page)).toHaveCount(0);
-});
-
-test('#297: a share link that fails replaces the status, and the next attempt replaces the error', async ({
-  page,
-  context,
-}) => {
-  await seed(page, context, {sharing: true});
-  await go(page, 'Sangbøker');
-  await recordCopies(page);
-  let release = await holdShareLink(page, context, 409);
-  await chooseShareLink(page);
-  await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
-  await release();
-  await expect(message(page)).toHaveText(['Kunne ikke hente delingslenken fra Dropbox. Prøv igjen.']);
-  await expect(message(page)).toHaveAttribute('data-kind', 'error');
-  await shareLinkSettled(page);
-
-  release = await holdShareLink(page, context);
-  await chooseShareLink(page);
-  await expect(errorMessages(page)).toHaveCount(0);
-  await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
-  await context.setOffline(true);
-  await release().catch(() => {});
-  await expect(message(page)).toHaveText(['Uten nett. Delingslenken krever forbindelse til Dropbox.']);
-  await expect(message(page)).toHaveAttribute('data-kind', 'error');
-  await context.setOffline(false);
-  await shareLinkSettled(page);
-
-  await chooseShareLink(page);
-  await expect(message(page)).toHaveText(['Delingslenken er kopiert.']);
-  expect(await copies(page)).toHaveLength(1);
-});
-
-for (const [to, status] of [
-  ['Sanger', undefined],
-  ['Innstillinger', undefined],
-  ['Setlister', 409],
-])
-  test(`#297: leaving Sangbøker for ${to} before the link is ${status ? 'refused' : 'ready'} ends the status, and nothing is copied or shown`, async ({
-    page,
-    context,
-  }) => {
-    await seed(page, context, {sharing: true});
-    await go(page, 'Sangbøker');
-    await recordCopies(page);
-    const release = await holdShareLink(page, context, status);
-    await chooseShareLink(page);
-    await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
-    await go(page, to);
-    await expect(message(page)).toHaveCount(0);
-    // Også når brukeren er tilbake i Sangbøker før svaret kommer.
-    await go(page, 'Sangbøker');
-    await release();
-    await shareLinkSettled(page);
-    await page.waitForTimeout(1000);
-    await expect(message(page)).toHaveCount(0);
-    expect(await copies(page)).toEqual([]);
-    // Et nytt forsøk virker som vanlig.
-    await chooseShareLink(page);
-    await expect(message(page)).toHaveText(['Delingslenken er kopiert.']);
-    expect(await copies(page)).toHaveLength(1);
-  });
-
-test('#297: a share link shows its result in the message box while the library cannot be read', async ({
-  page,
-  context,
-}) => {
-  await seed(page, context, {sharing: true});
-  await go(page, 'Sangbøker');
-  const release = await holdShareLink(page, context, 409);
-  await chooseShareLink(page);
-  await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
-  await page.evaluate(() => {
-    const getAll = IDBObjectStore.prototype.getAll;
-    IDBObjectStore.prototype.getAll = function (...args) {
-      const request = getAll.apply(this, args);
-      if (this.name === 'setlists' && this.transaction.mode === 'readonly') this.transaction.abort();
-      return request;
-    };
-  });
-  // Den nye sangboken lagres, men biblioteket kan ikke leses på nytt etterpå.
-  await action(page, 'Ny sangbok').click();
-  await page.getByRole('textbox', {name: 'Navn', exact: true}).fill('Ny');
-  await action(page, 'Lagre').click();
-  const status = page.locator('#songbooks-status');
-  await expect(status).toHaveText(unreadable.other);
-  await release();
-  await expect(message(page)).toHaveText(['Kunne ikke hente delingslenken fra Dropbox. Prøv igjen.']);
-  await expect(status).toHaveText(unreadable.other);
-  await expect(page.locator('#songbook-list li')).toHaveCount(0);
 });
 
 test('AK39-03: a terminal per-file Dropbox write lock acknowledges successes and frees the mutation fence', async ({

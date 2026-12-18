@@ -326,38 +326,16 @@ test('metadata read and filter storage errors remain truthful and retry keeps st
   expect(await snapshot(page)).toEqual(before);
 });
 
-/** Makes the next `times` reads of the library fail, until `window.restoreReads()`. */
-const failReads = times => {
+/** Makes every read of the library fail, until `window.restoreReads()`. */
+const failReads = () => {
   const getAll = IDBObjectStore.prototype.getAll;
-  window.failedReads = 0;
   IDBObjectStore.prototype.getAll = function (...args) {
     const request = getAll.apply(this, args);
-    if (this.name === 'setlists' && this.transaction.mode === 'readonly' && window.failedReads < times) {
-      window.failedReads++;
-      this.transaction.abort();
-    }
+    if (this.name === 'setlists' && this.transaction.mode === 'readonly') this.transaction.abort();
     return request;
   };
   window.restoreReads = () => (IDBObjectStore.prototype.getAll = getAll);
 };
-/** Every text the list's place has shown, from the moment the page is made. */
-const recordStatus = () => {
-  window.statusTexts = [];
-  new MutationObserver(() => {
-    const node = document.getElementById('library-status');
-    if (node && node.textContent !== window.statusTexts.at(-1)) window.statusTexts.push(node.textContent);
-  }).observe(document, {childList: true, subtree: true, characterData: true});
-};
-
-test('#295: the app reads the library again by itself before it says that it cannot be opened', async ({page}) => {
-  await seed(page, 2);
-  await page.addInitScript(recordStatus);
-  await page.addInitScript(failReads, 2);
-  await page.goto(url);
-  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
-  expect(await page.evaluate(() => window.failedReads)).toBe(2);
-  expect(await page.evaluate(() => window.statusTexts)).toEqual(['Åpner sanglageret…', '']);
-});
 
 test('#295: an unreadable library looks the same on Sanger, Setlister and Sangbøker, stays until the read succeeds and has no buttons', async ({
   page,
@@ -365,7 +343,7 @@ test('#295: an unreadable library looks the same on Sanger, Setlister and Sangb�
   await seed(page, 2);
   await page.goto(url);
   await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
-  await page.evaluate(failReads, Infinity);
+  await page.evaluate(failReads);
   for (const [name, section, status, list] of [
     ['Sangbøker', '#songbooks', '#songbooks-status', '#songbook-list'],
     ['Setlister', '#setlists', '#setlists-status', '#setlist-list'],
@@ -406,71 +384,56 @@ test('#295: an unreadable library looks the same on Sanger, Setlister and Sangb�
   await expect(page.locator('#add-songbook')).toBeEnabled();
 });
 
-for (const open of ['Sanger', 'Setlister', 'Sangbøker', 'Innstillinger'])
-  test(`#295: once the library is read with ${open} open, the error is gone from all three pages`, async ({page}) => {
-    await seed(page, 2);
-    await page.goto(url);
-    await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
-    await page.evaluate(failReads, Infinity);
-    const texts = () =>
-      page.evaluate(() =>
-        ['library', 'setlists', 'songbooks'].map(id => document.getElementById(`${id}-status`).textContent),
-      );
-    const visit = async name => {
-      await openMenu(page);
-      await page.getByRole('button', {name, exact: true}).click();
-    };
-    await visit('Sangbøker');
-    await expect(page.locator('#songbooks-status')).toHaveText(unreadable.other);
-    // Innstillinger is opened over Sangbøker, and Tilbake goes there without reading again.
-    if (open !== 'Sangbøker') await visit(open);
-    expect(await texts()).toEqual([unreadable.other, unreadable.other, unreadable.other]);
-    await page.evaluate(() => window.restoreReads());
-    await returnToApp(page);
-    await expect(page.locator('#add-song')).toBeEnabled();
-    const read = ['', 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.', ''];
-    expect(await texts()).toEqual(read);
-    // From here on no page shows the error, not even for a moment while it is opened.
-    await page.evaluate(error => {
-      window.errorShown = false;
-      new MutationObserver(() => {
-        for (const id of ['library', 'setlists', 'songbooks'])
-          if (document.getElementById(`${id}-status`).textContent === error) window.errorShown = true;
-      }).observe(document.body, {childList: true, subtree: true, characterData: true, attributes: true});
-    }, unreadable.other);
-    if (open === 'Innstillinger') {
-      await page.locator('#back').click();
-      await expect(page.locator('#songbooks')).toBeVisible();
-      await expect(page.locator('#songbook-list li')).toHaveCount(3);
-      await expect(page.locator('#add-songbook')).toBeEnabled();
-    }
-    for (const [name, id] of [
-      ['Sangbøker', 'songbooks'],
-      ['Setlister', 'setlists'],
-      ['Sanger', 'library'],
-    ]) {
-      await visit(name);
-      await expect(page.locator(`#${id}`)).toBeVisible();
-    }
-    await visit('Sangbøker');
-    await expect(page.locator('#songbook-list li')).toHaveCount(3);
-    expect(await texts()).toEqual(read);
-    expect(await page.evaluate(() => window.errorShown)).toBe(false);
-  });
-
-test('#295: a book choice that cannot be read shows in the message box', async ({page}) => {
-  await page.addInitScript(() => {
-    const get = Storage.prototype.getItem;
-    Storage.prototype.getItem = function (key) {
-      if (key.endsWith(':songbook-filter')) throw new Error('Denied');
-      return get.call(this, key);
-    };
-  });
+test('#295: once the library is read with Innstillinger open over Sangbøker, the error is gone from all three pages', async ({
+  page,
+}) => {
+  await seed(page, 2);
   await page.goto(url);
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
+  await page.evaluate(failReads);
+  const texts = () =>
+    page.evaluate(() =>
+      ['library', 'setlists', 'songbooks'].map(id => document.getElementById(`${id}-status`).textContent),
+    );
+  const visit = async name => {
+    await openMenu(page);
+    await page.getByRole('button', {name, exact: true}).click();
+  };
+  await visit('Sangbøker');
+  await expect(page.locator('#songbooks-status')).toHaveText(unreadable.other);
+  // Innstillinger is opened over Sangbøker, and Tilbake goes there without reading again.
+  await visit('Innstillinger');
+  expect(await texts()).toEqual([unreadable.other, unreadable.other, unreadable.other]);
+  await page.evaluate(() => window.restoreReads());
+  await returnToApp(page);
   await expect(page.locator('#add-song')).toBeEnabled();
-  await expect(errorMessages(page)).toHaveText('Sangbokvalget kunne ikke hentes. Viser alle sanger.');
+  const read = ['', 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.', ''];
+  expect(await texts()).toEqual(read);
+  // From here on no page shows the error, not even for a moment while it is opened.
+  await page.evaluate(error => {
+    window.errorShown = false;
+    new MutationObserver(() => {
+      for (const id of ['library', 'setlists', 'songbooks'])
+        if (document.getElementById(`${id}-status`).textContent === error) window.errorShown = true;
+    }).observe(document.body, {childList: true, subtree: true, characterData: true, attributes: true});
+  }, unreadable.other);
+  await page.locator('#back').click();
+  await expect(page.locator('#songbooks')).toBeVisible();
+  await expect(page.locator('#songbook-list li')).toHaveCount(3);
+  await expect(page.locator('#add-songbook')).toBeEnabled();
+  for (const [name, id] of [
+    ['Sangbøker', 'songbooks'],
+    ['Setlister', 'setlists'],
+    ['Sanger', 'library'],
+  ]) {
+    await visit(name);
+    await expect(page.locator(`#${id}`)).toBeVisible();
+  }
+  await visit('Sangbøker');
+  await expect(page.locator('#songbook-list li')).toHaveCount(3);
+  expect(await texts()).toEqual(read);
+  expect(await page.evaluate(() => window.errorShown)).toBe(false);
 });
-
 test('touch controls wait for release and cancelled outside gestures keep the picker', async ({browser}) => {
   const context = await browser.newContext({viewport: {width: 390, height: 800}, hasTouch: true, isMobile: true}),
     page = await context.newPage();

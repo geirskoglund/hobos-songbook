@@ -20,6 +20,7 @@ import {readOnlyImport, type EditSession} from '../domain/edit-session.ts';
 import {importedSong} from '../domain/song.ts';
 import {personalTempoAllowed} from '../domain/song-details.ts';
 import type {Messages} from './messages.ts';
+import {editorMessages} from './editor-messages.ts';
 
 /**
  * Redigeringsmodus for én sang. Editoren eier verktøyet, valget og den åpne kontrollen; delmodulene
@@ -57,29 +58,11 @@ export function createSongEditor(
     personalTempo: personalTempoAllowed(parseChordPro(session.song.original, session.song.title).tempo, imported),
   });
   /** Feilen eller veiledningen som vises i meldingsboksen (#301). */
-  let message: ReturnType<Messages['begin']> | undefined;
-  function say(kind: 'info' | 'error', text: string) {
-    message = messages.begin('edit:song');
-    if (kind === 'info') message.info(text);
-    else
-      message.error(
-        text,
-        text.includes('Råtekst')
-          ? {
-              label: 'Råtekst',
-              run: () => {
-                if (body) run('raw', toolbar.element);
-              },
-            }
-          : undefined,
-      );
-  }
-  const showError = (text: string) => say('error', text);
-  /** Feilen eller veiledningen gjelder ikke lenger, og forsvinner av seg selv. */
-  function clearMessage() {
-    message?.end();
-    message = undefined;
-  }
+  const said = editorMessages(messages, () => {
+    if (body) run('raw', toolbar.element);
+  });
+  const showError = said.error,
+    clearMessage = said.clear;
   function paintTools() {
     toolbar.paint({canUndo: session.canUndo(), canRedo: session.canRedo(), selected: Boolean(selected), tool});
     body?.setAttribute('data-tool', tool ?? '');
@@ -339,7 +322,7 @@ export function createSongEditor(
     run,
     save: () => change(),
     showError,
-    showInfo: text => say('info', text),
+    showInfo: said.info,
   };
   /** Legger til sluttposisjonen og kobler akkordene i visningen til posisjonene deres i originalteksten. */
   function decorate(root: HTMLElement) {

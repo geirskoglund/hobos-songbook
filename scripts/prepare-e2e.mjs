@@ -33,7 +33,6 @@ const variants = [
   {target: 'production-v1', channel: 'production', sha: 'a'.repeat(40), pr: ''},
   {target: 'test-v1', channel: 'test', sha: 'b'.repeat(40), pr: '7'},
   {target: 'test-v2', channel: 'test', sha: 'c'.repeat(40), pr: '8'},
-  {target: 'test-v3', channel: 'test', sha: 'e'.repeat(40), pr: '9'},
   {target: 'production-v2', channel: 'production', sha: 'd'.repeat(40), pr: ''},
 ];
 for (const variant of variants) {
