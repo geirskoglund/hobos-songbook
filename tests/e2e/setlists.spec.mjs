@@ -2825,18 +2825,20 @@ test('#300: a save the app knows is refused keeps its own text, at once and with
   await expect(restartButton(page)).toHaveCount(0);
   expect(await songWrites(page)).toBe(1);
 });
-test('#300: a save from Råtekst the app knows is refused gives its own text in the dialog, at once', async ({page}) => {
+test('#300: a save from Råtekst the app knows is refused is told in the dialog as before, and with its own text in the message box, at once', async ({
+  page,
+}) => {
   await openHold(page);
-  await countErrors(page);
   await tool(page, 'Råtekst');
   await importStored(page, 'hold');
   await countSongWrites(page);
   await page.locator('#original-text').fill('{title: Hold On}\nNy tekst');
   const raw = page.getByRole('dialog', {name: 'Råtekst', exact: true});
   await raw.getByRole('button', {name: 'Lagre', exact: true}).click();
-  await expect(raw.locator('.field-error')).toHaveText('Importerte sanger kan ikke redigeres.');
+  await expect(raw.locator('.field-error')).toHaveText('Kunne ikke lagre. Teksten er beholdt; prøv igjen.');
+  await expect(errorMessages(page)).toHaveText(/^Importerte sanger kan ikke redigeres\.\s*$/);
+  await expect(restartButton(page)).toHaveCount(0);
   expect(await songWrites(page)).toBe(1);
-  expect(await page.evaluate(() => window.shownErrors)).toBe(0);
 });
 test('#300: a song that cannot be opened a few times is opened by the app itself, without a message', async ({
   page,

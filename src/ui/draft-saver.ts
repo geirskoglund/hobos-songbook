@@ -146,8 +146,7 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
   document.addEventListener('visibilitychange', returned);
   window.addEventListener('focus', returned);
   /**
-   * `rawCommit`: Råtekst lagrer, og viser selv feilen i dialogen; kaster RefusedChange når appen kjenner
-   * årsaken. `own`: appen prøver på nytt selv, uten at
+   * `rawCommit`: Råtekst lagrer, og viser selv feilen i dialogen. `own`: appen prøver på nytt selv, uten at
    * brukeren har gjort noe.
    */
   async function flush(rawCommit = false, own = false): Promise<boolean> {
@@ -156,7 +155,6 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
     if (!own) tell = true;
     if (saving) return saving;
     postponed = false;
-    let refused: RefusedChange | undefined;
     saving = (async () => {
       let pauses = [...retryPauses];
       const saveOnce = async () => {
@@ -219,15 +217,13 @@ export function createDraftSaver<D extends FileDraft<S>, S, K extends FileField>
           message.end();
           return false;
         }
-        if (!rawCommit) failed(error);
-        else if (error instanceof RefusedChange) refused = error;
+        // Råtekst viser selv feilen i dialogen; kjenner appen årsaken, står den i meldingsboksen bak (#300).
+        if (!rawCommit || error instanceof RefusedChange) failed(error);
         return false;
       }
     })();
     try {
-      const ok = await saving;
-      if (!ok && refused) throw refused;
-      return ok;
+      return await saving;
     } finally {
       saving = undefined;
       tell = false;
