@@ -17,6 +17,11 @@ test('each level reaches its full width, never more, and varies while the level 
   }
 });
 
+test('the variation is small enough to tell the levels apart: no stroke is shorter than 45 % of the full width', () => {
+  for (const level of levels)
+    for (const {width} of dynamicsWaveform([{y: 0, level}], 4000)) assert.ok(width >= fullWidths[level] * 0.45);
+});
+
 test('the strokes are dense and stay inside the height of the song', () => {
   const strokes = dynamicsWaveform([{y: 0, level: 3}], 101);
   assert.deepEqual(
