@@ -354,3 +354,59 @@ test('#130: a received setlist shows in Setlister with only Visning, and Duplise
   expect(mock.find('/Songbooks/Standard/Private/Konsert (kopi).setlist')).toBeTruthy();
   expect(JSON.parse(mock.find(`${base}/Konserter/Konsert.setlist`).text)).toEqual(setlist);
 });
+
+test('#303: an imported song deleted in another tab and kept with Behold is a private own song that Slett import og innhold does not delete', async ({
+  page,
+  context,
+}) => {
+  const mock = await dropboxMock(context, {sharing: true});
+  mock.shareForeign(source, {files: {'/Alfa.cho': '{t: Alfa}\n[C]Ord'}});
+  await page.goto(url);
+  await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
+  mock.put(
+    '/.app/imports.json',
+    JSON.stringify({version: 1, imports: {bandet: {name: 'Bandet', folder: source, songbookId: 'standard'}}}),
+  );
+  mock.put(base, '', true);
+  await synchronize(page);
+  await goSongs(page);
+  await page.locator('#song-list .row-choice', {hasText: 'Alfa'}).click();
+  await page.getByRole('button', {name: 'Rediger', exact: true}).click();
+  const [alfa] = await savedSongs(page);
+  // Another tab deletes the song with its personal layer.
+  await page.evaluate(
+    id =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test');
+        request.onsuccess = () => {
+          const tx = request.result.transaction(['songs', 'personal'], 'readwrite');
+          tx.objectStore('songs').delete(id);
+          tx.objectStore('personal').delete(id);
+          tx.oncomplete = () => resolve(request.result.close());
+        };
+      }),
+    alfa.id,
+  );
+  await page.locator('.edit-toolbar').getByRole('button', {name: 'Capo', exact: true}).click();
+  await page.getByRole('button', {name: 'Øk capo', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Slettet i en annen fane', exact: true});
+  await dialog.getByRole('button', {name: 'Behold', exact: true}).click();
+  await expect.poll(async () => (await savedSongs(page)).filter(song => song.id !== alfa.id).length).toBe(1);
+  const kept = (await savedSongs(page)).find(song => song.id !== alfa.id);
+  expect(kept.origin.kind).toBe('local');
+  await page.keyboard.press('Escape');
+  await page.locator('#back').click();
+  await expect(page.locator('#library')).toBeVisible();
+
+  // The kept song is in the songbook's Private folder, and removing the import with its content leaves it.
+  await synchronize(page);
+  await expect.poll(() => Boolean(mock.find('/Songbooks/Standard/Private/Alfa.cho'))).toBe(true);
+  await page.getByRole('button', {name: 'Handlinger for Bandet'}).click();
+  await page.getByRole('menuitem', {name: 'Slett import og innhold'}).click();
+  await page.getByRole('dialog', {name: 'Slett import og innhold'}).getByRole('button', {name: 'Slett'}).click();
+  await expect(page.locator('#import-list > *')).toHaveCount(0);
+  await expect(page.locator('#dropbox-sync')).not.toHaveAttribute('data-syncing');
+  await synchronize(page);
+  expect((await savedSongs(page)).map(song => song.id)).toContain(kept.id);
+  expect(mock.find('/Songbooks/Standard/Private/Alfa.cho')).toBeTruthy();
+});

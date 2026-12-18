@@ -93,9 +93,8 @@ export function startSongPage(
           `Sangen "${title}" er endret både her og i en annen fane. Hvilken versjon skal gjelde?`,
           [
             {id: 'here', label: 'Denne fanen', value: 'here'},
-            {id: 'there', label: 'Den andre fanen', value: 'there'},
-            // Som ved synkkonflikt for en sang.
-            {id: 'copy', label: 'Opprett ny fil', value: 'copy', primary: true},
+            {id: 'there', label: 'Den andre fanen', value: 'there', primary: true},
+            {id: 'copy', label: 'Opprett ny fil', value: 'copy'},
           ],
         );
         if (!choice) throw new ChoicePostponed();
@@ -140,12 +139,9 @@ export function startSongPage(
   async function keep(draft: EditSession, snapshot: ReturnType<EditSession['snapshot']>, how: 'copy' | 'keep') {
     const old = snapshot.song.id,
       id = crypto.randomUUID();
-    // En ny fil er en egen sang, som ved synkkonflikt.
-    const song: Song = {
-      ...snapshot.song,
-      id,
-      ...(how === 'copy' ? {origin: {...snapshot.song.origin, kind: 'local' as const}} : {}),
-    };
+    // Den nye sangen er en egen sang, som ved Opprett ny fil ved synkkonflikt. En importert sang med ny ID
+    // ville synken ellers ikke lagre i Dropbox.
+    const song: Song = {...snapshot.song, id, origin: {...snapshot.song.origin, kind: 'local'}};
     const personal = copyPersonal(snapshot.personal, id);
     let saved: Song | null;
     try {

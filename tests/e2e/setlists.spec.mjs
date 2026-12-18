@@ -3863,6 +3863,8 @@ test('#303: a song changed in another tab asks which version applies; Escape put
     'Sangen "Ny tittel" er endret både her og i en annen fane. Hvilken versjon skal gjelde?',
   );
   await expect(dialog.getByRole('button')).toHaveText(['Denne fanen', 'Den andre fanen', 'Opprett ny fil']);
+  // The same dialog as for a setlist: Den andre fanen is the primary button.
+  await expect(dialog.locator('button.primary')).toHaveText(['Den andre fanen']);
   await postpone(page, dialog);
   await expect(page.locator('.message')).toHaveCount(0);
   await expect(page.locator('#song-title')).toHaveText('Ny tittel');
