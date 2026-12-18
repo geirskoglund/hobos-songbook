@@ -23,9 +23,8 @@ export interface SongViewOptions {
   chartReleased: boolean;
   chartChanged: (released: boolean) => void;
   /** Lagrer om en gjentatt refrengforekomst skal vises utfoldet. */
-  saveChorus: (occurrence: string, expanded: boolean) => Promise<void>;
-  chorusSaved: () => void;
-  chorusFailed: () => void;
+  /** Refrenget er åpnet eller lukket. */
+  saveChorus: (occurrence: string, expanded: boolean) => void;
 }
 
 export interface SongView {
@@ -144,22 +143,12 @@ export function renderSongView(article: HTMLElement, options: SongViewOptions, p
       };
       button.setAttribute('aria-controls', text.id);
       reflect();
-      const toggle = async () => {
-        button.disabled = true;
-        try {
-          await options.saveChorus(block.occurrence, !expanded);
-          expanded = !expanded;
-          reflect();
-          paintAnnotations(body, song, current());
-          options.chorusSaved();
-        } catch {
-          options.chorusFailed();
-        } finally {
-          button.disabled = false;
-        }
-      };
-      // toggle() viser selv feilen, og lytteren har ingen som venter.
-      button.addEventListener('click', () => void toggle());
+      button.addEventListener('click', () => {
+        expanded = !expanded;
+        options.saveChorus(block.occurrence, expanded);
+        reflect();
+        paintAnnotations(body, song, current());
+      });
       if (editing) heading.textContent = 'Refreng';
       else heading.append(button);
       section.append(heading, text);

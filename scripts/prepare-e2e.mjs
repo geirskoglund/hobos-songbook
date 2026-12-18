@@ -17,6 +17,7 @@ await writeFile(
     `export * from ${JSON.stringify(resolve('src/ui/controls.ts'))};`,
     `export {openDialog} from ${JSON.stringify(resolve('src/ui/dialog.ts'))};`,
     `export {listRow, setRowSelected} from ${JSON.stringify(resolve('src/ui/list-controls.ts'))};`,
+    `export {createMessages} from ${JSON.stringify(resolve('src/ui/messages.ts'))};`,
   ].join('\n'),
 );
 await build({

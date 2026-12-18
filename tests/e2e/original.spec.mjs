@@ -1,5 +1,15 @@
 import {test, expect} from './fixtures.mjs';
-import {importAndOpenSong, savedSongs, savedPersonal, rawEditor, tool, setCapo} from './song-helpers.mjs';
+import {
+  errorMessages,
+  importAndOpenSong,
+  savedSongs,
+  savedPersonal,
+  rawEditor,
+  tool,
+  setCapo,
+  updateButton,
+  updateMessage,
+} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const save = page =>
   page.getByRole('dialog', {name: 'Råtekst', exact: true}).getByRole('button', {name: 'Lagre', exact: true}).click();
@@ -19,12 +29,10 @@ test('raw creation transaction abort rolls back both stores and retry creates ex
   await page.locator('#original-text').fill('{title: Ny}\nOrd');
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
+    window.restoreWrites = () => (IDBObjectStore.prototype.put = put);
     IDBObjectStore.prototype.put = function (...args) {
       const result = put.apply(this, args);
-      if (this.name === 'personal') {
-        this.transaction.abort();
-        IDBObjectStore.prototype.put = put;
-      }
+      if (this.name === 'personal') this.transaction.abort();
       return result;
     };
   });
@@ -33,12 +41,15 @@ test('raw creation transaction abort rolls back both stores and retry creates ex
   expect(await savedSongs(page)).toHaveLength(0);
   expect(await savedPersonal(page)).toHaveLength(0);
   await expect(page.locator('#original-text')).toHaveValue('{title: Ny}\nOrd');
+  await page.evaluate(() => window.restoreWrites());
   await save(page);
   await expect(page.locator('.raw-editor')).toHaveCount(0);
   expect(await savedSongs(page)).toHaveLength(1);
   expect(await savedPersonal(page)).toHaveLength(1);
 });
-test('a failed autosave keeps personal work and retry succeeds without modifying original', async ({page}) => {
+test('an autosave that fails once keeps personal work and succeeds on the next attempt without modifying original', async ({
+  page,
+}) => {
   await importAndOpenSong(page, 'enkel.txt', '{t: Enkel}\nOrd');
   const before = await savedSongs(page);
   await page.evaluate(() => {
@@ -55,10 +66,7 @@ test('a failed autosave keeps personal work and retry succeeds without modifying
   await tool(page, 'Capo', true);
   await page.getByRole('button', {name: 'Øk capo', exact: true}).click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('#song-status')).toContainText('Kunne ikke lagre');
-  expect((await savedPersonal(page))[0]?.capo ?? 0).toBe(0);
-  await page.getByRole('button', {name: 'Prøv lagring igjen', exact: true}).click();
-  await expect.poll(async () => (await savedPersonal(page))[0].capo).toBe(1);
+  await expect.poll(async () => (await savedPersonal(page))[0]?.capo).toBe(1);
   expect(await savedSongs(page)).toEqual(before);
 });
 test('autosave drains edits made during an actual held transaction and remains a single undo group', async ({page}) => {
@@ -144,6 +152,11 @@ test('raw changes preserve unrelated late personal fields and reject a newer ori
     before,
   );
   await save(page);
+  // The user is asked which version applies (#303); put off, the text stays in Råtekst.
+  const changed = page.getByRole('dialog', {name: 'Endret i en annen fane', exact: true});
+  await expect(changed).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(changed).toHaveCount(0);
   await expect(page.locator('.raw-editor .field-error')).toContainText('Kunne ikke lagre');
   expect((await savedSongs(page))[0].title).toBe('Nyere kilde');
   await expect(page.locator('#original-text')).toHaveValue('{t: Foreldet}\nMitt innhold');
@@ -169,14 +182,14 @@ test('a raw draft blocks real worker reload and saved source/person fields reope
   await field.fill('{t: Offline}\nEndret æøå 😀');
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-  await expect(page.locator('#update-notice')).toBeVisible();
+  await expect(updateMessage(page)).toBeVisible();
   const origin = await page.evaluate(() => performance.timeOrigin);
-  await page.locator('#update-notice button').evaluate(b => b.click());
-  await expect(page.locator('#update-notice-text')).toContainText('Fullfør');
+  await updateButton(page).evaluate(b => b.click());
+  await expect(errorMessages(page)).toContainText('Fullfør');
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
   await save(page);
   await expect(page.locator('.raw-editor')).toHaveCount(0);
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
   await expect(page.locator('.edit-toolbar')).toBeVisible();
   await context.setOffline(true);
@@ -209,14 +222,14 @@ test('an unsubmitted small value protects a real worker update without silently 
   await page.getByRole('textbox', {name: 'Toneart', exact: true}).fill('D');
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-  await expect(page.locator('#update-notice')).toBeVisible();
+  await expect(updateMessage(page)).toBeVisible();
   const origin = await page.evaluate(() => performance.timeOrigin);
-  await page.locator('#update-notice button').evaluate(b => b.click());
-  await expect(page.locator('#update-notice-text')).toContainText('Fullfør');
+  await updateButton(page).evaluate(b => b.click());
+  await expect(errorMessages(page)).toContainText('Fullfør');
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(origin);
   expect((await savedSongs(page))[0].key).toBe('C');
   await page.getByRole('textbox', {name: 'Toneart', exact: true}).press('Enter');
   await expect.poll(async () => (await savedSongs(page))[0].key).toBe('D');
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
 });

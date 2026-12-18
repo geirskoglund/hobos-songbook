@@ -1,5 +1,6 @@
 import {askImportCopy, askImportProblem, confirmImportCopy} from './dialog.ts';
 import {byId} from './dom.ts';
+import type {Messages} from './messages.ts';
 import type {SongLibrary} from './song-library.ts';
 import {importFiles} from '../domain/import.ts';
 import type {songStorage} from '../storage/songs.ts';
@@ -8,6 +9,7 @@ import type {songStorage} from '../storage/songs.ts';
 export function startSongImport(
   storage: ReturnType<typeof songStorage>,
   library: SongLibrary,
+  messages: Messages,
   options: {
     create: (songbookId: string) => void;
     imported: () => Promise<void>;
@@ -36,6 +38,7 @@ export function startSongImport(
     const selected = [...(file.files ?? [])];
     if (!selected.length || importing || !importBook) return;
     setImporting(true);
+    const message = messages.begin('import');
     options.started();
     const several = selected.length > 1;
     try {
@@ -48,7 +51,7 @@ export function startSongImport(
         importBook,
         {
           existing: () => storage.list(),
-          progress: text => library.message(text),
+          progress: text => message.status(text),
           copy: async filename =>
             several
               ? askImportCopy(filename, library.addButton)
@@ -71,15 +74,11 @@ export function startSongImport(
           },
         },
       );
-      if (result.error) library.message(result.error, true);
-      else if (result.saved) await options.imported();
-      else if (result.cancelled) library.message('Importen er avbrutt. Ingen sang er lagret.');
-      else library.draw();
+      if (result.error) message.error(result.error);
+      else message.end();
+      if (result.saved) await options.imported();
     } catch (error) {
-      library.message(
-        error instanceof Error ? error.message : 'Filen kunne ikke leses eller lagres. Prøv igjen.',
-        true,
-      );
+      message.error(error instanceof Error ? error.message : 'Filen kunne ikke leses eller lagres. Prøv igjen.');
     } finally {
       setImporting(false);
       file.value = '';

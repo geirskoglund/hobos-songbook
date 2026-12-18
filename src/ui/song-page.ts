@@ -1,17 +1,21 @@
 import {actionButton, icon} from './controls.ts';
 import {byId, element} from './dom.ts';
-import {showPage} from './layout.ts';
+import {currentPage, showPage} from './layout.ts';
 import {openRawEditor} from './original-editor.ts';
 import {createSongEditor} from './song-editor.ts';
 import {renderSongView, type SongView} from './song-view.ts';
 import {createTempoPlayer} from './tempo-player.ts';
-import {createDraftSaver, type DraftKind} from './draft-saver.ts';
+import {confirmLeave} from './leave-dialog.ts';
+import {createDraftSaver, retried} from './draft-saver.ts';
+import {songKind} from './song-draft.ts';
+import {askConflict} from './dialog.ts';
 import {attachAnnotationGeometry} from './annotations.ts';
 import {attachSongSpacing} from './song-spacing.ts';
 import {attachDynamicsProfile} from './dynamics-profile.ts';
 import {captureView, restoreUpdateView, type UpdateView} from './update-view.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {navigation} from './navigation.ts';
+import type {Messages} from './messages.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
 import {createEditSession, type EditSession} from '../domain/edit-session.ts';
 import {newSong} from '../domain/original.ts';
@@ -30,13 +34,16 @@ export function startSongPage(
   library: SongLibrary,
   files: OpenFiles,
   nav: ReturnType<typeof navigation>,
+  messages: Messages,
+  /** Laster appen på nytt; `unsaved` er siden som har en endring som ikke kan lagres (#300). */
+  restart: (unsaved?: string) => Promise<void>,
+  /** #303: brukeren lar sangen være slettet i en annen fane, og går dit sangen ble åpnet fra. */
+  deleted: () => void,
 ) {
   const reader = byId('reader'),
     article = byId('song-content');
   let active: Song | null = null;
   let session: EditSession | undefined;
-  /** Personlig tilstand for en sang som vises uten redigeringsøkt. */
-  let readerPersonal: SongPersonal | undefined;
   let editing: UpdateView['editor'] | undefined;
   /** Raden i Sanger sangen ble åpnet fra; Tilbake går dit (#180). */
   let listView: UpdateView | undefined;
@@ -55,35 +62,30 @@ export function startSongPage(
     creating = false,
     leaving = false,
     switchingMode = false;
-  const personalState = () => session?.personal ?? readerPersonal!;
+  const personalState = () => session!.personal;
   const dirty = () => Boolean(session?.dirty() || editor?.dirty() || originalModal?.dirty());
-  /** Sangen som filtype for den felles lagringen av utkastet (#180 5). */
-  const kind: DraftKind<EditSession, ReturnType<EditSession['snapshot']>, 'songs'> = {
-    field: 'songs',
-    holder: 'song',
-    status: byId('song-status'),
-    unsaved: 'Fullfør Råtekst eller den åpne kontrollen, og kontroller lokal lagring før oppdatering.',
-    async write(draft, snapshot) {
-      await storage.saveDraft(snapshot.song, draft.baselineSong, draft.pendingChange());
-      return {file: snapshot.song, personal: snapshot.personal};
-    },
-    created: {
-      book: (draft, snapshot) => (draft.baselineSong ? null : snapshot.song.songbookId),
-      assign: (draft, id) => draft.assignNewSongbook(id),
-    },
-  };
+  const {kind, reset: resetNext} = songKind(storage, library, files, {
+    messages,
+    restart: () => void restart('song'),
+    ask: askConflict,
+    opener: () => (originalModal?.isOpen() ? byId('original-text') : editMenu),
+    redraw: () => redraw(),
+    moved: draft => (active = draft.song),
+    deleted,
+  });
   const saver = createDraftSaver(kind, library, () => files, {
     draft: () => (active ? session : undefined),
     dirty,
     holding: () => Boolean(editor?.dirty()),
     rawOpen: () => Boolean(originalModal?.isOpen()),
     saved: () => editor?.markSaved(),
+    confirmLeave,
   });
-  const {flush, notify} = saver;
+  const {flush} = saver;
   const editMenu = actionButton(
     'Rediger',
     () => {
-      if (!active || switchingMode) return;
+      if (!active || switchingMode || files.leaving()) return;
       switchingMode = true;
       editMenu.disabled = true;
       void (editing ? finishEdit() : beginEdit(active, 'reader')).finally(() => {
@@ -188,52 +190,67 @@ export function startSongPage(
     try {
       if (session && !(await saver.leave())) return;
       const song = newSong(songbookId);
+      resetNext();
       session = createEditSession(song, {songId: song.id, chorus: {}, version: 3}, null);
       editing = {from: 'library'};
       await openSong(song, undefined, true);
-      showOriginal(true);
+      if (active) showOriginal(true);
+      else {
+        session = undefined;
+        editing = undefined;
+      }
     } finally {
       creating = false;
     }
   }
-  async function saveChorus(song: Song, occurrence: string, expanded: boolean) {
-    const write = storage.updatePersonal(song.id, current => ({
-      ...current,
-      chorus: {...current.chorus, [occurrence]: expanded},
-    }));
+  /** Lagrer om refrenget er åpent. Kan valget ikke lagres, gjelder det så lenge sangen er åpen (#300). */
+  function saveChorus(song: Song, occurrence: string, expanded: boolean) {
+    session!.updateView({...session!.personal.chorus, [occurrence]: expanded});
+    const write = storage
+      .updatePersonal(song.id, current => ({...current, chorus: {...current.chorus, [occurrence]: expanded}}))
+      .catch(() => {})
+      .finally(() => chorusWrites.delete(write));
     chorusWrites.add(write);
-    let personal: SongPersonal;
-    try {
-      personal = await write;
-    } finally {
-      chorusWrites.delete(write);
-    }
-    if (session) session.updateView(personal.chorus);
-    else readerPersonal = personal;
+  }
+  /** Nummeret på siste åpning; går brukeren videre mens sangen åpnes, gjelder ikke åpningen lenger. */
+  let opening = 0;
+  /**
+   * Setter synken på pause og henter det personlige laget før sangen vises. Mislykkes det, prøver appen på
+   * nytt selv som når en endring skal lagres, før feilen vises (#300). Gir ingenting når sangen ikke skal
+   * vises.
+   */
+  async function prepare(song: Song, draft?: SongPersonal): Promise<SongPersonal | undefined> {
+    const turn = ++opening,
+      page = currentPage(),
+      message = messages.begin('open:song');
+    const personal = await retried<SongPersonal>(
+      async () => {
+        // Mens en annen fane sperrer, svarer ikke synkpausen.
+        if (storage.blocked()) return;
+        if (active?.id !== song.id) await files.open('song', song.id, sessionEdited || Boolean(editing));
+        return draft ?? (await storage.personal(song.id)) ?? {songId: song.id, chorus: {}, version: 3};
+      },
+      () => turn !== opening || page !== currentPage(),
+    );
+    if (turn !== opening) return;
+    const left = page !== currentPage();
+    if (personal && !left) return personal;
+    listView = undefined;
+    // Feilen venter ikke på økten: sperrer en annen fane, svarer den ikke.
+    void files.close('song').catch(() => {});
+    if (!left) message.error('Kunne ikke åpne sangen.', {label: 'Restart appen', run: () => void restart()});
   }
   async function openSong(song: Song, resume?: UpdateView, draft = false) {
-    try {
-      if (active?.id !== song.id) await files.open('song', song.id, sessionEdited || Boolean(editing));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : 'Kunne ikke pause synkronisering.', true);
-      return;
+    let personal = draft ? session?.personal : undefined;
+    if (active?.id !== song.id || !personal) {
+      personal = await prepare(song, personal);
+      if (!personal) return;
     }
-    notify('');
     if (resume?.editor) editing = resume.editor;
-    let personal: SongPersonal;
-    try {
-      personal =
-        draft && session
-          ? session.personal
-          : ((await storage.personal(song.id)) ?? {songId: song.id, chorus: {}, version: 3});
-    } catch (error) {
-      await files.close('song');
-      notify(error instanceof Error ? error.message : 'Kunne ikke hente personlig tilstand.', true);
-      return;
-    }
     if (!session || session.song.id !== song.id) {
       editor?.dispose();
       editor = undefined;
+      resetNext();
       session = createEditSession(song, personal);
       chartReleasedState = Boolean(resume?.chartReleased);
     }
@@ -264,7 +281,8 @@ export function startSongPage(
     disposeView();
     editor?.unmount();
     if (!previous) editor?.element.remove();
-    if (!editor) editor = createSongEditor(session!, changed, () => showOriginal());
+    if (!editor) editor = createSongEditor(session!, changed, () => showOriginal(), messages);
+    if (!editing) editor.leave();
     const view = renderSongView(
       article,
       {
@@ -277,13 +295,6 @@ export function startSongPage(
         chartReleased: chartReleasedState,
         chartChanged: released => (chartReleasedState = released),
         saveChorus: (occurrence, expanded) => saveChorus(shown, occurrence, expanded),
-        chorusSaved: () => {
-          if (active?.id === shown.id) notify('');
-        },
-        chorusFailed: () => {
-          if (active?.id === shown.id)
-            notify('Refrengvalget kunne ikke lagres. Prøv igjen; tidligere valg er beholdt.', true);
-        },
       },
       previous,
     );
@@ -311,6 +322,7 @@ export function startSongPage(
     return view;
   }
   async function resetSong() {
+    opening++;
     await Promise.all(chorusWrites);
     sessionEdited = false;
     tempoPlayer.stop();
@@ -326,8 +338,8 @@ export function startSongPage(
     editor = undefined;
     article.replaceChildren();
     session = undefined;
-    readerPersonal = undefined;
     active = null;
+    resetNext();
     saver.reset();
     await files.close('song');
   }
@@ -341,19 +353,35 @@ export function startSongPage(
     /** Brukeren går ut av en fil, eller sangen skifter mellom Visning og Rediger. */
     switching: () => leaving || switchingMode || files.leaving(),
     dirty,
-    /** Åpner sangen; `from` er listen sangen ble åpnet fra, som Tilbake går til. */
-    open: (song: Song, from?: UpdateView) => {
+    /** Åpner sangen; `from` er listen sangen ble åpnet fra, som Tilbake går til. Gir false når den ikke åpnes. */
+    open: async (song: Song, from?: UpdateView) => {
+      // En ny sang er i ferd med å åpnes.
+      if (creating) return false;
       listView = from;
-      return openSong(song);
+      await openSong(song);
+      return active?.id === song.id;
     },
     listReturn: () => listView,
     create: beginNewSong,
     /** Sangsiden i den felles økten: utgangen, ulagret-vernet og gjenopprettingen etter en oppdatering (#180). */
     file: {
       holder: kind.holder,
-      leave: async () => {
+      /**
+       * Lagringen kan prøves i omtrent ett sekund, og imens kan sangen verken endres eller forlates en gang
+       * til, som en setliste (#300).
+       */
+      async leave() {
         editor?.settle();
-        return !session || (await saver.leave());
+        if (!session) return true;
+        const focused = document.activeElement as HTMLElement | null;
+        let left = false;
+        reader.inert = true;
+        try {
+          return (left = await saver.leave());
+        } finally {
+          reader.inert = false;
+          if (!left && reader.contains(focused)) focused!.focus({preventScroll: true});
+        }
       },
       async close() {
         editing = undefined;
@@ -375,8 +403,9 @@ export function startSongPage(
       async reopen(id, view) {
         const song = library.find(id);
         listView = view.libraryReturn;
-        if (song) await openSong(song, view);
-        return active?.id === id;
+        if (!song) return false;
+        await openSong(song, view);
+        return active?.id === id || 'unopened';
       },
       forget(view) {
         view.songId = null;

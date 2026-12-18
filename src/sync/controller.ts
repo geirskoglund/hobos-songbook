@@ -598,10 +598,16 @@ export function syncController(
     return user ? publicationView(await syncStore.snapshot(user.id)) : {books: [], songs: [], setlists: []};
   }
   async function readPublication() {
+    const ticket = epoch;
     try {
       return {view: await withDropbox(engine => engine({operation: 'publication'}), true)};
     } catch (error) {
-      return {view: await cachedPublication(), message: publicationError(error)};
+      return {
+        view: await cachedPublication(),
+        message: publicationError(error),
+        /** Lesingen er avbrutt fordi en sang eller setliste er åpnet, ikke mislykket. */
+        paused: ticket !== epoch || (error instanceof DeferredSync && error.reason === 'session'),
+      };
     }
   }
   async function publish(choices: PublicationChoice[]): Promise<PublicationResult> {

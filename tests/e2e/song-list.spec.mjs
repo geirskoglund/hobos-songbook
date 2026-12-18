@@ -1,5 +1,17 @@
 import {test, expect} from './fixtures.mjs';
-import {importAndOpenSong, savedSongs, openMenu, goSongs, setCapo, tool, fillValue} from './song-helpers.mjs';
+import {
+  importAndOpenSong,
+  savedSongs,
+  openMenu,
+  goSongs,
+  setCapo,
+  tool,
+  fillValue,
+  updateButton,
+  errorMessages,
+  returnToApp,
+  unreadable,
+} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const legacy = {
   id: 'stable-song',
@@ -124,11 +136,10 @@ test('an aborted upgrade rolls back new store and song changes; retry migrates o
     };
   });
   await page.goto(url);
-  await expect(page.locator('#retry-storage')).toBeVisible();
-  await expect(page.locator('#library-status')).not.toContainText('Ingen sanger');
+  await expect(page.locator('#library-status')).toHaveText(unreadable.other);
   expect(await snapshot(page)).toEqual({version: 1, songs: [legacy], personal: [personal]});
   await page.evaluate(() => window.restoreMigration());
-  await page.locator('#retry-storage').click();
+  await returnToApp(page);
   await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
   const state = await snapshot(page);
   expect(state.songbooks).toEqual([{id: 'standard', name: 'Standard'}]);
@@ -136,7 +147,10 @@ test('an aborted upgrade rolls back new store and song changes; retry migrates o
   expect(state.personal).toEqual([personal]);
 });
 
-test('an old open connection reports blocked upgrade and allows a safe retry', async ({page, context}) => {
+test('an old open connection reports blocked upgrade, and the app tries again by itself when it is closed', async ({
+  page,
+  context,
+}) => {
   await seed(page);
   await page.evaluate(
     () =>
@@ -150,9 +164,19 @@ test('an old open connection reports blocked upgrade and allows a safe retry', a
   );
   const app = await context.newPage();
   await app.goto(url);
-  await expect(app.locator('#library-status')).toContainText('blokkert');
+  await expect(app.locator('#library-status')).toHaveText(unreadable.blocked);
+  // Still blocked: the same text on every page, and the app can be used to go between them.
+  await returnToApp(app);
+  for (const [name, status] of [
+    ['Setlister', '#setlists-status'],
+    ['Sangbøker', '#songbooks-status'],
+    ['Sanger', '#library-status'],
+  ]) {
+    await openMenu(app);
+    await app.getByRole('button', {name, exact: true}).click();
+    await expect(app.locator(status)).toHaveText(unreadable.blocked);
+  }
   await page.evaluate(() => window.blocker.close());
-  await app.locator('#retry-storage').click();
   await expect(app.locator('#song-list .row-choice')).toHaveCount(1);
   expect((await snapshot(app)).songbooks).toHaveLength(1);
   await app.close();
@@ -281,12 +305,11 @@ test('metadata read and filter storage errors remain truthful and retry keeps st
     };
   });
   await page.goto(url);
-  await expect(page.locator('#library-status')).toContainText('Kunne ikke lese sanglisten og metadata');
+  await expect(page.locator('#library-status')).toHaveText(unreadable.other);
   await expect(page.locator('#song-list .row-choice')).toHaveCount(0);
-  await expect(page.locator('#retry-storage')).toBeVisible();
   await page.evaluate(() => window.restoreListRead());
-  await page.locator('#retry-storage').click();
-  await expect(page.locator('.row-metadata')).toContainText('Capo 3: F#m');
+  await returnToApp(page);
+  await expect(page.locator('#song-list .row-metadata')).toContainText('Capo 3: F#m');
   const before = await snapshot(page);
   await page.evaluate(() => {
     const set = Storage.prototype.setItem;
@@ -297,10 +320,120 @@ test('metadata read and filter storage errors remain truthful and retry keeps st
   });
   await chooseBook(page, 'Band');
   await expect(page.locator('#songbook-filter')).toHaveText('Band');
-  await expect(page.locator('#filter-status')).toContainText('kunne ikke lagres');
+  await expect(errorMessages(page)).toHaveText(
+    'Filteret er endret, men sangbokvalget kunne ikke lagres til neste oppstart.',
+  );
   expect(await snapshot(page)).toEqual(before);
 });
 
+/** Makes every read of the library fail, until `window.restoreReads()`. */
+const failReads = () => {
+  const getAll = IDBObjectStore.prototype.getAll;
+  IDBObjectStore.prototype.getAll = function (...args) {
+    const request = getAll.apply(this, args);
+    if (this.name === 'setlists' && this.transaction.mode === 'readonly') this.transaction.abort();
+    return request;
+  };
+  window.restoreReads = () => (IDBObjectStore.prototype.getAll = getAll);
+};
+
+test('#295: an unreadable library looks the same on Sanger, Setlister and Sangbøker, stays until the read succeeds and has no buttons', async ({
+  page,
+}) => {
+  await seed(page, 2);
+  await page.goto(url);
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
+  await page.evaluate(failReads);
+  for (const [name, section, status, list] of [
+    ['Sangbøker', '#songbooks', '#songbooks-status', '#songbook-list'],
+    ['Setlister', '#setlists', '#setlists-status', '#setlist-list'],
+    ['Sanger', '#library', '#library-status', '#song-list'],
+  ]) {
+    await openMenu(page);
+    await page.getByRole('button', {name, exact: true}).click();
+    await expect(page.locator(status)).toHaveText(unreadable.other);
+    await expect(page.locator(status)).toHaveCSS('text-align', 'center');
+    await expect(page.locator(status)).toHaveCSS('color', 'rgb(199, 186, 169)');
+    await expect(page.locator(list).locator('li')).toHaveCount(0);
+    await expect(page.locator(section).getByRole('button', {name: /Prøv|Lukk/})).toHaveCount(0);
+    await expect(page.locator(section).locator('.floating-action')).toBeDisabled();
+  }
+  await expect(page.locator('.message')).toHaveCount(0);
+  // While the app tries again, the text stays.
+  await page.evaluate(() => {
+    window.statusTexts = [];
+    new MutationObserver(() => window.statusTexts.push(document.getElementById('library-status').textContent)).observe(
+      document.getElementById('library-status'),
+      {childList: true, subtree: true, characterData: true},
+    );
+  });
+  await page.evaluate(() => window.restoreReads());
+  await returnToApp(page);
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
+  expect(await page.evaluate(() => window.statusTexts)).toEqual(['']);
+  await expect(page.locator('#add-song')).toBeEnabled();
+  for (const [name, status] of [
+    ['Setlister', 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.'],
+    ['Sangbøker', ''],
+  ]) {
+    await openMenu(page);
+    await page.getByRole('button', {name, exact: true}).click();
+    await expect(page.locator(name === 'Setlister' ? '#setlists-status' : '#songbooks-status')).toHaveText(status);
+  }
+  await expect(page.locator('#songbook-list li')).toHaveCount(3);
+  await expect(page.locator('#add-songbook')).toBeEnabled();
+});
+
+test('#295: once the library is read with Innstillinger open over Sangbøker, the error is gone from all three pages', async ({
+  page,
+}) => {
+  await seed(page, 2);
+  await page.goto(url);
+  await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
+  await page.evaluate(failReads);
+  const texts = () =>
+    page.evaluate(() =>
+      ['library', 'setlists', 'songbooks'].map(id => document.getElementById(`${id}-status`).textContent),
+    );
+  const visit = async name => {
+    await openMenu(page);
+    await page.getByRole('button', {name, exact: true}).click();
+  };
+  await visit('Sangbøker');
+  await expect(page.locator('#songbooks-status')).toHaveText(unreadable.other);
+  // Innstillinger is opened over Sangbøker, and Tilbake goes there without reading again.
+  await visit('Innstillinger');
+  expect(await texts()).toEqual([unreadable.other, unreadable.other, unreadable.other]);
+  await page.evaluate(() => window.restoreReads());
+  await returnToApp(page);
+  await expect(page.locator('#add-song')).toBeEnabled();
+  const read = ['', 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.', ''];
+  expect(await texts()).toEqual(read);
+  // From here on no page shows the error, not even for a moment while it is opened.
+  await page.evaluate(error => {
+    window.errorShown = false;
+    new MutationObserver(() => {
+      for (const id of ['library', 'setlists', 'songbooks'])
+        if (document.getElementById(`${id}-status`).textContent === error) window.errorShown = true;
+    }).observe(document.body, {childList: true, subtree: true, characterData: true, attributes: true});
+  }, unreadable.other);
+  await page.locator('#back').click();
+  await expect(page.locator('#songbooks')).toBeVisible();
+  await expect(page.locator('#songbook-list li')).toHaveCount(3);
+  await expect(page.locator('#add-songbook')).toBeEnabled();
+  for (const [name, id] of [
+    ['Sangbøker', 'songbooks'],
+    ['Setlister', 'setlists'],
+    ['Sanger', 'library'],
+  ]) {
+    await visit(name);
+    await expect(page.locator(`#${id}`)).toBeVisible();
+  }
+  await visit('Sangbøker');
+  await expect(page.locator('#songbook-list li')).toHaveCount(3);
+  expect(await texts()).toEqual(read);
+  expect(await page.evaluate(() => window.errorShown)).toBe(false);
+});
 test('touch controls wait for release and cancelled outside gestures keep the picker', async ({browser}) => {
   const context = await browser.newContext({viewport: {width: 390, height: 800}, hasTouch: true, isMobile: true}),
     page = await context.newPage();
@@ -345,7 +478,7 @@ test('a real worker update preserves chosen songbook and active song', async ({p
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.getRegistration()).update();
   });
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
   await expect(page.locator('#song-title')).toHaveText('Behold meg');
   await page.locator('#back').click();

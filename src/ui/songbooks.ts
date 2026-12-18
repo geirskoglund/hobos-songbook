@@ -12,15 +12,21 @@ import {openDialog, confirmTransferCopy} from './dialog.ts';
 import {choiceControl, contextMenu, floatingAction, listRow, songCount} from './list-controls.ts';
 import {nameDialog} from './name-dialog.ts';
 import {currentPage} from './layout.ts';
-import {copyText} from './clipboard.ts';
-import {SyncFailure} from '../core/failure.ts';
+import type {Messages} from './messages.ts';
+import {copyWhenReady} from './clipboard.ts';
+import {shareLink} from './share-link.ts';
 import {songbookDownload} from '../domain/download.ts';
 import {downloadFile} from './download.ts';
 
 export function startSongbooks(
   storage: ReturnType<typeof songStorage>,
+  messages: Messages,
   options: {
     changed: (snapshot: LibrarySnapshot) => void;
+    /** Leser biblioteket på nytt, med sangene og setlistene; det leste kommer gjennom `accept`. */
+    read: () => Promise<boolean>;
+    /** Hvorfor biblioteket ikke kan leses, til det er lest. */
+    readError: () => string | undefined;
     openBook: (id: string) => void;
     account: () => string | undefined;
     shareBook: (id: string) => Promise<string | undefined>;
@@ -30,12 +36,9 @@ export function startSongbooks(
 ) {
   const list = document.getElementById('songbook-list')!,
     status = document.getElementById('songbooks-status')!;
-  const retry = document.getElementById('retry-songbooks') as HTMLButtonElement;
   let snapshot: LibrarySnapshot = {songs: [], songbooks: [], personal: [], setlists: []},
-    generation = 0;
-  let writing: Promise<void> | undefined,
-    nameEditor: ReturnType<typeof nameDialog> | undefined,
-    sharing = false;
+    writing: Promise<void> | undefined,
+    nameEditor: ReturnType<typeof nameDialog> | undefined;
   const add = floatingAction('Ny sangbok', () => edit(add));
   add.id = 'add-songbook';
   add.disabled = true;
@@ -54,6 +57,12 @@ export function startSongbooks(
   };
   function draw() {
     list.replaceChildren();
+    const error = options.readError();
+    status.textContent = error ?? '';
+    if (error) {
+      add.disabled = true;
+      return;
+    }
     for (const book of books()) {
       const {row, main, more} = listRow({
         title: book.name,
@@ -69,9 +78,9 @@ export function startSongbooks(
                     {
                       name: 'Kopier delingslenke',
                       icon: 'status-delt',
-                      disabled: !navigator.onLine || sharing,
+                      disabled: !navigator.onLine || share.busy(),
                       run: () => {
-                        void copyShare(book.id);
+                        void share.copy(book.id);
                       },
                     },
                   ]
@@ -103,79 +112,45 @@ export function startSongbooks(
   }
   function accept(next: LibrarySnapshot) {
     snapshot = next;
-    if (currentPage() === 'songbooks') draw();
+    // En lesefeil fjernes også når en annen side er åpen, så den ikke vises når brukeren kommer hit.
+    if (currentPage() === 'songbooks' || status.textContent) draw();
   }
   async function refresh(render = currentPage() === 'songbooks') {
-    const reading = ++generation;
-    retry.hidden = true;
     add.disabled = true;
-    try {
-      const next = await storage.library();
-      if (reading !== generation) return false;
-      accept(next);
-      if (render && currentPage() !== 'songbooks') draw();
-      options.changed(next);
-      status.textContent = '';
-      return true;
-    } catch (cause) {
-      if (reading !== generation) return false;
-      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke lese sangbøkene. Prøv igjen.';
-      retry.hidden = false;
-      return false;
-    }
+    const read = await options.read();
+    if (render && currentPage() !== 'songbooks') draw();
+    return read;
   }
-  retry.addEventListener('click', () => {
-    void refresh();
+  const share = shareLink({
+    messages,
+    account: options.account,
+    online: () => navigator.onLine,
+    here: () => currentPage() === 'songbooks',
+    onPageChange: listener => {
+      document.addEventListener('app-layout', listener);
+      return () => document.removeEventListener('app-layout', listener);
+    },
+    shareBook: options.shareBook,
+    copy: link => copyWhenReady(link, document.getElementById('songbooks')!),
+    copyByHand(id, url) {
+      const box = dialogFrame('Delingslenke', 'name-dialog');
+      const heading = controlHeading('Kopier delingslenken', 'status-delt');
+      const content = document.createElement('div');
+      const hint = document.createElement('p');
+      hint.textContent = 'Kopier lenken fra feltet nedenfor.';
+      const field = textInput('manual-share-link', url, 'Delingslenke');
+      field.readOnly = true;
+      field.dataset.copyable = '';
+      content.append(hint, field);
+      const actions = dialogFooter([{id: 'close', label: 'Lukk', icon: 'kryss', run: () => lifecycle.close()}]);
+      box.append(heading, content, actions);
+      const lifecycle = openDialog(box, {
+        opener: document.getElementById(`songbook-menu-${id}`) ?? add,
+        focus: field,
+      });
+      field.select();
+    },
   });
-  async function copyShare(id: string, authorized = true) {
-    if (!authorized) {
-      status.textContent = 'Dropbox ga ikke tilgang til delingslenker. Velg Kopier delingslenke for å prøve igjen.';
-      return;
-    }
-    const account = options.account();
-    if (!account || sharing || !navigator.onLine) return;
-    sharing = true;
-    const stillHere = () => options.account() === account && currentPage() === 'songbooks';
-    status.textContent = 'Henter delingslenke fra Dropbox…';
-    try {
-      const url = await options.shareBook(id);
-      if (!stillHere() || !url) return;
-      try {
-        await copyText(url, document.getElementById('songbooks')!);
-        status.textContent = 'Delingslenken er kopiert.';
-      } catch {
-        if (!stillHere()) return;
-        status.textContent = '';
-        const box = dialogFrame('Delingslenke', 'name-dialog');
-        const heading = controlHeading('Kopier delingslenken', 'status-delt');
-        const content = document.createElement('div');
-        const hint = document.createElement('p');
-        hint.textContent = 'Kopier lenken fra feltet nedenfor.';
-        const field = textInput('manual-share-link', url, 'Delingslenke');
-        field.readOnly = true;
-        field.dataset.copyable = '';
-        content.append(hint, field);
-        const actions = dialogFooter([{id: 'close', label: 'Lukk', icon: 'kryss', run: () => lifecycle.close()}]);
-        box.append(heading, content, actions);
-        const lifecycle = openDialog(box, {
-          opener: document.getElementById(`songbook-menu-${id}`) ?? add,
-          focus: field,
-        });
-        field.select();
-      }
-    } catch (error) {
-      if (stillHere())
-        status.textContent =
-          error instanceof SyncFailure && /^(dropbox\.sharing-|publication\.shared-folder)/.test(error.info.stage)
-            ? error.message
-            : navigator.onLine
-              ? 'Kunne ikke hente delingslenken fra Dropbox. Prøv igjen.'
-              : 'Uten nett. Delingslenken krever forbindelse til Dropbox.';
-    } finally {
-      if (options.account() !== account) status.textContent = '';
-      sharing = false;
-    }
-  }
   function edit(opener: HTMLElement, book?: Songbook, selected?: (id: string) => void) {
     const id = book?.id ?? crypto.randomUUID();
     nameEditor = nameDialog({
@@ -374,11 +349,13 @@ export function startSongbooks(
   }
   return {
     accept,
+    /** Biblioteket kan ikke leses: listen er tom, med årsaken på listens plass. */
+    unreadable: draw,
     refresh,
     chooseTarget,
     targetControl,
     bookName: (id: string) => snapshot.songbooks.find(book => book.id === id)?.name,
-    copyShare,
+    copyShare: share.copy,
     dirty: () => Boolean(writing || nameEditor?.dirty()),
     beforeUpdate: async () => {
       if (writing) await writing;

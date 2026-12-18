@@ -12,6 +12,8 @@ import {setSetlistPlay, showPage} from './layout.ts';
 import {setlistPage} from './setlist-page.ts';
 import {listReturn, returnToList, restoreUpdateView, type UpdateView} from './update-view.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
+import type {Messages} from './messages.ts';
+import {publicationErrors} from './publication-errors.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {PublicationChoice, PublicationResult, PublicationView} from '../sync/model.ts';
 import {publicationError} from '../sync/publication.ts';
@@ -22,6 +24,7 @@ import {publicationError} from '../sync/publication.ts';
  */
 export function startSetlists(
   storage: ReturnType<typeof songStorage>,
+  messages: Messages,
   options: {
     /** Bøkene filteret viser, og valget det deler med Sanger og Publisering. */
     books: () => {id: string; name: string}[];
@@ -41,8 +44,8 @@ export function startSetlists(
      * er slettet, og en lagret setliste vises i biblioteket som en lagret sang (#180).
      */
     library: Pick<SongLibrary, 'saved' | 'saveInBook'>;
-    /** #119 F25: viser elementet i sangvisningen eller på elementsiden. */
-    show: (item: SetlistItem) => Promise<void>;
+    /** #119 F25: viser elementet i sangvisningen eller på elementsiden. Gir false når sangen ikke kunne åpnes (#300). */
+    show: (item: SetlistItem) => Promise<boolean>;
     /** #124: viser elementet på elementsiden igjen etter en oppdatering. */
     entry: (item: SetlistItem) => void;
     /** Den åpne filen og redigeringsøkten, felles med sangene (#180). */
@@ -68,26 +71,28 @@ export function startSetlists(
     publish: (choices: PublicationChoice[]) => Promise<PublicationResult>;
     /** #196: den egne setlisten ligger i Shared og Dropbox er tilkoblet. */
     published: (id: string) => boolean;
+    /** Laster appen på nytt uten endringen i åpen setliste som ikke er lagret (#299). */
+    restart: () => void;
   },
 ) {
   const query = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const list = query('setlist-list'),
-    status = query('setlists-status'),
-    retry = query<HTMLButtonElement>('retry-setlists');
+    status = query('setlists-status');
   let selected: string | undefined, returnView: UpdateView | undefined;
   /** #124: elementet i åpen setliste som vises i sangvisningen eller på elementsiden. */
   let playing: string | undefined;
+  /** #300: elementet er en sang som ikke kunne åpnes; det vises ikke igjen når appen lastes på nytt. */
+  let unopened = false;
   const items = () => options.setlists() ?? [];
   /** Det radene i oversikten sist ble tegnet med. */
   let drawn = '';
   let writing: Promise<void> | undefined, nameEditor: ReturnType<typeof nameDialog> | undefined;
-  /**
-   * #185: meldingen fra siste Publiser eller Avpubliser, valget den gjelder, og om en publisering
-   * pågår. Meldingen står til valget er fullført, også når Synkroniser fullfører det.
-   */
-  let notice = '',
-    unfinished: {id: string; published: boolean} | undefined,
-    publishing = false,
+  /** #185: feilene fra Publiser og Avpubliser, én per setliste. */
+  const publicationFailures = publicationErrors(messages, {
+    publication: () => options.publication(),
+    setlists: () => options.setlists(),
+  });
+  let publishing = false,
     opening = false;
   const filter = songbookFilter('setlist-songbook-filter', 'setlists', options.books, options.selected, options.select);
   const add = floatingAction('Ny setliste', () => {
@@ -99,13 +104,23 @@ export function startSetlists(
     books: options.localBooks,
     open: item => void play(item),
     files: options.files,
+    messages,
+    restart: options.restart,
+    deleted(leaving) {
+      const view = returnView;
+      options.deleted(selected!);
+      // Også en sang som vises fra setlisten, lukkes.
+      if (!leaving) void options.files().leave('all', () => returnToList('setlists', view));
+    },
   });
   /** Endre info og Slett endrer setlisten fra oversikten, i den felles økten (#180). */
   const editing = <T>(id: string, work: () => Promise<T>) => options.files().edit(id, work);
   async function play(item: SetlistItem) {
     playing = item.id;
     setSetlistPlay(true);
-    await options.show(item);
+    unopened = false;
+    const opened = await options.show(item);
+    if (playing === item.id) unopened = !opened;
   }
   /** Elementene i åpen setliste, i setlistens rekkefølge. */
   const playlist = () => items().find(item => item.id === selected)?.items ?? [];
@@ -129,24 +144,18 @@ export function startSetlists(
     window.scrollTo(0, 0);
   }
   function draw() {
+    void publicationFailures.settle();
     filter.render();
     const all = options.setlists(),
       error = options.readError();
-    retry.hidden = !error;
     filter.button.disabled = !all;
     add.disabled = !all || options.reading();
     if (!all) {
       // En lesing som mislyktes, viser feilen til setlistene er lest.
       list.replaceChildren();
       drawn = '';
-      status.classList.remove('empty-library');
       status.textContent = error ?? '';
       return;
-    }
-    // #185: meldingen om en setliste som ikke lenger finnes, forsvinner med den.
-    if (unfinished && !all.some(item => item.id === unfinished!.id)) {
-      unfinished = undefined;
-      notice = '';
     }
     const book = options.selected();
     const visible = [...all]
@@ -170,11 +179,10 @@ export function startSetlists(
     }
     const bookName = options.books().find(known => known.id === book)?.name ?? 'Alle';
     status.textContent = visible.length
-      ? notice
+      ? ''
       : all.length
         ? `Ingen setlister i ${bookName}. Velg en annen sangbok, eller bruk plussknappen for å opprette en setliste.`
         : 'Ingen setlister ennå. Bruk plussknappen for å opprette en setliste.';
-    status.classList.toggle('empty-library', !visible.length);
   }
   /** En rad i oversikten. */
   function row(item: Setlist, details: string[], statuses: ReturnType<typeof rowStatuses>) {
@@ -233,44 +241,25 @@ export function startSetlists(
   }
   /**
    * #128 F02, F17: Publiser og Avpubliser utføres med en gang, gjennom samme publisering som
-   * Publisering. Kan den ikke bekreftes, står meldingen i statuslinjen øverst.
+   * Publisering. Kan den ikke bekreftes, vises feilen i meldingsboksen.
    */
   async function publish(item: Setlist, published: boolean) {
     if (publishing) return;
     publishing = true;
-    notice = '';
-    unfinished = undefined;
+    await publicationFailures.publish(item.id, published, async () => {
+      try {
+        return (await options.publish([{id: item.id, published, field: 'setlists'}])).message;
+      } catch (cause) {
+        return publicationError(cause, 'setlists');
+      }
+    });
+    publishing = false;
     draw();
-    try {
-      const result = await options.publish([{id: item.id, published, field: 'setlists'}]);
-      notice = result.message ?? '';
-    } catch (cause) {
-      notice = publicationError(cause, 'setlists');
-    } finally {
-      if (notice) unfinished = {id: item.id, published};
-      publishing = false;
-      draw();
-    }
   }
-  retry.addEventListener('click', () => {
-    void options.refresh();
-  });
   /** Biblioteket har lest setlistene på nytt, eller en er lagret: oversikten og åpen setliste viser dem. */
   function shown() {
     draw();
     showOpen();
-    void settled();
-  }
-  /** Meldingen forsvinner når setlisten har fått publiseringsstatusen valget gjaldt. */
-  async function settled() {
-    const waiting = unfinished;
-    if (!waiting || publishing) return;
-    const view = await options.publication().catch(() => undefined);
-    const done = view?.setlists.find(setlist => setlist.id === waiting.id)?.published === waiting.published;
-    if (!done || unfinished !== waiting) return;
-    unfinished = undefined;
-    notice = '';
-    draw();
   }
   /** Åpen setliste viser lagret innhold og bibliotekets gjeldende sanger. */
   function showOpen() {
@@ -350,14 +339,16 @@ export function startSetlists(
    * Oversikten ruller til toppen, der kopien står, og kopien får fokus.
    */
   async function duplicate(item: Setlist) {
-    const id = crypto.randomUUID();
+    const id = crypto.randomUUID(),
+      message = messages.begin(`duplicate:${item.id}`);
     try {
       const saved = await editing(id, () => storage.duplicateSetlist(item.id, id));
       options.library.saved('setlists', saved);
       window.scrollTo(0, 0);
-      query(`setlist-${id}`).focus({preventScroll: true});
+      // Sangbokfilteret kan være endret imens, og da står ikke kopien i oversikten.
+      document.getElementById(`setlist-${id}`)?.focus({preventScroll: true});
     } catch (cause) {
-      status.textContent = cause instanceof Error ? cause.message : 'Kunne ikke duplisere setlisten. Prøv igjen.';
+      message.error(cause instanceof Error ? cause.message : 'Kunne ikke duplisere setlisten. Prøv igjen.');
     }
   }
   function remove(opener: HTMLElement, item: Setlist) {
@@ -437,10 +428,20 @@ export function startSetlists(
         setlistId: selected,
         setlistsReturn: returnView,
         ...(selected && detail.editing() ? {setlistEditing: true} : {}),
-        ...(selected && playing ? {setlistItemId: playing} : {}),
+        ...(selected && playing && !unopened ? {setlistItemId: playing} : {}),
       }),
       async reopen(id, view, shown) {
-        const open = items().find(item => item.id === id);
+        const open = items().find(item => item.id === id),
+          views = [view, view.settingsReturn];
+        // #300: sangen som skulle vises fra setlisten, kunne ikke åpnes, så setlisten vises.
+        if (shown)
+          for (const page of views)
+            if (page?.page === 'reader') {
+              page.page = 'setlist';
+              page.scrollY = 0;
+              delete page.anchor;
+              delete view.setlistItemId;
+            }
         // #124: en appoppdatering beholder elementet som vises fra setlisten, så lenge det finnes.
         const item = open?.items.find(item => item.id === view.setlistItemId);
         // En sang vises over setlisten bare når den ble vist fra den.
@@ -452,7 +453,7 @@ export function startSetlists(
         setSetlistPlay(Boolean(playing));
         if (!playing) delete view.setlistItemId;
         if (!shown) return true;
-        for (const page of [view, view.settingsReturn])
+        for (const page of views)
           if (page?.page === 'setlist-entry') {
             if (item) options.entry(item);
             else page.page = 'setlist';

@@ -166,20 +166,14 @@ export function readingTop() {
 }
 export function startLayout() {
   const root = document.documentElement,
-    header = document.querySelector<HTMLElement>('.topbar')!,
-    notice = document.getElementById('update-notice')!;
+    header = document.querySelector<HTMLElement>('.topbar')!;
   let toolbar: HTMLElement | null = null;
   const measure = () => {
     root.style.setProperty('--header-height', `${header.getBoundingClientRect().height}px`);
     root.style.setProperty('--toolbar-height', `${toolbar?.getBoundingClientRect().height ?? 0}px`);
-    root.style.setProperty(
-      '--update-notice-space',
-      `${notice.hidden ? 0 : innerHeight - notice.getBoundingClientRect().top + 16}px`,
-    );
   };
   const sizes = new ResizeObserver(measure);
   sizes.observe(header);
-  sizes.observe(notice);
   const sync = () => {
     const next = document.querySelector<HTMLElement>('.edit-toolbar');
     // Nye størrelser melder ResizeObserver. Å måle etter hver endring i appen stanser en treg telefon når

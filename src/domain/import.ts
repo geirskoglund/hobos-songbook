@@ -35,11 +35,10 @@ interface ImportSteps {
   /** Lagrer sangen og svarer sangboken den ble lagret i, eller null når brukeren avbrøt bokvalget. */
   save(song: Song): Promise<string | null>;
 }
-/** Sanger lagret i runden; med én fil feilteksten for statuslinjen, og om brukeren avbrøt bokvalget. */
+/** Sanger lagret i runden, og med én fil teksten om hvorfor den ikke ble sang. */
 interface ImportResult {
   saved: number;
   error?: string;
-  cancelled?: true;
 }
 /** Leser filen til en sang, eller svarer teksten om hvorfor den ikke blir sang. */
 async function readSong(file: ImportFile, songbookId: string): Promise<Song | string> {
@@ -73,7 +72,7 @@ export async function importFiles(files: ImportFile[], songbookId: string, steps
       if (answer === 'skip') continue;
     }
     const book = await steps.save(song);
-    if (!book) return {saved, cancelled: true};
+    if (!book) break;
     songbookId = book;
     saved++;
   }

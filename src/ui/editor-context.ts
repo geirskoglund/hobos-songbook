@@ -39,7 +39,9 @@ export interface EditorContext {
   moveChord(start: number, line: number, offset: number): void;
   run(name: string, button: HTMLElement): void;
   save(): void;
+  /** Feil i meldingsboksen; en feil som viser til Råtekst, får knappen «Råtekst». */
   showError(text: string): void;
+  showInfo(text: string): void;
 }
 
 /** Den synlige sanglinjen nærmest den loddrette posisjonen `y`. */

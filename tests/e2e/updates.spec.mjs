@@ -1,7 +1,16 @@
 import {test, expect} from './fixtures.mjs';
-import {importAndOpenSong, savedSongs, openSettings, closeSettings} from './song-helpers.mjs';
+import {
+  importAndOpenSong,
+  savedSongs,
+  openSettings,
+  closeSettings,
+  openMenu,
+  updateButton,
+  updateMessage,
+} from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const ready = page => expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+const closeMessage = page => updateMessage(page).getByRole('button', {name: 'Lukk', exact: true});
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
 });
@@ -28,7 +37,7 @@ test('update on first visit activates and reloads without requiring an earlier p
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
   await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('#update-notice')).toBeHidden();
+  await expect(page.locator('.message')).toHaveCount(0);
   await closeSettings(page);
   await page.reload();
   await expect(page.locator('#library')).toBeVisible();
@@ -58,9 +67,8 @@ test('long reading session gets an automatic visible notice; update still needs 
   });
   await request.post('/__test__/update?channel=test');
   await page.clock.fastForward(60_000);
-  await expect(page.locator('#update-notice')).toBeVisible();
-  await expect(page.locator('#update-notice-text')).toHaveText('En ny versjon er klar.');
-  const box = await page.locator('#update-notice').boundingBox();
+  await expect(updateMessage(page)).toBeVisible();
+  const box = await updateMessage(page).boundingBox();
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThanOrEqual(700);
   expect(box.x + box.width).toBeLessThanOrEqual(320);
@@ -72,7 +80,7 @@ test('long reading session gets an automatic visible notice; update still needs 
     const row = rows.find(row => row.getBoundingClientRect().bottom > top);
     return {text: row.textContent, y: row.getBoundingClientRect().top, scroll: scrollY};
   });
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).focus();
+  await updateButton(page).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('.build')).toContainText('ccccccc');
   await expect(page.locator('#song-title')).toHaveText('Lang sang');
@@ -92,9 +100,9 @@ for (const trigger of ['focus', 'online']) {
     await request.post('/__test__/update?channel=test');
     if (trigger === 'online') await context.setOffline(false);
     else await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(page.locator('#update-notice')).toBeVisible();
+    await expect(updateMessage(page)).toBeVisible();
     await expect(page.locator('.build')).toContainText('bbbbbbb');
-    await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+    await updateButton(page).click();
     await expect(page.locator('.build')).toContainText('ccccccc');
   });
 }
@@ -110,21 +118,21 @@ test('waiting update is announced after reopening; other tabs only reload by cho
   await page.evaluate(() => scrollTo(0, 800));
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-  await expect(page.locator('#update-notice')).toBeVisible();
+  await expect(updateMessage(page)).toBeVisible();
   const other = await context.newPage();
   await other.goto(url);
   await importAndOpenSong(other, 'andre.txt', '{t: Andre fane}\n' + 'Andre tekst\n'.repeat(120));
   await other.evaluate(() => scrollTo(0, 400));
-  await expect(other.locator('#update-notice')).toBeVisible();
+  await expect(updateMessage(other)).toBeVisible();
   await expect(other.locator('.build')).toContainText('bbbbbbb');
-  await other.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(other).click();
   await expect(other.locator('.build')).toContainText('ccccccc');
   await expect(other.locator('#song-title')).toHaveText('Andre fane');
   await expect(other.locator('#reader')).toBeVisible();
   await expect.poll(() => other.evaluate(() => scrollY)).toBe(400);
   await expect(page.locator('.build')).toContainText('bbbbbbb');
   await expect(page.locator('#song-title')).toHaveText('Første fane');
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
   await expect(page.locator('#song-title')).toHaveText('Første fane');
   await expect(page.locator('#reader')).toBeVisible();
@@ -143,7 +151,8 @@ test('update restores library scroll, settings dialog and its scroll position', 
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-  await expect(page.locator('#update-notice')).toBeVisible();
+  // Meldingen får dekke Innstillinger i den åpne menyen til den lukkes.
+  await closeMessage(page).click();
   await openSettings(page);
   await page.locator('#update').scrollIntoViewIfNeeded();
   const position = await page.evaluate(() => ({page: scrollY}));
@@ -177,7 +186,7 @@ for (const sticky of [false, true])
     await page.evaluate(() => scrollTo(0, 700));
     await request.post('/__test__/update?channel=test');
     await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-    await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+    await updateButton(page).click();
     await expect(page.locator('.build')).toContainText('ccccccc');
     await expect(page.locator('#reader')).toBeVisible();
     await expect(page.locator('#song-content')).toContainText('Valgt refrengtekst');
@@ -203,13 +212,13 @@ test('update still completes without data loss when session history cannot be wr
   const before = await savedSongs(page);
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-  await expect(page.locator('#update-notice')).toBeVisible();
+  await expect(updateMessage(page)).toBeVisible();
   await page.evaluate(() => {
     History.prototype.replaceState = () => {
       throw new DOMException('History unavailable', 'SecurityError');
     };
   });
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
   await expect(page.locator('#library')).toBeVisible();
   expect(await savedSongs(page)).toEqual(before);
@@ -232,7 +241,7 @@ test('same app build never announces a new version when its worker is repacked o
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
   await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('#update-notice')).toBeHidden();
+  await expect(page.locator('.message')).toHaveCount(0);
   await page.evaluate(async () => {
     await new Promise(resolve => {
       navigator.serviceWorker.addEventListener('controllerchange', resolve, {once: true});
@@ -243,7 +252,7 @@ test('same app build never announces a new version when its worker is repacked o
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
   await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('#update-notice')).toBeHidden();
+  await expect(page.locator('.message')).toHaveCount(0);
   expect(await savedSongs(page)).toEqual(before);
 });
 
@@ -271,7 +280,7 @@ test('fresh page already on latest build does not announce its older controller 
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
   await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('#update-notice')).toBeHidden();
+  await expect(page.locator('.message')).toHaveCount(0);
   await session.send('Network.setBypassServiceWorker', {bypass: false});
   await page.evaluate(async () => {
     await new Promise(resolve => {
@@ -282,7 +291,7 @@ test('fresh page already on latest build does not announce its older controller 
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
   await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('#update-notice')).toBeHidden();
+  await expect(page.locator('.message')).toHaveCount(0);
   await expect(page.locator('.build')).toContainText('ccccccc');
 });
 
@@ -318,5 +327,69 @@ test('manual check joins a background check and its result survives subsequent a
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => page.evaluate(() => window.updateChecksCompleted)).toBe(2);
   await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('#update-notice')).toBeHidden();
+  await expect(page.locator('.message')).toHaveCount(0);
+});
+
+async function publish(page, request) {
+  await request.post('/__test__/update?channel=test');
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+}
+test('#294 a closed message comes back when the app starts again, and Innstillinger still updates', async ({
+  page,
+  request,
+}) => {
+  await page.goto(url);
+  await ready(page);
+  await publish(page, request);
+  await closeMessage(page).click();
+  await expect(page.locator('.message')).toHaveCount(0);
+  await page.reload();
+  await expect(updateMessage(page)).toBeVisible();
+  await expect(page.locator('.build')).toContainText('bbbbbbb');
+  await closeMessage(page).click();
+  await openSettings(page);
+  await page.getByRole('button', {name: 'Oppdater appen', exact: true}).click();
+  await expect(page.locator('.build')).toContainText('ccccccc');
+});
+
+test('#294 nothing in the app moves when the message comes or goes, and Tab in the menu reaches it', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({width: 390, height: 600});
+  await page.goto(url);
+  await ready(page);
+  // Feltets ekte klasse. Publisering selv krever en Dropbox-tilkobling og er ikke det som prøves her.
+  await page.evaluate(() => {
+    const field = document.createElement('div');
+    field.className = 'publication-actions';
+    field.innerHTML = '<p>Ingen valg</p><button type="button">Utfør</button>';
+    document.querySelector('#app').append(field);
+  });
+  await openMenu(page);
+  const places = () =>
+    page.evaluate(() => [
+      document.documentElement.scrollHeight,
+      ...[...document.querySelectorAll('#app, .publication-actions, #add-song, #main-menu, #main-menu button')].map(
+        node => JSON.stringify(node.getBoundingClientRect()),
+      ),
+    ]);
+  const before = await places();
+  await publish(page, request);
+  await expect(updateMessage(page)).toBeVisible();
+  expect(await places()).toEqual(before);
+
+  await page.getByRole('button', {name: 'Innstillinger', exact: true}).focus();
+  await page.keyboard.press('Tab');
+  await expect(updateButton(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(closeMessage(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#menu-button')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.message')).toHaveCount(0);
+  expect(await places()).toEqual(before);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#main-menu')).toBeVisible();
 });

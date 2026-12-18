@@ -9,7 +9,7 @@ import {
   type Setlist,
   type SetlistItem,
 } from '../domain/setlist.ts';
-import {rememberDeleted, trackLocal} from './journal.ts';
+import {rememberDeleted, restoreDeleted, trackLocal} from './journal.ts';
 import {copySong, importedSong} from '../domain/song.ts';
 import {readOnlyImport} from '../domain/edit-session.ts';
 import {failureCodes, SyncFailure} from '../core/failure.ts';
@@ -113,14 +113,41 @@ interface FileWrite<T> {
   ): T | null | undefined;
 }
 
+/**
+ * Den lagrede filen er endret i en annen fane siden skjermbildet leste den, eller slettet. `stored` er den
+ * lagrede filen, og mangler når den er slettet (#302).
+ */
+export class ReplacedFile<T> extends Error {
+  readonly stored?: T;
+  constructor(stored?: T) {
+    super(stored ? 'Filen er endret i en annen fane.' : 'Filen er slettet i en annen fane.');
+    this.stored = stored;
+  }
+}
+/**
+ * Lagringen avviser endringen av en årsak appen kjenner: teksten sier hva som er galt, og det hjelper ikke å
+ * prøve på nytt (#300).
+ */
+export class RefusedChange extends Error {}
+/** Sanglageret er lagret av en nyere versjon av appen. */
+export class NewerStorage extends Error {}
+
 export function songStorage(namespace: string) {
   if (!['hobos-songbook-production', 'hobos-songbook-test'].includes(namespace))
     throw new Error('Ugyldig lagringsmiljø.');
+  const blockedStorage = () =>
+    new SyncFailure(
+      {code: failureCodes.storage, stage: 'app.storage', action: 'close-tabs'},
+      'Sanglageret er blokkert. Lukk andre faner med appen og prøv igjen.',
+    );
+  /** Finnes mens en annen fane sperrer åpningen, og er ferdig når den ikke lenger gjør det. */
+  let blocked: Promise<void> | undefined;
   async function connect(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
-      let failed = false;
+      let failed = false,
+        unblock = () => {};
       const newerDatabase = () =>
-        new Error(
+        new NewerStorage(
           'Sanglageret er opprettet av en nyere apputgave som denne utgaven ikke støtter. Lagrede data er beholdt. Åpne apputgaven som opprettet lageret.',
         );
       function connect(existingVersion = false) {
@@ -162,12 +189,14 @@ export function songStorage(namespace: string) {
         };
         request.onblocked = () => {
           failed = true;
-          reject(
-            new SyncFailure(
-              {code: failureCodes.storage, stage: 'app.storage', action: 'close-tabs'},
-              'Sanglageret er blokkert. Lukk andre faner med appen og prøv igjen.',
-            ),
-          );
+          reject(blockedStorage());
+          const waiting = new Promise<void>(resolve => {
+            unblock = () => {
+              if (blocked === waiting) blocked = undefined;
+              resolve();
+            };
+          });
+          blocked = waiting;
         };
         request.onerror = event => {
           if (!failed && !existingVersion && request.error?.name === 'VersionError') {
@@ -175,14 +204,18 @@ export function songStorage(namespace: string) {
             connect(true);
             return;
           }
+          unblock();
           reject(
-            new Error('Kunne ikke åpne sanglageret. Kontroller at nettleseren tillater lokal lagring, og prøv igjen.'),
+            new Error('Kunne ikke åpne sanglageret. Kontroller at nettleseren tillater lokal lagring, og prøv igjen.', {
+              cause: request.error,
+            }),
           );
         };
         request.onsuccess = () => {
           const db = request.result;
           if (failed) {
             db.close();
+            unblock();
             return;
           }
           {
@@ -258,6 +291,8 @@ export function songStorage(namespace: string) {
     songId: string,
     change: (current: SongPersonal) => SongPersonal,
   ): Promise<SongPersonal> {
+    // En ny åpning ville stått i kø bak den sperrede uten å svare.
+    if (blocked) throw blockedStorage();
     const db = await open();
     return new Promise((resolve, reject) => {
       let next: SongPersonal;
@@ -293,6 +328,7 @@ export function songStorage(namespace: string) {
     });
   }
   async function readPersonal(songId: string): Promise<SongPersonal | undefined> {
+    if (blocked) throw blockedStorage();
     const db = await open();
     return new Promise((resolve, reject) => {
       let result: SongPersonal | undefined;
@@ -310,14 +346,16 @@ export function songStorage(namespace: string) {
       };
       tx.onerror = tx.onabort = () => {
         connection.done(db);
-        reject(new Error('Kunne ikke lese personlige data. Prøv igjen.'));
+        // Nettleserens årsak, så den som viser feilen, kan skille ut en full enhet (#300).
+        reject(new Error('Kunne ikke lese personlige data. Prøv igjen.', {cause: tx.error}));
       };
     });
   }
   /**
    * Den ene lagringen av en fil på enheten, for sanger og setlister (#180 5): opprette, endre, gi nytt
    * navn, slette og oppdatere sist kjent tittel og toneart. Alt skrives i én transaksjon som føres i
-   * journalen og varsler synken (`trackLocal`); en sletting føres i slettejournalen (#179). Filtypen
+   * journalen og varsler synken (`trackLocal`); en sletting føres i slettejournalen (#179), og et element som
+   * lagres på nytt under samme ID, tas ut av den (#302, #303). Filtypen
    * skiller bare i lagene som hører til elementet (F1 c). `id` er elementet som skrives; uten `id`
    * gjelder `next` hvert element i lageret. Svarer elementene som ble lagret.
    */
@@ -366,6 +404,7 @@ export function songStorage(namespace: string) {
             };
             const targets: (T | undefined)[] = id === null ? context.all : [current!.result as T | undefined];
             let removed = false;
+            const added: string[] = [];
             for (const target of targets) {
               const next = write.next(target, context);
               if (next === null) {
@@ -375,13 +414,20 @@ export function songStorage(namespace: string) {
               } else if (next) {
                 // A new item is added, so an item stored meanwhile is never overwritten.
                 if (target) store.put(next);
-                else store.add(next);
+                else {
+                  store.add(next);
+                  added.push(next.id);
+                }
                 saved.push(next);
               }
             }
             for (const [layer, value] of puts) tx.objectStore(layer).put(value);
+            // Et element lagret på nytt under en slettet ID, som ved Behold (#302, #303), er ikke lenger slettet.
             if (removed || saved.length || puts.length)
-              trackLocal(tx, removed ? journal => rememberDeleted(journal, field, id!) : undefined);
+              trackLocal(tx, journal => {
+                if (removed) rememberDeleted(journal, field, id!);
+                for (const item of added) restoreDeleted(journal, field, item);
+              });
           } catch {
             try {
               tx.abort();
@@ -395,8 +441,10 @@ export function songStorage(namespace: string) {
           connection.done(db);
           resolve(saved);
         };
-        tx.onabort = tx.onerror = () => {
+        tx.onabort = tx.onerror = event => {
           connection.done(db);
+          // Nettleserens årsak, så den som viser feilen, kan skille ut en full enhet (#299).
+          problem.cause ??= tx.error ?? (event.target as IDBRequest | IDBTransaction).error;
           reject(problem);
         };
       } catch {
@@ -449,27 +497,41 @@ export function songStorage(namespace: string) {
     return readSetlist(saved!);
   }
   /**
-   * Endrer setlistens elementer og lagrer dem med en gang (#119 F05), gjennom den felles lagringen.
-   * Eldre `songIds` erstattes av elementene; andre felt beholdes. Lagringen avvises når den lagrede
-   * setlisten er en annen enn `baseline`, den skjermbildet startet fra, som for en sang (K13).
+   * Lagrer den åpne setlistens navn og elementer (#119 F05), gjennom den felles lagringen. Eldre
+   * `songIds` erstattes av elementene; andre felt beholdes. Lagringen avvises med ReplacedFile når den
+   * lagrede setlisten er en annen enn `baseline`, den skjermbildet startet fra, eller er slettet (K13, #302).
    */
-  async function changeSetlistItems(
-    id: string,
-    change: (items: SetlistItem[]) => SetlistItem[],
-    baseline: Setlist,
-  ): Promise<Setlist> {
+  async function saveSetlist({id, name, items}: Setlist, baseline: Setlist): Promise<Setlist> {
+    // En ny åpning ville stått i kø bak den sperrede uten å svare.
+    if (blocked) throw blockedStorage();
     const [saved] = await writeFile<StoredSetlist>('setlists', id, {
       problem: 'Kunne ikke lagre setlisten. Prøv igjen; endringen er beholdt.',
       next(current, {refuse, replaced}) {
-        if (!current) refuse('Setlisten finnes ikke lenger. Gå tilbake til oversikten.');
-        if (replaced(baseline))
-          refuse(
-            'Setlisten er endret i en annen fane. Utkastet er beholdt; åpne setlisten på nytt før videre lagring.',
-          );
-        const next = readSetlist(current!);
-        next.items = change(next.items);
-        return next;
+        if (!current) refuse(new ReplacedFile());
+        if (replaced(baseline)) refuse(new ReplacedFile(readSetlist(current!)));
+        return {...readSetlist(current!), name, items};
       },
+    });
+    return saved as Setlist;
+  }
+  /** Setlisten slik den er lagret nå; ReplacedFile når den er slettet (#302). */
+  async function storedSetlist(id: string): Promise<Setlist> {
+    if (blocked) throw blockedStorage();
+    const stored = await transaction<StoredSetlist | undefined>('setlists', 'readonly', store => store.get(id));
+    if (!stored) throw new ReplacedFile();
+    return readSetlist(stored);
+  }
+  /**
+   * Lagrer en setliste som ble slettet mens den var åpen, på nytt i sangboken `songbookId` (#302), med samme
+   * ID. Da er den ikke lenger slettet, og synken sletter den ikke igjen.
+   */
+  async function keepSetlist(setlist: Setlist, songbookId: string): Promise<Setlist> {
+    if (blocked) throw blockedStorage();
+    const problem = 'Kunne ikke lagre setlisten. Prøv igjen; endringen er beholdt.';
+    const [saved] = await writeFile<StoredSetlist>('setlists', setlist.id, {
+      problem,
+      songbookId,
+      next: (current, {refuse}) => (current ? refuse(problem) : {...setlist, songbookId}),
     });
     return saved as Setlist;
   }
@@ -706,10 +768,16 @@ export function songStorage(namespace: string) {
     renameSetlist: (id: string, name: string) => writeSetlist(id, name),
     deleteSetlist: (id: string) => writeSetlist(id),
     duplicateSetlist: duplicateStoredSetlist,
-    changeSetlistItems,
+    saveSetlist,
+    storedSetlist,
+    keepSetlist,
     rememberSetlistSongs,
     updatePersonal,
+    /** Ferdig når en annen fane ikke lenger sperrer sanglageret; ingen når det ikke er sperret. */
+    blocked: () => blocked,
     async library(): Promise<LibrarySnapshot> {
+      // En ny åpning ville stått i kø bak den sperrede uten å svare.
+      if (blocked) throw blockedStorage();
       const db = await open();
       return new Promise((resolve, reject) => {
         const problem = () => new Error('Kunne ikke lese sanglisten og metadata. Prøv igjen; lagrede data er beholdt.');
@@ -755,6 +823,7 @@ export function songStorage(namespace: string) {
       baseline: Song | null,
       change?: (current: SongPersonal) => SongPersonal,
     ): Promise<void> {
+      if (blocked) throw blockedStorage();
       await writeFile<Song>('songs', song.id, {
         problem: 'Kunne ikke lagre sangen og personlige endringer. Prøv igjen; utkastet er beholdt.',
         ...(baseline ? {} : {songbookId: song.songbookId}),
@@ -765,24 +834,48 @@ export function songStorage(namespace: string) {
           const next = cleanPersonal(change ? change(projected) : projected);
           let result: Song | undefined;
           if (!baseline) {
-            if (current) refuse('Sangen er allerede opprettet. Åpne den på nytt før videre redigering.');
+            if (current)
+              refuse(new RefusedChange('Sangen er allerede opprettet. Åpne den på nytt før videre redigering.'));
             result = song;
           } else if (baseline.original !== song.original) {
-            if (current && importedSong(current)) refuse(readOnlyImport);
-            if (replaced(baseline))
-              refuse(
-                'Originalen er endret i en annen fane. Utkastet er beholdt; åpne sangen på nytt før videre lagring.',
-              );
-            if (!song.title.trim()) refuse('Skriv en tittel før sangen lagres.');
+            if (current && importedSong(current)) refuse(new RefusedChange(readOnlyImport));
+            if (replaced(baseline)) refuse(new ReplacedFile(current));
+            if (!song.title.trim()) refuse(new RefusedChange('Skriv en tittel før sangen lagres.'));
             result = {...current!, original: song.original, title: song.title, key: song.key};
           } else if (change && replaced(baseline)) {
-            refuse('Originalen er endret i en annen fane. Personutkastet er beholdt; åpne sangen på nytt.');
+            refuse(new ReplacedFile(current));
           }
           if (change || current?.original !== song.original || JSON.stringify(personal) !== JSON.stringify(stored))
             put('personal', {...next, songId: song.id});
           return result;
         },
       });
+    },
+    /** Sangen og det personlige laget slik de er lagret nå; ReplacedFile når sangen er slettet (#303). */
+    async storedSong(id: string): Promise<{song: Song; personal: SongPersonal}> {
+      if (blocked) throw blockedStorage();
+      const song = await transaction<Song | undefined>('songs', 'readonly', store => store.get(id));
+      if (!song) throw new ReplacedFile();
+      return {song, personal: (await readPersonal(id)) ?? {songId: id, chorus: {}, version: 3}};
+    },
+    /**
+     * Lagrer en åpen sang med det personlige laget i sangboken `songbookId` (#303): som en ny sang med ny ID
+     * ved Opprett ny fil, og på nytt med samme ID ved Behold når sangen ble slettet mens den var åpen. Da er
+     * den ikke lenger slettet, og synken sletter den ikke igjen.
+     */
+    async keepSong(song: Song, personal: SongPersonal, songbookId: string): Promise<Song> {
+      if (blocked) throw blockedStorage();
+      const problem = 'Kunne ikke lagre sangen. Prøv igjen; endringen er beholdt.';
+      const [saved] = await writeFile<Song>('songs', song.id, {
+        problem,
+        songbookId,
+        next(current, {refuse, put}) {
+          if (current) refuse(problem);
+          put('personal', cleanPersonal(personal));
+          return {...song, songbookId};
+        },
+      });
+      return saved!;
     },
     list: () => transaction<Song[]>('songs', 'readonly', store => store.getAll()),
     async add(song: Song): Promise<void> {

@@ -155,3 +155,66 @@ test('an imported orphan reference stays readable and can be removed as its own 
   await page.getByRole('button', {name: 'Fjern', exact: true}).click();
   await expect.poll(async () => (await savedSongs(page))[0].original).toBe('{t: Foreldreløs}\nBehold ordene');
 });
+
+// #301: feil og veiledning under redigering av sang vises i meldingsboksen, ikke i verktøylinjen.
+const editorMessage = page => page.locator('.message');
+test('#301: errors pointing to Råtekst are shown in the message box with a Råtekst button that opens it', async ({
+  page,
+}) => {
+  await importAndOpenSong(page, 'mangler.txt', '{t: Mangler}\nEn\nTo\n{soc}\nKor\nEtter\n{sog}\n| C |');
+  await tool(page, 'Akkordskjema');
+  const message = editorMessage(page);
+  await expect(message.locator('.message-text')).toHaveText('Akkordskjemaet mangler slutt. Rett det i Råtekst først.');
+  await expect(message).toHaveAttribute('data-kind', 'error');
+  await expect(page.locator('.edit-toolbar [role=alert]')).toHaveCount(0);
+  await message.getByRole('button', {name: 'Råtekst', exact: true}).click();
+  await expect(page.getByRole('dialog', {name: 'Råtekst', exact: true})).toBeVisible();
+  await expect(message).toHaveCount(0);
+  await page.getByRole('button', {name: 'Avbryt', exact: true}).click();
+  await expect(page.getByRole('dialog', {name: 'Råtekst', exact: true})).not.toBeVisible();
+
+  await tool(page, 'Refreng');
+  const rows = page.locator('.song-line');
+  await rows.filter({hasText: 'En'}).focus();
+  await page.keyboard.press('Enter');
+  await expect(message.locator('.message-text')).toHaveText('Velg siste refrenglinje med Tab og Enter.');
+  await expect(message).toHaveAttribute('data-kind', 'info');
+  await rows.filter({hasText: 'Etter'}).focus();
+  await page.keyboard.press('Enter');
+  await expect(message.locator('.message-text')).toHaveText('Et refreng mangler slutt. Rett det i Råtekst først.');
+  await expect(message).toHaveAttribute('data-kind', 'error');
+  await expect(message.getByRole('button', {name: 'Råtekst', exact: true})).toBeVisible();
+});
+test('#301: editor errors have no Error prefix and leave on a tool, a successful change and leaving editing', async ({
+  page,
+}) => {
+  await importAndOpenSong(page, 'feil.txt', '{t: Feil}\nEn\n{soc}\nKor\n{eoc}\nEtter\nSist');
+  const message = editorMessage(page),
+    rows = page.locator('.song-line');
+  // Et overlappende refreng med tastaturet.
+  await tool(page, 'Refreng');
+  await rows.filter({hasText: 'En'}).focus();
+  await page.keyboard.press('Enter');
+  await rows.filter({hasText: 'Etter'}).focus();
+  await page.keyboard.press('Enter');
+  await expect(message.locator('.message-text')).toHaveText(
+    'Refreng kan ikke overlappe. Juster utvalget eller bruk Råtekst.',
+  );
+  await expect(message.getByRole('button', {name: 'Råtekst', exact: true})).toBeVisible();
+  // Et verktøy.
+  await tool(page, 'Gjenta refreng');
+  await expect(message).toHaveCount(0);
+  await rows.filter({hasText: 'Kor'}).click();
+  await expect(message.locator('.message-text')).toHaveText('Sett henvisningen utenfor refrengblokken.');
+  await expect(message.locator('.message-action')).toHaveCount(0);
+  // En endring som går bra.
+  await rows.filter({hasText: 'Sist'}).click();
+  await expect.poll(async () => (await savedSongs(page))[0].original).toContain('{chorus}\nSist');
+  await expect(message).toHaveCount(0);
+  // Ut av redigeringen.
+  await tool(page, 'Gjenta refreng');
+  await rows.filter({hasText: 'Kor'}).first().click();
+  await expect(message.locator('.message-text')).toHaveText('Sett henvisningen utenfor refrengblokken.');
+  await page.getByRole('button', {name: 'Visning', exact: true}).click();
+  await expect(message).toHaveCount(0);
+});

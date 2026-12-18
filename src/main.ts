@@ -6,12 +6,15 @@ import {startAppInteractions} from './ui/app-interactions.ts';
 startAppInteractions();
 import {startSongbook} from './ui/songbook.ts';
 import {startAppUpdates} from './app-updates.ts';
+import {createMessages} from './ui/messages.ts';
 import {openSavedConnection} from './adapters/dropbox-saved.ts';
 
 document.documentElement.dataset.channel = __APP_ENV__.channel;
 // The saved Dropbox connection is read before the screen asks whether the device is connected (#281).
-const app = startSongbook(await openSavedConnection(__APP_ENV__.namespace));
-startAppUpdates(app.beforeUpdateReload);
+const saved = await openSavedConnection(__APP_ENV__.namespace),
+  messages = createMessages();
+const app = startSongbook(saved, messages);
+startAppUpdates(app.beforeUpdateReload, messages);
 const connection = document.querySelector<HTMLElement>('#connection')!;
 const showConnection = () => {
   connection.textContent = navigator.onLine ? 'Nettverk tilgjengelig' : 'Uten nett';

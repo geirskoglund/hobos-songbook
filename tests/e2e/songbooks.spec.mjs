@@ -9,6 +9,8 @@ import {
   savedSongs,
   tool,
   fillValue,
+  updateButton,
+  errorMessages,
 } from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
 const song = id => ({
@@ -555,6 +557,13 @@ test('a vanished target preserves raw draft, allows reselection and saves exactl
   await button(dialog(page, 'Råtekst'), 'Lagre').click();
   const recovery = dialog(page, 'Velg sangbok');
   await expect(recovery).toBeVisible();
+  // Avbryt goes back to Råtekst at once, and the question does not come again by itself.
+  await button(recovery, 'Avbryt').click();
+  await expect(dialog(page, 'Råtekst').locator('.field-error')).toContainText('Kunne ikke lagre', {timeout: 900});
+  await expect(recovery).toHaveCount(0);
+  expect(await savedSongs(page)).toEqual([]);
+  await button(dialog(page, 'Råtekst'), 'Lagre').click();
+  await expect(recovery).toBeVisible();
   await expect(page.locator('#original-text')).toHaveValue('{t: Behold utkast}\nOrd');
   await expect(button(recovery, 'Fortsett')).toBeDisabled();
   await choose(page, 'Band', recovery);
@@ -613,7 +622,7 @@ test('stale empty-book deletion rereads songs and setlists and requires a target
   });
   await button(box, 'Slett').click();
   await expect(box).toHaveCount(0);
-  await expect(page.locator('#filter-status')).toContainText('kunne ikke lagres');
+  await expect(errorMessages(page)).toContainText('kunne ikke lagres');
   await goSongs(page);
   await expect(page.locator('#songbook-filter')).toHaveText('Alle');
   expect((await savedSongs(page))[0].songbookId).toBe('standard');
@@ -728,18 +737,57 @@ test('worker update restores book-list position, menu and Settings return and pr
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.getRegistration()).update();
   });
-  await expect(page.locator('#apply-update')).toBeVisible();
-  await page.locator('#apply-update').evaluate(b => b.click());
-  await expect(page.locator('#update-notice-text')).toContainText('ulagret sangboknavn');
+  await expect(updateButton(page)).toBeVisible();
+  await updateButton(page).evaluate(b => b.click());
+  await expect(page.locator('.message')).toContainText('ulagret sangboknavn');
   await expect(page.getByLabel('Navn', {exact: true})).toHaveValue('Ulagret');
   await page.keyboard.press('Escape');
   await openMenu(page);
   const menuScroll = await page.locator('#main-menu').evaluate(n => n.scrollTop);
-  await button(page, 'Oppdater nå').click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('bbbbbbb');
   await expect(page.locator('#songbooks')).toBeVisible();
   await expect(page.locator('#main-menu')).toBeVisible();
   expect(await page.locator('#main-menu').evaluate(n => n.scrollTop)).toBe(menuScroll);
+});
+
+test('#295: an update from Sangbøker comes back there when a setlist has an old song title', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({width: 390, height: 600});
+  await seed(page);
+  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await goBooks(page);
+  for (let i = 0; i < 9; i++) await createBook(page, `Bok ${i}`);
+  const row = page.locator('#songbook-list .row-choice').nth(7);
+  await row.scrollIntoViewIfNeeded();
+  await row.focus();
+  const id = await row.getAttribute('id'),
+    position = await page.evaluate(() => scrollY);
+  expect(position).toBeGreaterThan(0);
+  await putSetlist(page, {
+    id: 'old',
+    name: 'Gammel tittel',
+    createdAt: 2,
+    songbookId: 'band',
+    items: [{id: 'item', type: 'song', songId: 'a', title: 'Utdatert', key: null}],
+  });
+  await request.post('/__test__/update?channel=test');
+  await page.evaluate(async () => {
+    await (await navigator.serviceWorker.getRegistration()).update();
+  });
+  await expect(updateButton(page)).toBeVisible();
+  await updateButton(page).evaluate(b => b.click());
+  await expect(page.locator('.build')).toContainText('ccccccc');
+  await expect(page.locator('#app')).toBeVisible();
+  // The app has put the song's title right, and read the library again because of it.
+  await expect
+    .poll(async () => (await snapshot(page)).setlists.find(item => item.id === 'old').items[0].title)
+    .not.toBe('Utdatert');
+  await expect(page.locator(`#${id}`)).toBeFocused();
+  await expect(page.locator('#songbooks')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(position);
 });
 
 test('failed and cancelled imports keep the suggestion; filename-copy confirmation spans books and missing import targets can be reselected', async ({
@@ -753,7 +801,7 @@ test('failed and cancelled imports keep the suggestion; filename-copy confirmati
   await page
     .locator('#song-file')
     .setInputFiles({name: 'feil.txt', mimeType: 'text/plain', buffer: Buffer.from([0xff, 0xfe])});
-  await expect(page.locator('#library-status')).toHaveText('Innholdet i feil.txt kunne ikke leses');
+  await expect(errorMessages(page)).toHaveText('Innholdet i feil.txt kunne ikke leses');
   expect(await savedSongs(page)).toEqual([]);
   let step = await newStep(page);
   await expect(step.getByRole('button', {name: 'Sangbok: Standard', exact: true})).toBeVisible();

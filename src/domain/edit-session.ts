@@ -1,7 +1,7 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import {personalChanges} from './personal.ts';
 import {reconcilePersonal} from './annotations.ts';
-import {importedSong} from './song.ts';
+import {copyPersonal, importedSong} from './song.ts';
 interface DraftSnapshot {
   song: Song;
   personal: SongPersonal;
@@ -160,6 +160,32 @@ export function createEditSession(initial: Song, personal: SongPersonal, saved: 
     markSaved(snapshot: DraftSnapshot) {
       baselineSong = snapshot.song;
       baselinePersonal = snapshot.personal;
+    },
+    /**
+     * Utkastet er lagret som den nye sangen `file` (#303): økten fortsetter i den, med historikken. Sangen og
+     * det personlige laget i økten og i historikken får den nye sangens ID, sangbok og opphav.
+     */
+    moveTo(file: Song) {
+      const move = (target: DraftSnapshot) => {
+        target.song = {...target.song, id: file.id, songbookId: file.songbookId, origin: file.origin};
+        target.personal = copyPersonal(target.personal, file.id);
+      };
+      const current = {song, personal: state};
+      move(current);
+      ({song, personal: state} = current);
+      for (const entry of [...undo, ...redo, ...groupRedo]) {
+        move(entry.before);
+        move(entry.after);
+      }
+      if (group) move(group);
+    },
+    /** Utkastet forkastes, og økten fortsetter fra den lagrede sangen og det personlige laget (#303). */
+    reload(stored: Song, personal: SongPersonal) {
+      song = baselineSong = stored;
+      state = structuredClone(personal);
+      baselinePersonal = structuredClone(personal);
+      undo.length = redo.length = groupRedo.length = 0;
+      group = groupEntry = undefined;
     },
   };
 }

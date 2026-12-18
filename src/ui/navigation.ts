@@ -70,11 +70,11 @@ export function navigation(choose: (page: Page) => void) {
       close();
     }
     if (event.key === 'Tab') {
-      const notice = document.querySelector<HTMLElement>('#update-notice:not([hidden])');
       const nodes = [
           button,
           ...panel.querySelectorAll<HTMLButtonElement>('button:not([hidden])'),
-          ...(notice?.querySelectorAll<HTMLButtonElement>('button') ?? []),
+          // Meldingene ligger over menyen. En som toner ut, er ikke med.
+          ...document.querySelectorAll<HTMLButtonElement>('.message-slot:not([inert]) button'),
         ],
         index = nodes.indexOf(document.activeElement as HTMLButtonElement);
       event.preventDefault();

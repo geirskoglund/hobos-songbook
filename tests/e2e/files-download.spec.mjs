@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {unzipSync} from 'fflate';
 import {test, expect} from './fixtures.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
-import {goSongs, importAndOpenSong, openMenu, savedPersonal, setCapo} from './song-helpers.mjs';
+import {goSongs, importAndOpenSong, openMenu, savedPersonal, setCapo, updateButton} from './song-helpers.mjs';
 
 // #208: Filer in the main menu opens a page with Last ned alle sanger, one ZIP with a folder per songbook.
 const url = '/hobos-songbook/test/';
@@ -167,7 +167,7 @@ test('#208 8: an app update keeps Filer as the active page', async ({page, reque
   await goFiles(page);
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
-  await page.getByRole('button', {name: 'Oppdater nå', exact: true}).click();
+  await updateButton(page).click();
   await expect(page.locator('.build')).toContainText('ccccccc');
   await expect(page.locator('html')).toHaveAttribute('data-page', 'files');
   await expect(page.locator('#files')).toBeVisible();

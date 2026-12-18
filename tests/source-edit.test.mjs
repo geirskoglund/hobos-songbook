@@ -51,6 +51,14 @@ test('chorus boundaries are whole source lines; resizing/removing keeps words an
   assert.equal(resized.original, 'Før\r\n{soc}\r\nEn\r\n{eoc}\r\nTo\r\nEtter\r\n');
   assert.equal(setChorus(song('En'), 0, 0).original, '{soc}\nEn\n{eoc}\n');
 });
+test('#301: a chorus without an end that blocks a new chorus asks for Råtekst; a real overlap keeps its text', () => {
+  const open = song('Før\n{soc}\nKor\nEtter\nSist\n');
+  assert.throws(() => setChorus(open, 3, 4), {message: 'Et refreng mangler slutt. Rett det i Råtekst først.'});
+  const closed = song('Før\n{soc}\nKor\n{eoc}\nEtter\n');
+  assert.throws(() => setChorus(closed, 2, 4), {
+    message: 'Refreng kan ikke overlappe. Juster utvalget eller bruk Råtekst.',
+  });
+});
 test('moving a chord preserves lyrics and exact unrelated bytes and creates one atomic history step', () => {
   const source = '\uFEFF{t: Flytt}\r\n[C]abcdef [G/B]ord\rNeste\n{x_future: behold}\r\n',
     initial = song(source),
@@ -151,4 +159,31 @@ test('line insertion can add one compact pause without duplicating existing blan
   assert.equal(insertDirective(song(paused), 3, '{comment: Slutt}', true).original, paused + '{comment: Slutt}\r\n');
   assert.equal(insertDirective(song('Før\n\nEtter'), 2, '{chorus}', true).original, 'Før\n\n{chorus}\nEtter');
   assert.equal(setChord(initial, 2, 0, 'C', undefined, true).original, source + '\r\n\r\n[C]\r\n');
+});
+test('#303: a session moved to a new song goes on in it with its history, and a reloaded session starts from the stored song', () => {
+  const initial = song('{title: T}\n[C]Ord'),
+    session = createEditSession(initial, {...personal, notes: {a: {line: 1, text: 'Notat'}}});
+  session.replaceOriginal(setMetadata(session.song, 'title', 'A'));
+  session.update(s => ({...s, capo: 2}));
+  const moved = {...session.song, id: 'ny', songbookId: 'annen', origin: {...initial.origin, kind: 'local'}};
+  session.moveTo(moved);
+  assert.deepEqual(session.song, moved);
+  assert.equal(session.personal.songId, 'ny');
+  assert.equal(session.personal.capo, 2);
+  assert.equal(session.undo(), true);
+  assert.equal(session.undo(), true);
+  assert.equal(session.song.id, 'ny');
+  assert.equal(session.song.songbookId, 'annen');
+  assert.equal(session.song.title, 'T');
+  assert.equal(session.personal.songId, 'ny');
+  session.redo();
+  assert.equal(session.song.id, 'ny');
+
+  const stored = {...initial, title: 'Derfra', original: '{title: Derfra}\nOrd'};
+  session.reload(stored, {songId: 'stable', chorus: {}, version: 3, tuning: 'DADGAD'});
+  assert.deepEqual(session.song, stored);
+  assert.equal(session.personal.tuning, 'DADGAD');
+  assert.equal(session.dirty(), false);
+  assert.equal(session.canUndo(), false);
+  assert.equal(session.canRedo(), false);
 });

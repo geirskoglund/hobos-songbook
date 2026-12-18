@@ -48,6 +48,23 @@ export async function savedSongs(page) {
   );
 }
 
+/** Meldingen om ny versjon, i den felles meldingsboksen (#294). */
+export const updateMessage = page =>
+  page.locator('.message').filter({hasText: 'En ny versjon av appen er tilgjengelig.'});
+/** Knappen Oppdater i meldingen. Den finnes også bak en åpen dialog. */
+export const updateButton = page => page.locator('.message-action').filter({hasText: /^Oppdater$/});
+
+/** Feilene i den felles meldingsboksen. */
+export const errorMessages = page => page.locator('.message[data-kind="error"]');
+/** Teksten på listens plass når sangene, setlistene eller sangbøkene ikke kan leses (#295). */
+export const unreadable = {
+  blocked: 'Kunne ikke åpne sanglageret. Hvis du lukker de andre app-fanene, prøver jeg igjen.',
+  newer: 'Sangene er lagret av en nyere versjon av appen. De er trygge, men kan ikke åpnes i denne versjonen.',
+  other: 'Kunne ikke åpne sanglageret. Lukk appen helt og åpne den igjen.',
+};
+/** Brukeren kommer tilbake til appen fra en annen app eller fane. */
+export const returnToApp = page => page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
+
 export async function openMenu(page) {
   if (!(await page.locator('#main-menu').isVisible()))
     await page.getByRole('button', {name: 'Meny', exact: true}).click();

@@ -1,7 +1,7 @@
 import {test, expect} from './fixtures.mjs';
 import {mkdir, appendFile} from 'node:fs/promises';
 import {dropboxMock} from './dropbox-mock.mjs';
-import {beginImport, openMenu, savedSongs} from './song-helpers.mjs';
+import {beginImport, errorMessages, openMenu, savedSongs} from './song-helpers.mjs';
 test.use({serviceWorkers: 'block'});
 const url = '/hobos-songbook/test/';
 const box = (page, name) => page.getByRole('dialog', {name, exact: true});
@@ -142,9 +142,7 @@ test('offline import errors and cancellation keep the filter; retry returns to t
   await context.setOffline(true);
   await beginImport(page, 'Band');
   await selectFile(page, 'feil.txt', Buffer.from([0xff, 0xfe]));
-  await expect(page.locator('#library-status')).toBeVisible();
-  await expect(page.locator('#library-status')).toHaveText('Innholdet i feil.txt kunne ikke leses');
-  await expect(page.locator('#library-status')).toHaveAttribute('data-error', 'true');
+  await expect(errorMessages(page)).toHaveText('Innholdet i feil.txt kunne ikke leses');
   await expect(page.locator('#songbook-filter')).toHaveText('Standard');
   expect(await savedSongs(page)).toEqual([]);
   await beginImport(page, 'Band');
@@ -161,8 +159,7 @@ test('offline import errors and cancellation keep the filter; retry returns to t
   });
   await beginImport(page, 'Band');
   await selectFile(page, 'gyldig.txt', '{t: Lagret etter feil}\nOrd');
-  await expect(page.locator('#library-status')).toBeVisible();
-  await expect(page.locator('#library-status')).toHaveAttribute('data-error', 'true');
+  await expect(errorMessages(page)).toContainText('Kunne ikke lagre sangen.');
   await expect(page.locator('#songbook-filter')).toHaveText('Standard');
   expect(await savedSongs(page)).toEqual([]);
   await page.evaluate(() => window.restoreImport());
@@ -171,6 +168,7 @@ test('offline import errors and cancellation keep the filter; retry returns to t
   await expect(page.locator('#library')).toBeVisible();
   await expect(page.locator('#reader')).toBeHidden();
   await expect(page.locator('#songbook-filter')).toHaveText('Band');
+  await expect(page.locator('.message')).toHaveCount(0);
   await expect(page.locator('#song-list .row-choice')).toHaveCount(1);
   expect((await journal(page)).sessions).toEqual({});
   expect(await savedSongs(page)).toHaveLength(1);
@@ -212,7 +210,9 @@ test('#190: several files are imported in order with one dialog per problem, and
   );
   const problem = box(page, 'Importer');
   await expect(problem).toContainText('Innholdet i tom.cho kunne ikke leses');
-  await expect(page.locator('#library-status')).toHaveText('Importerer 2 av 6…');
+  const status = page.locator('.message');
+  await expect(status).toHaveText('Importerer 2 av 6…');
+  await expect(status).toHaveAttribute('data-kind', 'info');
   expect(await problem.locator('footer button').allTextContents()).toEqual(['Avslutt', 'Fortsett']);
   expect(Object.keys(manifest(mock).songs)).toHaveLength(1);
   await button(problem, 'Fortsett').click();
@@ -222,10 +222,12 @@ test('#190: several files are imported in order with one dialog per problem, and
   await expect(copy.locator('footer')).toHaveAttribute('data-count', '3');
   await button(copy, 'Importer').click();
   await expect(problem).toContainText('Innholdet i bilde.png kunne ikke leses');
+  await expect(status).toHaveText('Importerer 4 av 6…');
   await button(problem, 'Fortsett').click();
   await expect(copy).toBeVisible();
   await button(copy, 'Hopp over').click();
   await expect(copy).toBeHidden();
+  await expect(status).toHaveCount(0);
   await expect(page.locator('#library')).toBeVisible();
   await expect(page.locator('#songbook-filter')).toHaveText('Standard');
   await expect
@@ -276,14 +278,15 @@ test('#190: Avslutt stops the import, keeps the songs already imported, and a to
   expect(await savedSongs(page)).toHaveLength(1);
   await beginImport(page);
   await page.locator('#song-file').setInputFiles(files([['Stor.cho', Buffer.alloc(10_000_001, 65)]]));
-  await expect(page.locator('#library-status')).toHaveText('Stor.cho er større enn 10 MB');
-  await expect(page.locator('#library-status')).toHaveAttribute('data-error', 'true');
+  await expect(errorMessages(page)).toHaveText('Stor.cho er større enn 10 MB');
   await beginImport(page);
   await page.locator('#song-file').setInputFiles(files([['Først.cho', '{t: Igjen}']]));
   const single = box(page, 'Importer kopi');
   await expect(single).toContainText('Fil Først.cho er allerede importert. Vil du importere en kopi?');
   expect(await single.locator('footer button').allTextContents()).toEqual(['Avbryt', 'Importer']);
+  await expect(page.locator('.message')).toHaveText('Leser og lagrer sangen…');
   await button(single, 'Avbryt').click();
+  await expect(page.locator('.message')).toHaveCount(0);
   expect(await savedSongs(page)).toHaveLength(1);
 });
 
@@ -311,8 +314,7 @@ test('#190: a failed save stops the import with the error and keeps the songs al
       ['Tre.cho', '{t: Tre}'],
     ]),
   );
-  await expect(page.locator('#library-status')).toHaveAttribute('data-error', 'true');
-  await expect(page.locator('#library-status')).toContainText('Kunne ikke lagre sangen.');
+  await expect(errorMessages(page)).toContainText('Kunne ikke lagre sangen.');
   await expect(page.locator('#add-song')).toBeEnabled();
   expect((await savedSongs(page)).map(song => song.title)).toEqual(['En']);
 });

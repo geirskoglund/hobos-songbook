@@ -15,7 +15,7 @@ import {
 import type {Songbook} from '../domain/songbook.ts';
 import type {songStorage} from '../storage/songs.ts';
 import {actionButton, controlHeading, dialogFooter, dialogFrame, icon} from './controls.ts';
-import {openDialog} from './dialog.ts';
+import {askConflict, openDialog} from './dialog.ts';
 import {byId} from './dom.ts';
 import {placeOverlay, readingTop, setPageTitle} from './layout.ts';
 import {
@@ -30,40 +30,11 @@ import {
 import {rowHandle} from './row-drag.ts';
 import {noteDialog} from './setlist-note-dialog.ts';
 import type {OpenFiles} from './open-files.ts';
-import {createDraftSaver, type DraftKind} from './draft-saver.ts';
+import {confirmLeave} from './leave-dialog.ts';
+import {createDraftSaver} from './draft-saver.ts';
+import {setlistDraft, setlistKind, type SetlistDraft} from './setlist-draft.ts';
 import type {SongLibrary} from './song-library.ts';
-
-/**
- * Utkastet til den åpne setlisten: hver endring vises med en gang og lagres gjennom den felles
- * lagringen av utkastet, som en sangs redigeringsøkt (#180 5).
- */
-function setlistDraft(saved: Setlist) {
-  let draft = saved,
-    baseline = saved;
-  return {
-    get setlist() {
-      return draft;
-    },
-    change(change: (items: SetlistItem[]) => SetlistItem[]) {
-      draft = {...draft, items: change(draft.items)};
-    },
-    /** Den lagrede setlisten; utkastet følger den når det ikke har ulagrede endringer. */
-    stored(setlist: Setlist) {
-      if (draft === baseline) draft = setlist;
-      baseline = setlist;
-    },
-    /** Den lagrede setlisten utkastet startet fra; lagringen skriver ikke over en annen (K13). */
-    get baseline() {
-      return baseline;
-    },
-    dirty: () => draft !== baseline,
-    snapshot: () => draft,
-    markSaved(snapshot: Setlist) {
-      baseline = snapshot;
-    },
-  };
-}
-type SetlistDraft = ReturnType<typeof setlistDraft>;
+import type {Messages} from './messages.ts';
 
 /**
  * Setlistens detaljside med Visning og Rediger (#119 F01–F05). Endringer lagres med en gang, og
@@ -81,6 +52,11 @@ export function setlistPage(
     open: (item: SetlistItem) => void;
     /** Den åpne filen og redigeringsøkten, felles med sangene: setlisten lastes opp når brukeren går ut av den (#180). */
     files: () => OpenFiles;
+    /** #299: feilen når setlisten ikke kan lagres, og omlastingen den tilbyr. */
+    messages: Messages;
+    restart: () => void;
+    /** #302: brukeren lar setlisten være slettet. `leaving`: og er alt på vei ut av den. */
+    deleted: (leaving: boolean) => void;
   },
 ) {
   const section = byId('setlist'),
@@ -117,20 +93,17 @@ export function setlistPage(
   add.setAttribute('aria-haspopup', 'menu');
   add.setAttribute('aria-expanded', 'false');
   section.append(status, list, add);
-  /** Setlisten som filtype for den felles lagringen av utkastet (#180 5). */
-  const kind: DraftKind<SetlistDraft, Setlist, 'setlists'> = {
-    field: 'setlists',
-    holder: 'setlist',
-    status,
-    unsaved: 'Kunne ikke lagre. Prøv igjen.',
-    write: async (draft, snapshot) => ({
-      file: await storage.changeSetlistItems(snapshot.id, () => snapshot.items, draft.baseline),
-    }),
-  };
+  const kind = setlistKind(storage, library, {
+    messages: options.messages,
+    restart: options.restart,
+    ask: askConflict,
+    opener: () => mode,
+    deleted: options.deleted,
+  });
   const saver = createDraftSaver(kind, library, options.files, {
     draft: () => draft,
     dirty: () => Boolean(draft?.dirty()),
-    saved: () => drawStatus(),
+    confirmLeave,
   });
 
   function setEditing(next: boolean) {
@@ -186,13 +159,11 @@ export function setlistPage(
     );
     drawStatus();
   }
-  /** Teksten for en tom setliste. En feil fra lagringen står til lagringen lykkes eller setlisten lukkes. */
+  /** Teksten for en tom setliste. */
   function drawStatus() {
     const setlist = current();
     if (!setlist) return;
-    const failed = status.dataset.error === 'true';
-    status.classList.toggle('empty-library', !failed && !setlist.items.length);
-    if (failed) return;
+    status.classList.toggle('empty-library', !setlist.items.length);
     status.textContent = setlist.items.length
       ? ''
       : editing
@@ -400,7 +371,7 @@ export function setlistPage(
   }
   /**
    * F05: hver endring vises og lagres med en gang, gjennom den felles lagringen av utkastet som en
-   * sangs endring (#180 5). En mislykket lagring lar endringen stå, med Prøv lagring igjen.
+   * sangs endring (#180 5). En mislykket lagring lar endringen stå.
    */
   async function save(change: (items: SetlistItem[]) => SetlistItem[]) {
     if (!draft) return;
@@ -428,9 +399,8 @@ export function setlistPage(
       void options
         .files()
         .open('setlist', setlist.id, edit)
-        .catch(error =>
-          saver.notify(error instanceof Error ? error.message : 'Kunne ikke pause synkronisering.', true),
-        );
+        // Kan synkpausen ikke lagres, kan brukeren arbeide videre uten melding (#299).
+        .catch(() => {});
     },
     editing: () => editing,
     /**
@@ -464,9 +434,19 @@ export function setlistPage(
     },
     /**
      * Før brukeren går ut av setlisten, som for en sang: lagringen fullføres, og er noe fortsatt
-     * ulagret, spør appen om det skal lagres. Gir false hvis brukeren blir.
+     * ulagret, spør appen om det skal lagres. Gir false hvis brukeren blir. Lagringen kan prøves i
+     * omtrent ett sekund, og imens kan setlisten verken endres eller forlates en gang til (#299).
      */
-    leave: async () => !draft || (await saver.leave()),
+    async leave() {
+      if (!draft) return true;
+      if (section.inert) return false;
+      section.inert = true;
+      try {
+        return await saver.leave();
+      } finally {
+        section.inert = false;
+      }
+    },
     /** Lukker setlisten; utgangen venter på at økten lukkes (#180). */
     async close() {
       draft = undefined;

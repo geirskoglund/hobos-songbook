@@ -2,7 +2,15 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import {test, expect} from './fixtures.mjs';
 import {workerClock} from './sync-thread.mjs';
 import {dropboxMock, savedValue, saveValue} from './dropbox-mock.mjs';
-import {goSongs, importAndOpenSong, openMenu, outlastJob, savedSongs, importListChecked} from './song-helpers.mjs';
+import {
+  errorMessages,
+  goSongs,
+  importAndOpenSong,
+  openMenu,
+  outlastJob,
+  savedSongs,
+  importListChecked,
+} from './song-helpers.mjs';
 import {jobDelays} from '../../src/sync/job-wait.ts';
 
 const url = '/hobos-songbook/test/';
@@ -10,6 +18,8 @@ test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
   await mkdir('work/publication', {recursive: true});
 });
+const message = page => page.locator('.message');
+const withoutNetwork = 'Uten nett. Publisering og avpublisering krever forbindelse til Dropbox.';
 const action = (page, name) => page.getByRole('button', {name, exact: true});
 async function go(page, name) {
   await openMenu(page);
@@ -295,7 +305,7 @@ test('AK39-01–03: shared components, paginated refresh, scoped selection, mixe
   await expect(action(page, 'Velg alle')).toBeDisabled();
   await expect(perform).toBeDisabled();
   await expect(perform).toHaveCSS('cursor', 'default');
-  await expect(root.getByText('Uten nett. Publisering og avpublisering krever forbindelse til Dropbox.')).toBeVisible();
+  await expect(message(page)).toHaveText([withoutNetwork]);
   await go(page, 'Sanger');
   await go(page, 'Publisering');
   await expect(summary).toHaveText(['21', '20', '1']);
@@ -339,7 +349,7 @@ test('AK39-03: an HTTP 429 retry leaves songs with a changed path or revision ou
     release();
   }
   await expect(counts).toHaveText('1 fil ble avpublisert');
-  await expect(root.getByText(/2 gjenstår/)).toBeVisible();
+  await expect(errorMessages(page)).toHaveText([/^2 gjenstår\. /]);
   const writes = mock.calls.slice(start).filter(call => call.endpoint.endsWith('/move_batch_v2'));
   expect(writes.map(call => call.args.entries.length)).toEqual([3, 1]);
   expect(writes[1].args.entries[0].from_path).toBe(withdrawal);
@@ -523,15 +533,16 @@ test('AK39-05/F61: a rejected sharing grant returns to the songbook action with 
     return route.fulfill({status: 401, json: {error: {'.tag': 'invalid_access_token'}}});
   });
   await page.goto(preview + '?code=synthetic&state=sharing-return');
-  await expect(page.locator('#songbooks-status')).toHaveText(
-    'Dropbox ga ikke tilgang til delingslenker. Velg Kopier delingslenke for å prøve igjen.',
-  );
+  const refused = 'Dropbox ga ikke tilgang til delingslenker. Velg Kopier delingslenke for å prøve igjen.';
+  await expect(errorMessages(page)).toHaveText([refused]);
+  await expect(page.locator('#songbooks')).toBeVisible();
   expect(rejected).toBe(1);
   expect(mock.calls.filter(call => call.endpoint.startsWith('/2/sharing/'))).toHaveLength(0);
   expect((await savedValue(page, 'auth')).refreshToken).toBe('fixture-refresh');
   await go(page, 'Synkronisering');
   await expect(page.locator('#sync-status')).toHaveText('Ikke synkronisert');
   await expect(action(page, 'Koble til Dropbox')).toBeHidden();
+  await expect(errorMessages(page)).toHaveText([refused]);
 });
 
 for (const operation of ['share link', 'publish'])
@@ -571,10 +582,171 @@ for (const operation of ['share link', 'publish'])
     expect(report.failure).toMatchObject({code: 'SYNC-004', status: 400, signal: 'reconnect'});
     expect(report.failure.action).toBeUndefined();
     expect(report.operations.map(call => call.status)).toEqual(expect.arrayContaining([401, 400]));
-    await expect(page.locator('#songbooks-status')).toHaveText('');
+    if (sharing) await expect(page.locator('.message')).toHaveCount(0);
     expect([rejected, refreshes]).toEqual([1, 1]);
     expect(mock.find('/Songbooks/Band/Private/bela.cho')).toBeTruthy();
   });
+
+const readFailure = 'Kunne ikke fullføre Dropbox-handlingen. Prøv igjen.';
+/** Publiseringsoversikten er lest, og valgene virker. */
+const overviewRead = page => expect(action(page, 'Velg alle')).toBeEnabled();
+/** Dropbox holder lesingen av oversikten til den slippes. Lesingen mislykkes hvis `status` er gitt. */
+async function holdRead(page, mock, status) {
+  const start = mock.calls.length,
+    release = mock.hold('/list_folder/continue');
+  if (status) mock.fault('/list_folder/continue', status);
+  await go(page, 'Publisering');
+  await expect
+    .poll(() => mock.calls.slice(start).some(call => call.endpoint.endsWith('/list_folder/continue')))
+    .toBe(true);
+  return release;
+}
+
+test('#298: the tabs and songs stand still while the page reads, and when the failure arrives', async ({
+  page,
+  context,
+}) => {
+  const mock = await seed(page, context);
+  await go(page, 'Publisering');
+  await overviewRead(page);
+  await go(page, 'Sanger');
+  const root = page.locator('#publication'),
+    places = async () => [
+      await root.locator('.publication-tab-row').boundingBox(),
+      await root.locator('.row-choice').first().boundingBox(),
+    ];
+  const release = await holdRead(page, mock, 400);
+  await expect(root.locator('.row-title')).toHaveText(['Alfa', 'Zulu']);
+  const before = await places();
+  await expect(page.locator('#header-sync')).toHaveCSS('opacity', '0.65');
+  await expect(root.locator('.hint')).toHaveCount(0);
+  await expect(page.getByText('Oppdaterer fra Dropbox…')).toHaveCount(0);
+  // Lenger enn en status venter før den vises.
+  await page.waitForTimeout(800);
+  await expect(message(page)).toHaveCount(0);
+  release();
+  await expect(errorMessages(page)).toHaveText([readFailure]);
+  expect(await places()).toEqual(before);
+  await expect(action(page, 'Velg alle')).toBeDisabled();
+
+  // Feilen står på andre sider, og neste åpning er et nytt forsøk.
+  await go(page, 'Sanger');
+  await page.waitForTimeout(2500);
+  await expect(errorMessages(page)).toHaveText([readFailure]);
+  await go(page, 'Publisering');
+  await overviewRead(page);
+  await expect(message(page)).toHaveCount(0);
+});
+
+test('#298: opening a song while the overview is read gives no error over the song', async ({page, context}) => {
+  const mock = await dropboxMock(context);
+  await page.goto(url);
+  await importAndOpenSong(page, 'Prøve.cho', '{t: Prøvesang}\nTest');
+  await goSongs(page);
+  await go(page, 'Publisering');
+  await overviewRead(page);
+  await go(page, 'Sanger');
+  const release = await holdRead(page, mock);
+  await go(page, 'Sanger');
+  await page.locator('#song-list .row-choice').first().click();
+  await expect(page.locator('#song-title')).toBeVisible();
+  release();
+  await page.waitForTimeout(1500);
+  await expect(message(page)).toHaveCount(0);
+  await go(page, 'Publisering');
+  await overviewRead(page);
+  await expect(message(page)).toHaveCount(0);
+});
+
+test('#298: the box for no network comes each time the page is opened, and goes at once when the user leaves', async ({
+  page,
+  context,
+}) => {
+  await seed(page, context);
+  await context.setOffline(true);
+  await expect(page.locator('#header-offline')).toHaveCSS('opacity', '0.65');
+  await expect(message(page)).toHaveCount(0);
+  await go(page, 'Publisering');
+  await expect(message(page)).toHaveText([withoutNetwork]);
+  await expect(message(page)).toHaveAttribute('data-kind', 'info');
+  for (const destination of ['Sanger', 'Innstillinger', 'Setlister', 'Sangbøker']) {
+    await go(page, destination);
+    // Kortere enn de to sekundene andre meldinger står.
+    await expect(message(page)).toHaveCount(0, {timeout: 1000});
+    await go(page, 'Publisering');
+    await expect(message(page)).toHaveText([withoutNetwork]);
+  }
+  await message(page).getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(message(page)).toHaveCount(0);
+  // Også når den ble lukket sist, og når siden åpnes med Tilbake eller fra menyen på samme side.
+  await go(page, 'Innstillinger');
+  await page.locator('#back').click();
+  await expect(message(page)).toHaveText([withoutNetwork]);
+  await message(page).getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(message(page)).toHaveCount(0);
+  await go(page, 'Publisering');
+  await expect(message(page)).toHaveText([withoutNetwork]);
+});
+
+const sharedLinks = 'https://api.dropboxapi.com/2/sharing/list_shared_links';
+/** Dropbox holder svaret om delingslenken til det slippes. */
+async function holdShareLink(page, context) {
+  let release;
+  const held = new Promise(resolve => (release = resolve));
+  await context.route(
+    sharedLinks,
+    async route => {
+      await held;
+      return route.fallback();
+    },
+    {times: 1},
+  );
+  return async () => {
+    const answered = page.waitForResponse(sharedLinks);
+    release();
+    await answered;
+  };
+}
+async function chooseShareLink(page) {
+  await action(page, 'Handlinger for Standard').click();
+  await page.getByRole('menuitem', {name: 'Kopier delingslenke', exact: true}).click();
+}
+/** Alt som kopieres, havner i `window.copied`. */
+const recordCopies = page =>
+  page.evaluate(() => {
+    window.copied = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {writeText: async text => void window.copied.push(text)},
+    });
+  });
+const copies = page => page.evaluate(() => window.copied);
+
+test('#297: the share link status is replaced by the result in the same box, which stays until it is closed', async ({
+  page,
+  context,
+}) => {
+  await seed(page, context, {sharing: true});
+  await go(page, 'Sangbøker');
+  await recordCopies(page);
+  const release = await holdShareLink(page, context);
+  const list = await page.locator('#songbook-list').boundingBox();
+  await chooseShareLink(page);
+  await expect(message(page)).toHaveText(['Henter delingslenke fra Dropbox…']);
+  await expect(message(page)).toHaveAttribute('data-kind', 'info');
+  expect(await page.locator('#songbook-list').boundingBox()).toEqual(list);
+  await expect(page.locator('#songbooks-status')).toBeEmpty();
+  await message(page).evaluate(node => (node.dataset.same = 'yes'));
+  await release();
+  await expect(message(page)).toHaveText(['Delingslenken er kopiert.']);
+  await expect(message(page)).toHaveAttribute('data-same', 'yes');
+  expect(await copies(page)).toHaveLength(1);
+  await go(page, 'Sanger');
+  await page.waitForTimeout(2500);
+  await expect(message(page)).toHaveText(['Delingslenken er kopiert.']);
+  await message(page).getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(message(page)).toHaveCount(0);
+});
 
 test('AK39-03: a terminal per-file Dropbox write lock acknowledges successes and frees the mutation fence', async ({
   page,
@@ -591,7 +763,7 @@ test('AK39-03: a terminal per-file Dropbox write lock acknowledges successes and
   await action(page, 'Utfør').click();
   await expect(counts).toHaveText('2 filer publiseres');
   await expect(counts).toHaveText('1 fil ble publisert', {timeout: 15000});
-  await expect(root.getByText(/1 gjenstår.*Dropbox ber om en pause/)).toBeVisible();
+  await expect(errorMessages(page)).toHaveText(['1 gjenstår. Dropbox ber om en pause. Prøv igjen om litt.']);
   expect(JSON.parse(mock.find('/.app/library.json').text).songs.bela.path).toBe('/Songbooks/Band/Shared/bela.cho');
   expect(JSON.parse(mock.find('/.app/mutation.json').text).owner).toBe(null);
   expect(
@@ -622,7 +794,7 @@ test('AK39-03: a terminal HTTP 429 settles earlier confirmed batches within the 
   const start = mock.calls.length;
   await action(page, 'Utfør').click();
   await expect(counts).toHaveText('100 filer ble publisert', {timeout: 20000});
-  await expect(root.getByText(/1 gjenstår.*Dropbox ber om en pause/)).toBeVisible();
+  await expect(errorMessages(page)).toHaveText(['1 gjenstår. Dropbox ber om en pause. Prøv igjen om litt.']);
   const manifest = JSON.parse(mock.find('/.app/library.json').text);
   expect(Object.values(manifest.songs).filter(link => link.path.startsWith('/Songbooks/Band/Shared/'))).toHaveLength(
     100,

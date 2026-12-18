@@ -15,6 +15,14 @@
   --highlight: #d6b77c;
   /* Feilmeldinger: dempet rød med minst 4,5:1 kontrast mot --bg, --panel og --raised. */
   --error: #f0a093;
+  /* Meldingsboksen (M01): flate, kant og knapp for info og for feil. */
+  --message-info: #34493d;
+  --message-info-border: #637d6c;
+  --message-info-action: #506b5b;
+  --message-error: #603631;
+  --message-error-border: #9a5f56;
+  --message-error-action: #85524b;
+  --message-shadow: rgb(0 0 0 / 35%);
   /* Plassholdertekst i tomme felt: tydelig svakere enn skrevet tekst. */
   --placeholder: #9e8f80;
   --font-ui: 'Inter', sans-serif;
@@ -54,6 +62,7 @@
   --layer-header: 20;
   --layer-backdrop: 24;
   --layer-menu: 25;
+  --layer-message: 27;
   font-family: var(--font-ui);
   color: var(--text);
   background: var(--bg);
