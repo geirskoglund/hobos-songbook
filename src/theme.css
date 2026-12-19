@@ -58,7 +58,11 @@
   /* Inset that aligns fixed bars with #app; % resolves against the viewport where it is used. */
   --frame-offset: max(0px, calc((100% - var(--frame-width)) / 2));
   --gutter: clamp(12px, 3vw, 32px);
-  --content-gutter: max(var(--gutter), calc((100vw - var(--content-width)) / 2 + var(--gutter)));
+  /* Padding that aligns a fixed bar's content with the page content, inside the app frame; % as above. */
+  --content-gutter: max(
+    var(--gutter),
+    calc((min(100%, var(--frame-width)) - var(--content-width)) / 2 + var(--gutter))
+  );
   --header-min-height: 68px;
   --header-height: calc(var(--header-min-height) + env(safe-area-inset-top));
   --toolbar-height: 0px;

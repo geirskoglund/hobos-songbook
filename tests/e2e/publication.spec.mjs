@@ -183,7 +183,7 @@ test('AK39-01–03: shared components, paginated refresh, scoped selection, mixe
   await expect(syncIcon).toBeVisible();
   await expect(syncIcon).toHaveCSS('animation-name', 'none');
   await page.screenshot({path: 'work/publication/publisert-320.png'});
-  for (const width of [320, 768, 1440]) {
+  for (const width of [320, 768, 1440, 2560]) {
     await page.setViewportSize({width, height: 560});
     const geometry = await root.evaluate(() => {
       const style = selector => {
@@ -226,6 +226,9 @@ test('AK39-01–03: shared components, paginated refresh, scoped selection, mixe
         check: style('.choice-check'),
         button: style('.primary-action'),
         bar: style('.publication-actions'),
+        topbar: style('.topbar'),
+        counts: style('.publication-actions p'),
+        list: style('#publication .song-list:has(li)'),
         overflow: document.documentElement.scrollWidth > innerWidth,
       };
     });
@@ -246,6 +249,12 @@ test('AK39-01–03: shared components, paginated refresh, scoped selection, mixe
     expect(geometry.row.background).toBe('rgba(0, 0, 0, 0)');
     expect(geometry.button.height).toBeGreaterThanOrEqual(44);
     expect(geometry.bar.bottom).toBe(560);
+    // #309: the bar is as wide as the app, and its content lines up with the song list, also in a window wider
+    // than the app frame.
+    expect([geometry.bar.x, geometry.bar.width]).toEqual([geometry.topbar.x, geometry.topbar.width]);
+    expect(geometry.counts.x).toBeCloseTo(geometry.list.x, 0);
+    expect(geometry.button.x + geometry.button.width).toBeCloseTo(geometry.list.x + geometry.list.width, 0);
+    if (width >= 768) expect(geometry.counts.height).toBeLessThan(24);
     await writeFile(`work/publication/geometry-${width}.json`, JSON.stringify(geometry, null, 2));
     await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
     const last = await root.locator('.row-choice').last().boundingBox(),
