@@ -177,21 +177,11 @@ function cleanMixed(line: string, closing: Map<number, number>): Line[] | undefi
   return lines;
 }
 
-/** Linjene uten rammene av stjerner med `meta`, som `{comment:**  meta: countin: 4}`. */
-function withoutFrames(lines: string[]) {
-  const stars = lines.map(line => {
-      const tag = directive(line);
-      return tag && /^(?:c|comment)$/.test(tag.name) && tag.value.startsWith('*') ? tag.value : undefined;
-    }),
-    taken = new Set<number>();
-  for (let start = 0; start < lines.length; start++) {
-    let end = start,
-      meta = false;
-    for (; stars[end] !== undefined; end++) meta ||= /^\*+\s*meta\s*:/i.test(stars[end]!);
-    if (meta) for (let i = start; i < end; i++) if (/^\*+(?:$|\s*meta\s*:)/i.test(stars[i]!)) taken.add(i);
-    start = end;
-  }
-  return taken;
+/** En kommentar som bare er pynt: bare stjerner, eller stjerner og `meta`, som `{comment:**  meta: countin: 4}`. */
+function decoration({kind, text}: Line) {
+  const tag = kind === 'tag' ? directive(text) : undefined,
+    comment = tag ? (/^(?:c|comment)$/.test(tag.name) ? tag.value : '') : kind === 'text' ? '' : text;
+  return /^\*(?:[\s*]*$|\**\s*meta\s*:)/i.test(comment.trim());
 }
 
 /** Teksten i en sangfil fra nettet uten rå tagger. */
@@ -201,7 +191,6 @@ export function withoutRawTags(text: string): string {
     pieces = text.slice(bom.length).split(/(\r\n|\n|\r)/),
     lines = pieces.filter((_, i) => i % 2 === 0),
     usual = pieces[1] ?? '\n',
-    frames = withoutFrames(lines),
     out: {text: string; end: string}[] = [],
     /** Det som skal stå rett under tittelen, etter plassen i `out`. */
     under = new Map<number, {text: string; end: string}[]>(),
@@ -210,12 +199,13 @@ export function withoutRawTags(text: string): string {
     titled = false,
     content = false;
   lines.forEach((line, index) => {
-    if (frames.has(index)) return;
     const end = pieces[index * 2 + 1] ?? '',
       commented = /^\s*#+\s*\{/.exec(line)?.[0].length;
     // En tagg filen selv har kommentert ut.
     if (commented && cleanLine(line.slice(commented - 1)).every(({kind}) => kind !== 'text')) return;
-    for (const {kind, text} of cleanLine(line)) {
+    for (const cleaned of cleanLine(line)) {
+      if (decoration(cleaned)) continue;
+      const {kind, text} = cleaned;
       if (kind === 'credit') {
         const same = text.toLowerCase().replace(/\s+/g, ' ');
         if (shown.has(same)) continue;

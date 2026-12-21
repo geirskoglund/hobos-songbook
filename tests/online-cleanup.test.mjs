@@ -123,9 +123,20 @@ test('a frame of stars with meta is taken out, and other comments stay', () => {
     [`{t: A}\n${stars}\n{comment:**  meta: nord: P15   }\n{comment:**  meta: countin: 8   }\n${stars}\nHei`]:
       '{t: A}\nHei',
     [`${stars}\n{comment:** meta: a}\n{comment:** Capo 2}\n${stars}\nHei`]: '{comment:** Capo 2}\nHei',
-    [`${stars}\n${stars}\nHei`]: `${stars}\n${stars}\nHei`,
-    [`${stars}\n{c: Hei}\n${stars}`]: `${stars}\n{c: Hei}\n${stars}`,
     '{c: **meta: a}\n\n{c:*same as first chorus*}\n{c: The meta: b}': '\n{c:*same as first chorus*}\n{c: The meta: b}',
+  });
+});
+
+test('comments of only stars are taken out without meta too, but stars in the text and in other comments stay', () => {
+  const stars = '{comment:****************}';
+  becomes({
+    [`{t: A}\n${stars}\n{c: Capo 2}\n${stars}\nHei`]: '{t: A}\n{c: Capo 2}\nHei',
+    [`Hei\n\n${stars}\n\nDu`]: 'Hei\n\nDu',
+    'Hei\n{c: *}\n{comment ** **}\n{ci: ***}\n{sov: ***}\n{st: ***}\nDu': 'Hei\nDu',
+    [`${stars}\n{t: A}\n{st: B}\nHei`]: '{t: A}\n{comment: B}\nHei',
+    '***\n[C]*** Hei ***\n{c: ***}': '***\n[C]*** Hei ***\n',
+    '{c: *** Solo ***}\n{c: *}x': '{c: *** Solo ***}\nx',
+    '{key: ***}': '{key: ***}',
   });
 });
 

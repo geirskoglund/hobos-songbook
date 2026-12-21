@@ -24,6 +24,8 @@ export function previewImport(
   },
 ) {
   let running = false,
+    /** Brukeren er fortsatt i forhåndsvisningen mens den lagrede sangen åpnes. */
+    opening = () => false,
     /** Meldingen om at en sang er importert. */
     notice: ReturnType<Messages['begin']> | undefined;
   /**
@@ -61,7 +63,10 @@ export function previewImport(
             message.status(progress);
             song.songbookId = book;
             const stored = await parts.save(song);
-            if (stored) added = song;
+            if (stored) {
+              added = song;
+              opening = here;
+            }
             return stored;
           },
         });
@@ -82,11 +87,14 @@ export function previewImport(
       message.error(importFailure(error));
     } finally {
       running = false;
+      opening = () => false;
       parts.importing(false);
     }
   }
   return {
     run,
+    /** Sangen er lagret og blir åpnet: Tilbake gjør ingenting til den er åpen. */
+    opening: () => opening(),
     /** Brukeren har gått tilbake til søket. */
     returned() {
       // Avslutter også en melding som venter på statusen.

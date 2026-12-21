@@ -6,22 +6,32 @@ import type {Song} from '../core/song.ts';
 export const firstHits = 5;
 const moreHits = 20;
 
-/** Teksten slik den sammenlignes: små bokstaver uten aksenter og apostrofer, og ett mellomrom mellom ordene. */
-const fold = (text: string) =>
+/** Små bokstaver uten aksenter og apostrofer, og ett mellomrom mellom ordene. */
+const plain = (text: string) =>
   text
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\p{M}'’‘`´ʼ′]/gu, '')
     .replaceAll('ø', 'o')
-    .replaceAll('æ', 'ae')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
+const spelled = (text: string) => text.replaceAll('æ', 'ae');
+/** Teksten slik den sammenlignes. */
+const fold = (text: string) => spelled(plain(text));
 
-/** Ordene det søkes etter; ingen før brukeren har skrevet minst to tegn. */
+/**
+ * Ordene det søkes etter; ingen før brukeren har skrevet minst to tegn. Et ord på én bokstav har mellomrom foran, for
+ * det finnes bare først i et ord.
+ */
 export function searchWords(query: string): string[] {
   const typed = query.normalize('NFC').match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-  return typed < 2 ? [] : fold(query).split(' ');
+  if (typed < 2) return [];
+  return plain(query)
+    .split(' ')
+    .map(word => ([...word.normalize('NFC')].length === 1 ? ' ' : '') + spelled(word));
 }
+const has = (text: string, word: string) =>
+  text.includes(word) || (word.startsWith(' ') && text.startsWith(word.slice(1)));
 
 export interface SongText {
   title: string;
@@ -45,8 +55,8 @@ export function songText({title, original}: Pick<Song, 'title' | 'original'>): S
 /** Hvor alle ordene finnes: i tittelen, eller først når resten av innholdet er med. */
 export function songMatch(words: readonly string[], song: SongText): 'title' | 'text' | undefined {
   if (!words.length) return undefined;
-  if (words.every(word => song.title.includes(word))) return 'title';
-  return words.every(word => song.all.includes(word)) ? 'text' : undefined;
+  if (words.every(word => has(song.title, word))) return 'title';
+  return words.every(word => has(song.all, word)) ? 'text' : undefined;
 }
 
 export interface RegisterText extends SongText {
@@ -64,7 +74,7 @@ export const registerTexts = (entries: readonly RegisterEntry[]): RegisterText[]
  * Like treff står alfabetisk.
  */
 export function registerHits(words: readonly string[], texts: readonly RegisterText[]): RegisterEntry[] {
-  const phrase = words.join(' '),
+  const phrase = words.map(word => word.trimStart()).join(' '),
     ranks: RegisterEntry[][] = [[], [], [], []];
   for (const text of texts) {
     const match = songMatch(words, text);

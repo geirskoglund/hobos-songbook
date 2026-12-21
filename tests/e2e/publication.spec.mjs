@@ -224,7 +224,7 @@ test('AK39-01–03: shared components, paginated refresh, scoped selection, mixe
           };
         })(),
         check: style('.choice-check'),
-        button: style('.primary-action'),
+        button: style('#publication .primary-action'),
         bar: style('.publication-actions'),
         topbar: style('.topbar'),
         counts: style('.publication-actions p'),

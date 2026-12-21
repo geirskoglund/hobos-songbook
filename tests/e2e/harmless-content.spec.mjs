@@ -284,12 +284,20 @@ test('#315, #316: en ondsinnet fil fra GitHub vises som tekst i forhåndsvisning
         '{eoc}',
         '{chorus}',
         `{x_ukjent: ${attack}}`,
+        `{start_of_verse: Del ${attack}}`,
         `{sog label="${image}"}`,
         `${attack} | D . |`,
         '{eog}',
       ].join('\n'),
     }),
   );
+  // Taggene appen ikke kjenner, er ryddet (#324): artisten og navnet på delen er kommentarer, og resten er borte.
+  const showsCleaned = async () => {
+    await expect(page.locator('#song-body .comment').first()).toContainText(attack);
+    await expect(page.locator('#song-body .comment').last()).toContainText(`Del ${attack}`);
+    await expect(page.locator('.unknown')).toHaveCount(0);
+    await expect(page.locator('#song-body')).not.toContainText('x_ukjent');
+  };
   await page.goto(url);
   await goSearch(page);
   await field(page).fill('road');
@@ -298,7 +306,7 @@ test('#315, #316: en ondsinnet fil fra GitHub vises som tekst i forhåndsvisning
   await expect(page.locator('.song-metadata .song-key').first()).toHaveText(attack);
   await expect(page.locator('.chorus').first()).toContainText(`[${image}]Ord`);
   await expect(page.locator('.chorus .comment').first()).toContainText(attack);
-  await expect(page.locator('.unknown').first()).toContainText(attack);
+  await showsCleaned();
   await expect(page.locator('#chart-dock')).toContainText(image);
 
   await button(page.locator('.preview-origin'), 'Importer').click();
@@ -307,7 +315,7 @@ test('#315, #316: en ondsinnet fil fra GitHub vises som tekst i forhåndsvisning
   for (const mode of ['Visning', 'Rediger']) {
     if (mode === 'Rediger') await button(page, 'Rediger').click();
     await expect(page.locator('#song-title')).toHaveText(attack);
-    await expect(page.locator('.unknown').first()).toContainText(attack);
+    await showsCleaned();
     await expect(page.locator('.chorus').first()).toContainText(`[${image}]Ord`);
   }
   await page.locator('#back').click();

@@ -418,7 +418,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       void setlists.back();
       return;
     }
-    if (songPage.switching()) return;
+    if (songPage.switching() || importer.online.opening()) return;
     if (currentPage() === 'preview') {
       await leavePreview();
       return;

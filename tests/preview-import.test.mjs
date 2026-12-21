@@ -220,3 +220,55 @@ test('an error stays when the user goes back', async () => {
   importer.returned();
   assert.deepEqual(texts(), ['Enheten er full.']);
 });
+
+test('the song is being opened from it is saved until it is open, and only when the user is still there', async () => {
+  const seen = [],
+    look = name => seen.push([name, parts.importer.opening()]);
+  const parts = app({
+    read: () => (look('read'), true),
+    book: () => (look('book'), 'band'),
+    save: () => (look('save'), 'band'),
+  });
+  const run = open =>
+    parts.importer.run(
+      shown,
+      () => parts.state.here,
+      () => look('saved'),
+      open,
+    );
+  look('before');
+  await run(async () => {
+    look('open');
+    await null;
+    look('still');
+  });
+  look('after');
+  assert.deepEqual(seen.splice(0), [
+    ['before', false],
+    ['read', false],
+    ['read', false],
+    ['book', false],
+    ['save', false],
+    ['saved', true],
+    ['open', true],
+    ['still', true],
+    ['after', false],
+  ]);
+
+  // Brukeren går videre mens sangen åpnes.
+  await run(async () => {
+    parts.state.here = false;
+    look('gone');
+  });
+  assert.deepEqual(seen.splice(0).at(-1), ['gone', false]);
+  // Brukeren var alt gått da sangen ble lagret.
+  parts.answers.save = () => ((parts.state.here = false), 'band');
+  parts.state.here = true;
+  await run(() => assert.fail());
+  assert.deepEqual(seen.splice(0).at(-1), ['saved', false]);
+  // Sangen kunne ikke åpnes.
+  delete parts.answers.save;
+  parts.state.here = true;
+  await run(() => Promise.reject(new Error('Feil')));
+  assert.equal(parts.importer.opening(), false);
+});
