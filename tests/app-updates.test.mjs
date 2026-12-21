@@ -138,6 +138,38 @@ async function start({beforeReload = () => {}} = {}) {
       shown[0].button.run();
       await run();
     },
+    /** Trykker på Oppdater nå i meldingen på søkesiden (#313). */
+    async pressNow() {
+      updates.updateNow();
+      await run();
+    },
+    /** En ny versjon venter alt når appen ser etter. */
+    found(sha, options) {
+      const next = worker(sha, options),
+        update = registration.update;
+      registration.update = async () => {
+        registration.waiting = next;
+        await update();
+      };
+      return next;
+    },
+    tellAgain: () => registration.dispatchEvent(new Event('updatefound')),
+    /** Nettleseren finner en ny versjon når appen ser etter, og er ferdig med å laste den ned når `installed` kalles. */
+    downloads(sha, options) {
+      const next = Object.assign(new EventTarget(), {scriptURL: workerURL, state: 'installing'});
+      registration.update = async () => {
+        registration.installing = next;
+        registration.dispatchEvent(new Event('updatefound'));
+      };
+      return async (ready = worker(sha, options)) => {
+        registration.installing = null;
+        registration.waiting = ready;
+        next.state = ready ? 'installed' : 'redundant';
+        next.dispatchEvent(new Event('statechange'));
+        await run();
+        return ready;
+      };
+    },
     /** Trykker på Oppdater appen i Innstillinger. */
     async pressSettings() {
       button.dispatchEvent(new Event('click'));
@@ -286,5 +318,94 @@ test('what the app says before the update, like an import that is not done, stan
   // Den nye versjonen er tatt i bruk, men siden er ikke lastet på nytt: neste trykk laster den.
   refusal = undefined;
   await app.press();
+  assert.equal(app.reloads.length, 1);
+});
+
+test('#313: Oppdater nå takes a waiting version in use without a message of its own', async () => {
+  const app = await start();
+  const next = await app.publish('c'.repeat(40));
+  app.shown[0].close();
+  app.seen.length = 0;
+  await app.pressNow();
+  assert.equal(next.skips, 1);
+  assert.equal(app.reloads.length, 1);
+  assert.deepEqual(app.seen, []);
+});
+
+test('#313: Oppdater nå looks for a version, and takes it in use when it is downloaded', async () => {
+  const app = await start();
+  const installed = app.downloads('c'.repeat(40));
+  await app.pressNow();
+  assert.equal(app.reloads.length, 0);
+  assert.equal((await installed()).skips, 1);
+  assert.equal(app.reloads.length, 1);
+  assert.deepEqual(app.seen, []);
+});
+
+test('#313: Oppdater nå takes in use a version that is downloaded while the app still looks', async () => {
+  // Nettleseren sier fra på nytt mens versjonen ennå ikke har svart på hvilken den er.
+  const slow = held(),
+    app = await start(),
+    next = app.found('c'.repeat(40), {answer: slow.answer});
+  await app.pressNow();
+  app.tellAgain();
+  await run();
+  slow.give({...env, sha: 'c'.repeat(40)});
+  await run();
+  assert.equal(next.skips, 1);
+  assert.equal(app.reloads.length, 1);
+  assert.deepEqual(app.seen, []);
+});
+
+test('#313: Oppdater nå waits for the version that is downloaded, also when the one that is ready is not new', async () => {
+  const app = await start();
+  const installed = app.downloads('c'.repeat(40));
+  app.found(env.sha);
+  await app.pressNow();
+  assert.equal(app.reloads.length, 0);
+  await installed();
+  assert.equal(app.reloads.length, 1);
+  assert.deepEqual(app.seen, []);
+});
+
+test('#313: Oppdater nå that finds nothing, or a version that cannot be downloaded, says nothing and can be pressed again', async () => {
+  const app = await start();
+  await app.pressNow();
+  // Ønsket gjelder ikke lenger: en versjon som kommer senere, meldes som ellers.
+  await app.publish('c'.repeat(40));
+  assert.deepEqual(app.seen, ['En ny versjon av appen er tilgjengelig.']);
+  assert.equal(app.reloads.length, 0);
+
+  const other = await start(),
+    installed = other.downloads('c'.repeat(40));
+  await other.pressNow();
+  await installed(null);
+  assert.deepEqual(other.seen, []);
+  await other.publish('e'.repeat(40));
+  assert.deepEqual(other.seen, ['En ny versjon av appen er tilgjengelig.']);
+  await other.pressNow();
+  assert.equal(other.reloads.length, 1);
+});
+
+test('#313: Oppdater nå that is not taken in use, or is refused by the app, says nothing and can be pressed again', async () => {
+  let refusal;
+  const app = await start({
+    beforeReload: async () => {
+      if (refusal) throw refusal;
+    },
+  });
+  const next = await app.publish('c'.repeat(40), {activates: false});
+  app.shown[0].close();
+  app.seen.length = 0;
+  await app.pressNow();
+  await run(15_000);
+  assert.deepEqual(app.seen, []);
+  refusal = new Error('Vent til importen er fullført før oppdatering.');
+  next.activates = true;
+  await app.pressNow();
+  assert.deepEqual(app.seen, []);
+  assert.equal(app.reloads.length, 0);
+  refusal = undefined;
+  await app.pressNow();
   assert.equal(app.reloads.length, 1);
 });

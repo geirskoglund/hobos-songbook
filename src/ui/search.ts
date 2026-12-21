@@ -1,6 +1,7 @@
 import {actionButton, textInput} from './controls.ts';
 import {byId, element} from './dom.ts';
 import {currentPage, readingTop} from './layout.ts';
+import {searchError} from './library-rules.ts';
 import {listRow} from './list-controls.ts';
 import {shortTurns, shownFrame} from './turns.ts';
 import {listReturn, type UpdateView} from './update-view.ts';
@@ -8,6 +9,7 @@ import {compareSongs} from '../domain/song.ts';
 import {rowStatuses} from '../domain/song-details.ts';
 import {firstHits, searchWords, shownHits, songMatch, songText, type SongText} from '../domain/song-search.ts';
 import type {Song} from '../core/song.ts';
+import type {Messages} from './messages.ts';
 import type {SongLibrary} from './song-library.ts';
 
 /**
@@ -16,10 +18,13 @@ import type {SongLibrary} from './song-library.ts';
  */
 export function searchPage(
   library: SongLibrary,
+  messages: Messages,
   options: {
     /** Sangen åpnes fra treffet; `from` er søket Tilbake går til. */
     open: (song: Song, from: UpdateView) => void;
     published: (id: string) => boolean;
+    /** Oppdaterer appen uten egne meldinger. */
+    updateNow: () => void;
   },
 ) {
   const field = textInput('search-field', '', 'Søk etter tittel, artist eller tekst'),
@@ -32,6 +37,7 @@ export function searchPage(
   form.setAttribute('role', 'search');
   form.append(field);
   hint.id = 'search-hint';
+  hint.textContent = 'Skriv minst to tegn for å søke i sangbøkene dine.';
   hint.setAttribute('role', 'status');
   results.id = 'search-results';
   byId('search').append(form, hint, results);
@@ -60,9 +66,7 @@ export function searchPage(
     const next = searchWords(field.value);
     if (next.join(' ') !== words.join(' ')) limit = firstHits;
     words = next;
-    const unreadable = library.readError();
-    hint.textContent = unreadable ?? 'Skriv minst to tegn for å søke i sangbøkene dine.';
-    hint.hidden = !unreadable && words.length > 0;
+    hint.hidden = words.length > 0;
     if (!hint.hidden) {
       results.replaceChildren();
       drawn = '';
@@ -76,7 +80,7 @@ export function searchPage(
   async function find(turn: number) {
     await shownFrame();
     // Er biblioteket ikke lest ennå, søkes det når det er lest.
-    if (turn !== searching || library.readError() || !library.setlists()) return;
+    if (turn !== searching || (!library.setlists() && !library.readError())) return;
     const turns = shortTurns(),
       songs = library.songs(),
       found: Hit[] = [];
@@ -149,6 +153,22 @@ export function searchPage(
     search();
     for (let seen; seen !== finished;) await (seen = finished);
   }
+  /** Feilen i meldingsboksen når sangene ikke kan leses. Den kommer på søkesiden, og forsvinner når de er lest. */
+  let failure: ReturnType<Messages['begin']> | undefined;
+  function tell() {
+    if (!library.readError()) {
+      failure?.end();
+      failure = undefined;
+    } else if (currentPage() === 'search' && !library.reading()) {
+      const {text, button} = searchError(library.readCause());
+      failure = messages.begin('search-songs');
+      failure.error(text, button ? {label: button, run: options.updateNow} : undefined);
+    }
+  }
+  /** Sangene eller merkene på dem er endret; vises søket ikke, søkes det når brukeren kommer dit. */
+  function changed() {
+    if (currentPage() === 'search') search();
+  }
   field.addEventListener('input', search);
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -158,11 +178,18 @@ export function searchPage(
   search();
   return {
     refresh,
-    /** Sangene eller merkene på dem er endret; vises søket ikke, søkes det når brukeren kommer dit. */
-    changed() {
-      if (currentPage() === 'search') search();
+    changed,
+    /** Biblioteket er lest, eller kunne ikke leses. */
+    read() {
+      tell();
+      changed();
     },
-    focus: () => field.focus({preventScroll: true}),
+    /** Søk er valgt i menyen: feltet er tomt og klart til å skrive i. */
+    start() {
+      field.value = '';
+      search();
+      field.focus({preventScroll: true});
+    },
     /** Søket slik det beholdes når appen lastes på nytt. */
     view: (): UpdateView['search'] => (field.value ? {query: field.value, shown: limit} : undefined),
     async restore({query, shown}: NonNullable<UpdateView['search']>) {

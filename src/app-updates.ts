@@ -16,7 +16,7 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
     button.hidden = true;
     return;
   }
-  const {check} = appUpdates({
+  const {check, updateNow} = appUpdates({
     env,
     workers: navigator.serviceWorker,
     workerURL: new URL(`${env.base}sw.js`, location.origin).href,
@@ -37,4 +37,5 @@ export function startAppUpdates(beforeReload: (focusId: string | null) => void |
   document.addEventListener('visibilitychange', checkWhenVisible);
   setInterval(checkWhenVisible, 60_000);
   void check();
+  return {updateNow};
 }

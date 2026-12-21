@@ -36,8 +36,9 @@ import type {SetlistItem} from '../domain/setlist.ts';
 /**
  * Starter appen: setter sammen sidene og synkroniseringen, eier navigasjonen mellom sidene
  * og gjenoppretter visningen etter en oppdatering. `updated`: enheten har fått en ny versjon siden sist (#319).
+ * `updateNow` oppdaterer appen uten egne meldinger (#313).
  */
-export function startSongbook(saved: SavedConnection, messages: Messages, updated: boolean) {
+export function startSongbook(saved: SavedConnection, messages: Messages, updated: boolean, updateNow: () => void) {
   const storage = songStorage(__APP_ENV__.namespace);
   const library = startSongLibrary(storage, messages, {
     cachedPublication: () => cloud.cachedPublication(),
@@ -52,7 +53,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       if (library.readError()) bookManager.unreadable();
       // #119 F23: setlistene husker tittel og toneart til sangene som er lest eller lagret.
       if (files.songs) void setlists.songsChanged(files.songs);
-      if (files.songs || library.readError()) search.changed();
+      if (files.songs || library.readError()) search.read();
     },
     filterChanged: () => {
       publication.render();
@@ -103,9 +104,10 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     restart: () => void restart('setlist'),
   });
   const entryPage = setlistEntryPage();
-  const search = searchPage(library, {
+  const search = searchPage(library, messages, {
     open: (song, from) => void songPage.open(song, from),
     published: id => published.has(id),
+    updateNow,
   });
   /**
    * #119 F25: en sang i setlisten åpnes i sangvisningen, øverst. Pauser, påminnelser og sanger som
@@ -286,6 +288,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     if (page === currentPage()) {
       nav.close(false);
       if (page === 'publication') void publication.open();
+      if (page === 'search') search.start();
       return;
     }
     // Sang og setliste: brukeren går ut av de åpne filene gjennom den felles utgangen (#180).
@@ -299,7 +302,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
         if (page === 'songbooks') await bookManager.refresh();
         if (page === 'sync') void cloudPage.refreshImports(true);
         byId(page === 'library' ? 'library-title' : `${page}-title`).focus({preventScroll: true});
-        if (page === 'search') search.focus();
+        if (page === 'search') search.start();
         window.scrollTo(0, 0);
       },
       () => (settingsReturn = undefined),

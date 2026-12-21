@@ -15,8 +15,8 @@ document.documentElement.dataset.channel = __APP_ENV__.channel;
 const saved = await openSavedConnection(__APP_ENV__.namespace),
   updated = await appUpdated(__APP_ENV__),
   messages = createMessages();
-const app = startSongbook(saved, messages, updated);
-startAppUpdates(async focusId => {
+const app = startSongbook(saved, messages, updated, () => updates?.updateNow());
+const updates = startAppUpdates(async focusId => {
   await app.beforeUpdateReload(focusId);
   updateAsked(__APP_ENV__);
 }, messages);

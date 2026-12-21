@@ -1,6 +1,6 @@
 import {test, beforeEach, afterEach, mock} from 'node:test';
 import assert from 'node:assert/strict';
-import {readLibrary, savedFilter, transfer, unreadable} from '../src/ui/library-rules.ts';
+import {readLibrary, savedFilter, searchError, transfer, unreadable} from '../src/ui/library-rules.ts';
 import {messageRules} from '../src/ui/message-rules.ts';
 import {SyncFailure, failureCodes} from '../src/core/failure.ts';
 import {NewerStorage} from '../src/storage/songs.ts';
@@ -146,6 +146,22 @@ test('the text in the place of the list says why the library cannot be opened, a
     unreadable(new Error('Transaksjonen ble avbrutt.')),
     'Kunne ikke åpne sanglageret. Lukk appen helt og åpne den igjen.',
   );
+});
+
+test('#313: Søk has its own text for why the songs cannot be read, and a button only for a newer version', () => {
+  assert.deepEqual(
+    searchError(
+      new SyncFailure({code: failureCodes.unexpected, stage: 'app.storage', action: 'close-tabs'}, 'Sperret.'),
+    ),
+    {text: 'Lukk de andre fanene med appen.'},
+  );
+  assert.deepEqual(searchError(new Error('Transaksjonen ble avbrutt.')), {
+    text: 'Kunne ikke lese sangene. Start appen på nytt.',
+  });
+  assert.deepEqual(searchError(new NewerStorage()), {
+    text: 'Dette krever den nyeste versjonen av appen',
+    button: 'Oppdater nå',
+  });
 });
 
 test('a book choice that cannot be read shows all songs, and says so in the message box', () => {

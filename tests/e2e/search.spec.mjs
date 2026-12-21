@@ -1,5 +1,16 @@
 import {test, expect, devices} from './fixtures.mjs';
-import {closeSettings, fillValue, goSongs, openMenu, openSettings, tool, updateButton} from './song-helpers.mjs';
+import {
+  closeSettings,
+  errorMessages,
+  fillValue,
+  goSongs,
+  openMenu,
+  openSettings,
+  returnToApp,
+  tool,
+  unreadable,
+  updateButton,
+} from './song-helpers.mjs';
 import {field, goSearch, hits, seed, song} from './search-helpers.mjs';
 
 test.beforeEach(async ({request}) => {
@@ -116,6 +127,83 @@ test('#313: Vis flere, and Tilbake from a song to the same search at the hit, wi
   await goSongs(page);
   await page.locator('[data-song-id="s15"]').click();
   await expect(page.locator('#back')).toHaveAttribute('aria-label', '← Mine sanger');
+});
+
+test('#313: Søk in the menu always starts with an empty field, also after a search', async ({page}) => {
+  await seed(page, [song('a', 'Regn')]);
+  const empty = async () => {
+    await expect(field(page)).toHaveValue('');
+    await expect(field(page)).toBeFocused();
+    await expect(page.getByText(hint)).toBeVisible();
+    await expect(hits(page)).toHaveCount(0);
+  };
+  for (const between of [
+    () => goSongs(page),
+    () => openSettings(page),
+    () => hits(page).click(),
+    // Søk velges i menyen mens søket vises.
+    () => {},
+  ]) {
+    await goSearch(page);
+    await empty();
+    await field(page).fill('regn');
+    await expect(hits(page)).toHaveCount(1);
+    await between();
+    await goSearch(page);
+    await empty();
+  }
+});
+
+test('#313: songs that cannot be read give an error in the message box on Søk, until they are read', async ({page}) => {
+  await page.addInitScript(() => {
+    const open = indexedDB.open;
+    let failing = true;
+    indexedDB.open = (name, ...version) => {
+      if (failing && name === 'hobos-songbook-test') throw new Error('Lesefeil');
+      return open(name, ...version);
+    };
+    window.restoreReading = () => (failing = false);
+  });
+  await page.goto('/hobos-songbook/test/');
+  await expect(page.locator('#library-status')).toHaveText(unreadable.other);
+  await expect(errorMessages(page)).toHaveCount(0);
+  await goSearch(page);
+  await expect(errorMessages(page).locator('.message-text')).toHaveText(
+    'Kunne ikke lese sangene. Start appen på nytt.',
+  );
+  await expect(errorMessages(page).locator('.message-action')).toHaveCount(0);
+  await expect(page.locator('#search-hint')).toHaveText(hint);
+  await field(page).fill('regn');
+  await expect(page.locator('#search-results')).toHaveText('Mine sangbøker0Ingen treff');
+  await page.evaluate(() => window.restoreReading());
+  await returnToApp(page);
+  await expect(errorMessages(page)).toHaveCount(0);
+});
+
+test('#313: songs saved by a newer version give Oppdater nå, which updates the app', async ({page, request}) => {
+  await page.goto('/__test__/ready');
+  await page.evaluate(
+    () =>
+      new Promise(resolve => {
+        const request = indexedDB.open('hobos-songbook-test', 6);
+        request.onsuccess = () => {
+          request.result.close();
+          resolve();
+        };
+      }),
+  );
+  await page.goto('/hobos-songbook/test/');
+  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await goSearch(page);
+  const message = errorMessages(page),
+    update = message.getByRole('button', {name: 'Oppdater nå', exact: true});
+  await expect(message.locator('.message-text')).toHaveText('Dette krever den nyeste versjonen av appen');
+  // Det finnes ingen ny versjon, så meldingen står med knappen.
+  await update.click();
+  await expect(update).toBeVisible();
+  await request.post('/__test__/update?channel=test');
+  await update.click();
+  await expect(page.locator('.build')).toContainText('ccccccc');
 });
 
 test('#313: Enter closes the on-screen keyboard on a phone', async ({browser}) => {

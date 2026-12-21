@@ -68,6 +68,8 @@ export function startSongLibrary(
     listPersonal = new Map<string, Pick<SongPersonal, 'songId' | 'capo' | 'tuning' | 'tempo'>>();
   /** Hvorfor biblioteket ikke kunne leses. Står til det er lest (#295). */
   let readError: string | undefined;
+  /** Årsaken til at det ikke kunne leses. */
+  let readCause: unknown;
   /** En lesing av biblioteket pågår. */
   let reading = false;
   let selectedBook: string | null = null,
@@ -372,6 +374,7 @@ export function startSongLibrary(
       if (generation !== readGeneration) return latestRead;
       ready = false;
       readError = unreadable(error);
+      readCause = error;
       filter.disabled = add.disabled = true;
       draw();
       options.changed({});
@@ -455,6 +458,7 @@ export function startSongLibrary(
     setlists: () => (ready ? (files.setlists as readonly Setlist[]) : undefined),
     /** Hvorfor biblioteket ikke kan leses, til det er lest. */
     readError: () => readError,
+    readCause: () => readCause,
     /** En lesing av biblioteket pågår. */
     reading: () => reading,
     /**
