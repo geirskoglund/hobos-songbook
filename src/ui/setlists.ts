@@ -10,7 +10,7 @@ import {deleteDialog} from './delete-dialog.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter, songCount} from './list-controls.ts';
 import {setSetlistPlay, showPage} from './layout.ts';
 import {setlistPage} from './setlist-page.ts';
-import {listReturn, returnToList, restoreUpdateView, type UpdateView} from './update-view.ts';
+import {listReturn, returnToList, restoreUpdateView, viewsBehind, type UpdateView} from './update-view.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
 import type {Messages} from './messages.ts';
 import {publicationErrors} from './publication-errors.ts';
@@ -432,11 +432,11 @@ export function startSetlists(
       }),
       async reopen(id, view, shown) {
         const open = items().find(item => item.id === id),
-          views = [view, view.settingsReturn];
+          views = viewsBehind(view);
         // #300: sangen som skulle vises fra setlisten, kunne ikke åpnes, så setlisten vises.
         if (shown)
           for (const page of views)
-            if (page?.page === 'reader') {
+            if (page.page === 'reader') {
               page.page = 'setlist';
               page.scrollY = 0;
               delete page.anchor;
@@ -454,7 +454,7 @@ export function startSetlists(
         if (!playing) delete view.setlistItemId;
         if (!shown) return true;
         for (const page of views)
-          if (page?.page === 'setlist-entry') {
+          if (page.page === 'setlist-entry') {
             if (item) options.entry(item);
             else page.page = 'setlist';
           }

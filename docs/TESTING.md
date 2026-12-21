@@ -27,7 +27,7 @@ To valideringer kjører samtidig på hver PR og hver push til `master`:
 
 | Kontroll | Workflow | Innhold | Kreves for |
 | --- | --- | --- | --- |
-| `Validate / validate` | `ci.yml` | `npm run check:quick` og bygg av kanalene | Merge, test og produksjon |
+| `Validate / validate` | `ci.yml` | PR-ens tekst til «Hva er nytt», `npm run check:quick` og bygg av kanalene | Merge, test og produksjon |
 | `E2E / e2e` | `e2e.yml` | `npm run test:e2e` | Merge og produksjon |
 
 - **Test** (`/test/`) publiseres når Validate er grønn for eksakt PR-hode, uten å vente på E2E. En PR med rød E2E kan altså vises på test, men ikke merges.
@@ -35,6 +35,15 @@ To valideringer kjører samtidig på hver PR og hver push til `master`:
 - **Bare dokumentasjon:** En PR som bare endrer `docs/**` og `*.md` (`scripts/change-scope.mjs`), får grønne kontroller uten installasjon, tester og bygg. Den kan ikke publiseres til test, og en slik merge publiserer ikke produksjon på nytt. Master valideres alltid fullt.
 - **Sikkerhet:** Bare `pages.yml` publiserer. Den kjører bare skript fra validert master, og jobben med deployrettigheter kjører aldri PR-kode eller npm fra appkilden. Den henter ferdige bygg og setter sammen `app/` og `test/` til ett Pages-nettsted.
 - Publisering sletter eller migrerer aldri lokal lagring.
+
+### Tekst til «Hva er nytt»
+
+Hver PR som endrer mer enn dokumentasjon, legger til filen `whats-new/<PR-nummer>.txt`. Uten den feiler Validate.
+
+- Merker brukeren endringen: ett punkt per linje, på bokmål, uten tekniske ord og på høyst 100 tegn.
+- Merker ikke brukeren noe: bare linjen `Tekniske forbedringer`.
+
+Datoen settes av seg selv. Et gammelt punkt rettes i filen det står i. `whats-new/start.json` har innholdet fra før loggen fantes.
 
 ### Referansebilder
 

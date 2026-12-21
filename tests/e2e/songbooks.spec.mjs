@@ -731,6 +731,8 @@ test('worker update restores book-list position, menu and Settings return and pr
   await closeSettings(page);
   await expect(page.locator('#songbooks')).toBeVisible();
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(position);
+  // Meldingen etter oppdateringen får dekke plussknappen til den lukkes.
+  await page.locator('.message').getByRole('button', {name: 'Lukk', exact: true}).click();
   await page.locator('#add-songbook').click();
   await page.getByLabel('Navn', {exact: true}).fill('Ulagret');
   await request.post('/__test__/reset');
@@ -739,7 +741,7 @@ test('worker update restores book-list position, menu and Settings return and pr
   });
   await expect(updateButton(page)).toBeVisible();
   await updateButton(page).evaluate(b => b.click());
-  await expect(page.locator('.message')).toContainText('ulagret sangboknavn');
+  await expect(page.locator('.message[data-kind="error"]')).toContainText('ulagret sangboknavn');
   await expect(page.getByLabel('Navn', {exact: true})).toHaveValue('Ulagret');
   await page.keyboard.press('Escape');
   await openMenu(page);

@@ -18,6 +18,8 @@ jobs:
         with:
           # Validate the same immutable source SHA that Pages will build, not the PR merge ref.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # The dates in the "Hva er nytt" log are read from master's history.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
@@ -43,6 +45,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Check the PR's entry in "Hva er nytt"
+        if: github.event_name == 'pull_request' && steps.scope.outputs.docs-only != 'true'
+        run: node .ci-infra/scripts/whats-new.mjs ${{ github.event.pull_request.number }}
       - run: npm ci
         if: steps.scope.outputs.docs-only != 'true'
       # Quick check only. E2E runs at the same time in e2e.yml; test publishes after this job, production after both.

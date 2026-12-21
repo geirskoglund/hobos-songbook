@@ -29,6 +29,19 @@ await build({
     emptyOutDir: true,
   },
 });
+// The log is the same in every run, whatever the PRs have added. The next version has something new.
+const log = [
+  {
+    date: '18. desember 2026',
+    points: ['Meldinger vises i en egen boks nederst på skjermen', 'Et ikon viser når du er uten nett'],
+    technical: true,
+  },
+  {date: '16. desember 2026', points: [], technical: true},
+];
+const nextLog = [
+  {date: '19. desember 2026', points: ['Tempopillen pulserer på hvert taktslag'], technical: false},
+  ...log,
+];
 const variants = [
   {target: 'production-v1', channel: 'production', sha: 'a'.repeat(40), pr: ''},
   {target: 'test-v1', channel: 'test', sha: 'b'.repeat(40), pr: '7'},
@@ -39,7 +52,11 @@ for (const variant of variants) {
   process.env.APP_CHANNEL = variant.channel;
   process.env.APP_SHA = variant.sha;
   process.env.APP_PR = variant.pr;
-  await build({logLevel: 'warn', build: {outDir: join(root, variant.target), emptyOutDir: true}});
+  await build({
+    logLevel: 'warn',
+    define: {__APP_LOG__: JSON.stringify(variant.target.endsWith('-v2') ? nextLog : log)},
+    build: {outDir: join(root, variant.target), emptyOutDir: true},
+  });
 }
 // A regenerated worker can change bytes without changing the app build.
 await cp(join(root, 'test-v1'), join(root, 'test-v1-repacked'), {recursive: true});

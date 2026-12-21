@@ -89,6 +89,8 @@ jobs:
         with:
           ref: ${{ matrix.sha }}
           path: source
+          # The dates in the "Hva er nytt" log are read from master's history.
+          fetch-depth: 0
           persist-credentials: false
       - name: Build historical source only when no reusable build exists
         if: steps.restore.outputs.reused != 'true' && matrix.artifactId == ''

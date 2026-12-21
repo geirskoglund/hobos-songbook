@@ -3,6 +3,7 @@ import {currentPage, showPage, readingTop, pages, type Page} from './layout.ts';
 export interface UpdateView {
   version: 1;
   page?: Page;
+  /** Visningen Tilbake går til fra Innstillinger og fra Hva er nytt, som kan være åpnet fra hverandre. */
   settingsReturn?: UpdateView;
   setlistId?: string;
   setlistsReturn?: UpdateView;
@@ -23,6 +24,10 @@ export interface UpdateView {
   anchor?: {index: number; offset: number; itemId?: string};
   menu: {open: boolean; scrollTop: number; infoOpen: boolean};
   focusId: string | null;
+}
+/** Visningen og de som ligger bak den, fra Innstillinger og Hva er nytt. */
+export function viewsBehind(view: UpdateView): UpdateView[] {
+  return [view, ...(view.settingsReturn ? viewsBehind(view.settingsReturn) : [])];
 }
 const stateKey = (namespace: string) => `${namespace}:update-view`;
 const rows = (songId: string | null, page?: Page) => [
@@ -101,7 +106,7 @@ function valid(view: UpdateView, depth = 0): boolean {
   const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   if (
     !view ||
-    depth > 3 ||
+    depth > 4 ||
     view.version !== 1 ||
     !(view.songId === null || typeof view.songId === 'string') ||
     !finite(view.scrollY) ||

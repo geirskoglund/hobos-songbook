@@ -64,7 +64,10 @@
             <p class="hint">
               Lagrede sanger kan leses uten nett når appen er klar. Nettleserdata er ikke en sikkerhetskopi.
             </p>
-            <button id="update" type="button">Se etter oppdatering</button>
+            <div class="app-info-actions">
+              <button id="update" type="button">Se etter oppdatering</button>
+              <button id="open-whats-new" type="button">Hva er nytt</button>
+            </div>
             <p id="update-status" class="hint" role="status"></p>
             <p class="hint">Legg sangboken på hjemskjermen eller installer den fra nettleseren der dette støttes.</p>
           </section>
@@ -73,6 +76,9 @@
             <span id="connection"></span
             ><span class="build" aria-label="Versjonsinformasjon">__APP_SOURCE__ · <code>__APP_SHA__</code></span>
           </footer>
+        </section>
+        <section id="whats-new" aria-labelledby="whats-new-title" hidden>
+          <h1 id="whats-new-title" class="sr-only" tabindex="-1">Hva er nytt</h1>
         </section>
         <section id="setlists" aria-labelledby="setlists-title" hidden>
           <h1 id="setlists-title" class="sr-only" tabindex="-1">Setlister</h1>

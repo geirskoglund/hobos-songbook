@@ -11,6 +11,7 @@ import {
   restoreUpdateView,
   focusUpdateView,
   returnToList,
+  viewsBehind,
   type UpdateView,
 } from './update-view.ts';
 import {songStorage} from '../storage/songs.ts';
@@ -26,15 +27,16 @@ import {startSongLibrary} from './song-library.ts';
 import {startSongImport} from './song-import.ts';
 import {startSongPage} from './song-page.ts';
 import {startDisplaySettings} from './display-settings.ts';
+import {drawWhatsNew} from './whats-new.ts';
 import {setlistEntryPage} from './setlist-entry.ts';
 import {setlistSwipe, slideSetlist} from './setlist-swipe.ts';
 import type {SetlistItem} from '../domain/setlist.ts';
 
 /**
  * Starter appen: setter sammen sidene og synkroniseringen, eier navigasjonen mellom sidene
- * og gjenoppretter visningen etter en oppdatering.
+ * og gjenoppretter visningen etter en oppdatering. `updated`: enheten har fått en ny versjon siden sist (#319).
  */
-export function startSongbook(saved: SavedConnection, messages: Messages) {
+export function startSongbook(saved: SavedConnection, messages: Messages, updated: boolean) {
   const storage = songStorage(__APP_ENV__.namespace);
   const library = startSongLibrary(storage, messages, {
     cachedPublication: () => cloud.cachedPublication(),
@@ -137,7 +139,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
     history.scrollRestoration = 'manual';
     app.style.visibility = 'hidden';
   }
-  /** Visningen som Tilbake fra Innstillinger går til. */
+  /** Visningen som Tilbake fra Innstillinger og Hva er nytt går til. */
   let settingsReturn: UpdateView | undefined;
   const nav = navigation(page => {
     void navigate(page);
@@ -253,14 +255,24 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
     showHeaderStatus();
     if (!id && currentPage() === 'publication') void navigate('library');
   }
+  /** Innstillinger og Hva er nytt vises uten at brukeren går ut av sangen eller setlisten som er åpen. */
+  const besideFiles = (page?: Page) => page === 'settings' || page === 'whats-new';
   async function navigate(page: Page) {
     if (songPage.blocked()) return;
     if (page === 'publication' && !cloud.account()) return;
-    if (page === 'settings') {
-      if (currentPage() !== 'settings') settingsReturn = captureView(document.activeElement?.id ?? null, files.view());
+    if (besideFiles(page)) {
+      if (currentPage() !== page) {
+        // Åpnes sidene fra hverandre flere ganger, går Tilbake innom hver av dem én gang.
+        const behind = settingsReturn?.page === page ? settingsReturn.settingsReturn : settingsReturn;
+        settingsReturn = captureView(
+          document.activeElement?.id ?? null,
+          files.view(),
+          besideFiles(currentPage()) ? behind : undefined,
+        );
+      }
       showPage(page, Boolean(settingsReturn));
       songPage.editButton.hidden = true;
-      byId('settings-heading').focus({preventScroll: true});
+      byId(page === 'settings' ? 'settings-heading' : `${page}-title`).focus({preventScroll: true});
       window.scrollTo(0, 0);
       return;
     }
@@ -287,6 +299,20 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
     if (left && page === 'publication') void publication.open();
   }
   startDisplaySettings();
+  drawWhatsNew();
+  let updateNotice: ReturnType<Messages['begin']> | undefined;
+  /** #319: loggen åpnes fra Innstillinger og fra meldingen etter en oppdatering, som da er lest. */
+  function openWhatsNew() {
+    if (songPage.blocked()) return;
+    nav.close(false);
+    void navigate('whats-new');
+    updateNotice?.close();
+  }
+  byId('open-whats-new').addEventListener('click', openWhatsNew);
+  function tellUpdated() {
+    updateNotice = messages.begin('updated');
+    updateNotice.info('Appen er oppdatert.', {label: 'Hva er nytt', run: openWhatsNew});
+  }
   /**
    * #299, #300: laster appen på nytt fra en feil som gjelder en sang eller setliste, uten å spørre om
    * endringen som ikke er lagret. `unsaved` er siden feilen om lagringen gjelder. Brukeren kommer tilbake til
@@ -320,7 +346,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
           if (resume.settingsReturn?.page === 'publication') resume.settingsReturn = undefined;
         }
         settingsReturn = resume.settingsReturn;
-        if (resume.page === 'songbooks' || resume.settingsReturn?.page === 'songbooks') {
+        if (viewsBehind(resume).some(view => view.page === 'songbooks')) {
           if (!(await bookManager.refresh(true))) {
             showPage('songbooks');
             return;
@@ -341,12 +367,12 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
     }
   }
   async function back() {
-    if (currentPage() === 'settings' && settingsReturn) {
+    if (besideFiles(currentPage()) && settingsReturn) {
       const view = settingsReturn;
-      settingsReturn = undefined;
+      settingsReturn = view.settingsReturn;
       if (view.page === 'publication' && !cloud.account()) view.page = 'library';
       await restoreUpdateView(view, () => true);
-      songPage.editButton.hidden = !songPage.activeId();
+      songPage.editButton.hidden = besideFiles(view.page) || !songPage.activeId();
       focusUpdateView(view);
       if (view.page === 'publication') void publication.open();
       return;
@@ -379,7 +405,10 @@ export function startSongbook(saved: SavedConnection, messages: Messages) {
   byId('back').addEventListener('click', () => void back());
   showPage('library');
   nav.publicationAvailable(Boolean(cloud.account()));
-  void load().then(() => cloud.start(files.activeId() === restoredId ? restoredId : null));
+  void load().then(() => {
+    if (updated) tellUpdated();
+    return cloud.start(files.activeId() === restoredId ? restoredId : null);
+  });
   return {
     beforeUpdateReload: async (focusId: string | null) => {
       await bookManager.beforeUpdate();
