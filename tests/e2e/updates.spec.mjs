@@ -73,6 +73,35 @@ test('a new version waits for Oppdater, and Oppdater works, also when the page w
   await expect(page.locator('.build')).toContainText('ccccccc');
 });
 
+// #314: siden er hentet på nytt og alt den nyeste, mens offline-delen ennå er den gamle.
+test('a page opened past the offline part on the latest version does not call the older offline part new', async ({
+  page,
+  context,
+  request,
+}) => {
+  await page.goto(url);
+  await ready(page);
+  await page.addInitScript(() => {
+    window.announced = [];
+    new MutationObserver(() => {
+      for (const text of document.querySelectorAll('.message-text')) window.announced.push(text.textContent);
+    }).observe(document, {childList: true, subtree: true});
+  });
+  await request.post('/__test__/update?channel=test');
+  const devtools = await context.newCDPSession(page);
+  const loaded = page.waitForEvent('load');
+  await devtools.send('Page.reload', {ignoreCache: true});
+  await loaded;
+  await expect(page.locator('.build')).toContainText('ccccccc');
+  await expect
+    .poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).waiting?.state))
+    .toBe('installed');
+  await openSettings(page);
+  await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
+  await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
+  expect((await page.evaluate(() => window.announced)).filter(text => /ny versjon/.test(text))).toEqual([]);
+});
+
 test('long reading session gets an automatic visible notice; update still needs an explicit choice', async ({
   page,
   request,

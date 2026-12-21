@@ -31,9 +31,10 @@ function held() {
 
 /**
  * Appen i versjon `env.sha`, med en registrering som allerede finnes. `publish` legger en ny versjon klar,
- * slik nettleseren gjør når den har lastet den ned.
+ * slik nettleseren gjør når den har lastet den ned. `active` er versjonen av offline-delen som er i bruk, og
+ * `controlled` om den alt følger siden når appen starter.
  */
-async function start({beforeReload = () => {}} = {}) {
+async function start({beforeReload = () => {}, active = env.sha, state = 'activated', controlled = false} = {}) {
   const shown = [],
     seen = [],
     reloads = [];
@@ -71,7 +72,6 @@ async function start({beforeReload = () => {}} = {}) {
     scope: `https://example.test${base}`,
     waiting: null,
     installing: null,
-    active: {state: 'activated', postMessage() {}},
     update: async () => {},
   });
   /** En versjon av appen. `answer` er svaret på hvilken versjon den er; `activates` sier om den tas i bruk. */
@@ -84,16 +84,23 @@ async function start({beforeReload = () => {}} = {}) {
       answer: answer ?? Promise.resolve({...env, sha}),
       addEventListener() {},
       postMessage(message) {
+        if (message.type === 'CLAIM') self.claim();
         if (message.type !== 'SKIP_WAITING') return;
         self.skips++;
         if (!self.activates) return;
         registration.waiting = null;
+        self.claim();
+      },
+      claim() {
+        if (workers.controller === self) return;
         workers.controller = self;
         workers.dispatchEvent(new Event('controllerchange'));
       },
     };
     return self;
   }
+  registration.active = Object.assign(worker(active), {state});
+  if (controlled) workers.controller = registration.active;
   const button = Object.assign(new EventTarget(), {textContent: 'Se etter oppdatering', disabled: false}),
     status = {textContent: ''},
     offline = {textContent: '', dataset: {}};
@@ -116,6 +123,12 @@ async function start({beforeReload = () => {}} = {}) {
   return {
     shown,
     seen,
+    follows: () => workers.controller === registration.active,
+    /** Offline-delen overtar siden av seg selv når den er tatt i bruk, som ved første installasjon. */
+    async claims() {
+      registration.active.claim();
+      await run();
+    },
     reloads,
     status,
     button,
@@ -407,5 +420,36 @@ test('#313: Oppdater nå that is not taken in use, or is refused by the app, say
   assert.equal(app.reloads.length, 0);
   refusal = undefined;
   await app.pressNow();
+  assert.equal(app.reloads.length, 1);
+});
+
+// #314: siden kan være åpnet uten at offline-delen følger den, som ved tvungen omlasting. Den kan da være av samme
+// versjon som siden, eller en annen. Bare det som kommer etterpå, er en ny versjon.
+const other = 'a'.repeat(40);
+for (const [name, options] of [
+  ['the same version, following the page', {controlled: true}],
+  ['the same version, not following the page', {}],
+  ['another version, following the page', {active: other, controlled: true}],
+  ['another version, not following the page', {active: other}],
+])
+  test(`an active worker of ${name}: it holds the page, is not announced, and only a new version is`, async () => {
+    const app = await start(options);
+    assert.equal(app.follows(), true);
+    await app.checkAgain();
+    // Versjonen siden selv har, blir ferdig lastet ned.
+    await app.publish(env.sha);
+    assert.deepEqual(app.seen, []);
+    const next = await app.publish('c'.repeat(40));
+    assert.deepEqual(app.texts(), ['En ny versjon av appen er tilgjengelig.']);
+    await app.press();
+    assert.equal(next.skips, 1);
+    assert.equal(app.reloads.length, 1);
+  });
+
+test('a worker of another version that is being taken into use as the page opens, is announced', async () => {
+  const app = await start({active: other, state: 'activating'});
+  await app.claims();
+  assert.deepEqual(app.texts(), ['En ny versjon av appen er tilgjengelig.']);
+  await app.press();
   assert.equal(app.reloads.length, 1);
 });

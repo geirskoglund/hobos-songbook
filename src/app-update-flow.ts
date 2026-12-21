@@ -42,7 +42,8 @@ export function appUpdates({
     offline.textContent = 'Klart for bruk uten nett';
     offline.dataset.ready = 'true';
   };
-  const initialController = workers.controller;
+  /** Workeren som fulgte siden fra start. Den er aldri en ny versjon, også når siden er nyere enn den. */
+  let initialController = workers.controller;
   let registration: ServiceWorkerRegistration | undefined;
   let checking = false,
     applying = false,
@@ -184,7 +185,12 @@ export function appUpdates({
           registration = existing;
           // Åpnes siden utenom workeren, som ved tvungen omlasting, må workeren ta den over (#314). Ellers har den
           // ingen sider, og nettleseren tar i bruk en ny versjon uten at brukeren har trykket Oppdater.
-          if (!workers.controller) registration.active?.postMessage({type: 'CLAIM'});
+          const {active} = registration;
+          if (active && !workers.controller) {
+            // En worker som er i ferd med å tas i bruk, overtar siden selv, og kan være en ny versjon.
+            if (active.state === 'activated') initialController = active;
+            active.postMessage({type: 'CLAIM'});
+          }
           registration.addEventListener('updatefound', () => {
             void inspect();
           });
