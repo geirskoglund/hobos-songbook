@@ -1,6 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {firstHits, searchWords, shownHits, songMatch, songText} from '../src/domain/song-search.ts';
+import {
+  firstHits,
+  registerHits,
+  registerTexts,
+  searchWords,
+  shownHits,
+  songMatch,
+  songText,
+} from '../src/domain/song-search.ts';
 
 const song = (title, original = '') => ({title, original: `{title: ${title}}\n${original}`});
 /** Hvor søket finner sangen: `title`, `text` eller ingenting. */
@@ -104,3 +112,47 @@ for (const [total, steps] of [
     }
     assert.deepEqual(seen, steps);
   });
+
+const entry = (title, artist = '', url = title) => ({title, artist, source: 'TUG', url});
+/** Titlene søket finner i registeret, i rekkefølgen de vises. */
+const online = (query, entries) =>
+  registerHits(searchWords(query), registerTexts(entries)).map(({title, artist}) =>
+    artist ? `${title} – ${artist}` : title,
+  );
+
+test('#315: the register is searched by title and artist, with the same rules as the songs', () => {
+  const entries = [entry('Halo', 'Beyoncé'), entry("Don't Stop", 'Fleetwood Mac'), entry('Høner', 'Prøysen')];
+  assert.deepEqual(online('beyonce', entries), ['Halo – Beyoncé']);
+  assert.deepEqual(online('mac dont', entries), ["Don't Stop – Fleetwood Mac"]);
+  assert.deepEqual(online('honer proys', entries), ['Høner – Prøysen']);
+  assert.deepEqual(online('halo mac', entries), []);
+  assert.deepEqual(online('tug', entries), []);
+  assert.deepEqual(online('h', entries), []);
+});
+
+test('#315: the same title comes first, then titles that begin with the search, have all the words, and the rest', () => {
+  const entries = [
+    entry('Alone', 'The Road'),
+    entry('Long Road'),
+    entry('Roadhouse Blues'),
+    entry('Road'),
+    entry('Abroad'),
+    entry('Road Again'),
+    entry('Zoo', 'Road Crew'),
+  ];
+  assert.deepEqual(online('ROAD', entries), [
+    'Road',
+    'Road Again',
+    'Roadhouse Blues',
+    'Abroad',
+    'Long Road',
+    'Alone – The Road',
+    'Zoo – Road Crew',
+  ]);
+  assert.deepEqual(online('again road', entries), ['Road Again']);
+});
+
+test('#315: equal hits are alphabetical in Norwegian, by artist when the titles are equal', () => {
+  const entries = [entry('Vise å', 'A'), entry('Vise', 'Åse'), entry('Vise æ', 'A'), entry('Vise', 'Bo')];
+  assert.deepEqual(online('vise', entries), ['Vise – Bo', 'Vise – Åse', 'Vise æ – A', 'Vise å – A']);
+});

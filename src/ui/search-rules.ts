@@ -4,6 +4,7 @@ import type {UpdateView} from './update-view.ts';
 import {compareSongs} from '../domain/song.ts';
 import {firstHits, searchWords, shownHits} from '../domain/song-search.ts';
 import type {Song} from '../core/song.ts';
+import type {RegisterEntry} from '../domain/song-register.ts';
 
 // Reglene for søkesiden (#313), uten side og nettleser. Siden er search.ts.
 
@@ -33,31 +34,42 @@ export function hitRows<Status>(
   return {total: hits.length, rows, left, next};
 }
 
-/** Det det søkes etter, og hvor mange treff brukeren har bedt om å se. */
+/** Som `hitRows`, for treffene på nettet (#315): artisten under tittelen, og samlingen som merke. */
+export function onlineRows(hits: RegisterEntry[], limit: number) {
+  const {count, left, next} = shownHits(hits.length, limit);
+  const rows = hits
+    .slice(0, count)
+    .map(({title, artist, source, url}) => ({id: url, title, details: [artist], source}));
+  return {total: hits.length, rows, left, next};
+}
+
+/** Gruppene av treff: sangene i appen og sangene på nettet. */
+export type HitGroup = 'own' | 'online';
+
+/** Det det søkes etter, og hvor mange treff brukeren har bedt om å se i hver gruppe. */
 export function searchQuery() {
   let words: string[] = [],
-    limit = firstHits;
+    limits: Record<HitGroup, number> = {own: firstHits, online: firstHits};
   return {
     get words() {
       return words;
     },
-    get limit() {
-      return limit;
-    },
+    limit: (group: HitGroup) => limits[group],
     /** Andre ord er et nytt søk, og viser de første treffene. */
     type(text: string) {
       const next = searchWords(text);
-      if (next.join(' ') !== words.join(' ')) limit = firstHits;
+      if (next.join(' ') !== words.join(' ')) limits = {own: firstHits, online: firstHits};
       words = next;
     },
-    showUpTo(next: number) {
-      limit = next;
+    showUpTo(group: HitGroup, next: number) {
+      limits[group] = next;
     },
     /** Søket slik det beholdes når appen lastes på nytt. */
-    view: (text: string): UpdateView['search'] => (text ? {query: text, shown: limit} : undefined),
-    restore({query, shown}: NonNullable<UpdateView['search']>) {
+    view: (text: string): UpdateView['search'] =>
+      text ? {query: text, shown: limits.own, shownOnline: limits.online} : undefined,
+    restore({query, shown, shownOnline = firstHits}: NonNullable<UpdateView['search']>) {
       words = searchWords(query);
-      limit = shown;
+      limits = {own: shown, online: shownOnline};
     },
   };
 }
@@ -71,6 +83,8 @@ export function searchFailure(
     reading: () => boolean;
     failed: () => boolean;
     cause: () => unknown;
+    /** Hvorfor registeret over sanger på nettet ikke kunne leses (#315). */
+    register: () => unknown;
     updateNow: () => void;
   },
 ) {
@@ -79,11 +93,12 @@ export function searchFailure(
     told: unknown;
   return {
     tell() {
-      if (!library.failed()) {
+      const cause = library.failed() ? library.cause() : library.register();
+      if (!library.failed() && cause === undefined) {
         failure?.end();
         failure = told = undefined;
-      } else if (library.shown() && !library.reading() && library.cause() !== told) {
-        told = library.cause();
+      } else if (library.shown() && !library.reading() && cause !== told) {
+        told = cause;
         const {text, button} = searchError(told);
         failure = messages.begin('search-songs');
         failure.error(text, button ? {label: button, run: library.updateNow} : undefined);

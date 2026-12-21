@@ -28,6 +28,7 @@ import {startSongImport} from './song-import.ts';
 import {startSongPage} from './song-page.ts';
 import {startDisplaySettings} from './display-settings.ts';
 import {drawWhatsNew} from './whats-new.ts';
+import {previewPage} from './preview.ts';
 import {searchPage} from './search.ts';
 import {setlistEntryPage} from './setlist-entry.ts';
 import {setlistSwipe, slideSetlist} from './setlist-swipe.ts';
@@ -104,8 +105,12 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     restart: () => void restart('setlist'),
   });
   const entryPage = setlistEntryPage();
+  const preview = previewPage(messages);
   const search = searchPage(library, messages, {
     open: (song, from) => void songPage.open(song, from),
+    preview: (entry, from) => {
+      if (!songPage.blocked()) preview.open(entry, from);
+    },
     published: id => published.has(id),
     updateNow,
   });
@@ -296,6 +301,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       'all',
       async () => {
         entryPage.clear();
+        preview.close();
         showPage(page);
         // Sanger, Setlister og Søk leser biblioteket på nytt, sanger og setlister sammen (#180).
         if (page === 'library' || page === 'setlists' || page === 'search') void library.refresh();
@@ -336,7 +342,13 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     const focusId = document.activeElement?.id || null;
     // En annen åpen fil, som setlisten sangen vises fra, fullfører lagringen sin først.
     for (const page of [setlists.file, songPage.file]) if (page.holder !== unsaved) await page.settle().catch(() => {});
-    saveUpdateView(__APP_ENV__.namespace, focusId, {...files.view(), search: search.view()}, settingsReturn);
+    saveUpdateView(
+      __APP_ENV__.namespace,
+      focusId,
+      {...files.view(), search: search.view()},
+      settingsReturn,
+      preview.from(),
+    );
     location.reload();
   }
   window.addEventListener('beforeunload', event => {
@@ -396,7 +408,22 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       return;
     }
     if (songPage.switching()) return;
+    if (currentPage() === 'preview') {
+      await leavePreview();
+      return;
+    }
     await leaveSong();
+  }
+  /** Som Tilbake fra en sang åpnet fra søket: til treffet, med bare Mine sangbøker søkt på nytt (#315). */
+  async function leavePreview() {
+    const view = preview.from();
+    await files.leave([], async () => {
+      await library.refresh();
+      await search.refresh();
+      preview.close();
+      await returnToList('search', view);
+      search.update();
+    });
   }
   /** Går ut av den åpne sangen dit den ble åpnet fra: Tilbake, og Slett for en sang slettet i en annen fane (#303). */
   async function leaveSong() {
@@ -434,6 +461,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
         focusId,
         {...(await files.beforeUpdate()), search: search.view()},
         settingsReturn,
+        preview.from(),
       );
     },
   };

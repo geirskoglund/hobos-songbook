@@ -10,7 +10,7 @@ const rowStatuses = {
   'status-slettet': 'Slettet',
   'status-slettet-hos-kilden': 'Slettet hos kilden',
 } as const;
-type RowStatus = keyof typeof rowStatuses;
+export type RowStatus = keyof typeof rowStatuses;
 
 type RowOptions = {
   title: string;
@@ -18,6 +18,8 @@ type RowOptions = {
   choose?: () => void;
   menu?: (opener: HTMLButtonElement) => void;
   statuses?: RowStatus[];
+  /** Kilden til et treff på nettet, som et lite merke ytterst til høyre (#315). */
+  source?: string;
   /** Pauser og påminnelser i setlisten: ikon foran teksten og dempet stil (#119 F09). */
   note?: string;
 };
@@ -66,7 +68,15 @@ export function listRow<Options extends RowOptions>(options: Options): Row<Optio
     group.append(...statuses.map(status => icon(status)));
     main.append(group);
   }
-  if (options.choose) main.setAttribute('aria-label', [options.title, ...visible, ...names].join(', '));
+  const {source} = options;
+  if (source) {
+    const mark = document.createElement('span');
+    mark.className = 'row-source';
+    mark.textContent = source;
+    main.append(mark);
+  }
+  if (options.choose)
+    main.setAttribute('aria-label', [options.title, ...visible, ...names, ...(source ? [source] : [])].join(', '));
   row.append(main);
   let more: HTMLButtonElement | undefined;
   const menu = options.menu;

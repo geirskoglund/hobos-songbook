@@ -7,8 +7,6 @@
     ".claude/hooks/format-edited.mjs",
     // Kjøres for hånd for å lage ikonene i assets/icons/ på nytt.
     "scripts/generate-icons.mjs",
-    // Legges inn i bygget av vite.config.mjs, som en egen fil.
-    "src/domain/song-register.ts",
   ],
   // E2E-serveren leverer /__test__/controls.js, bygd av scripts/prepare-e2e.mjs.
   "ignoreUnresolved": ["^/__test__/controls\\.js$"],

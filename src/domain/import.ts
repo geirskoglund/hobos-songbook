@@ -16,7 +16,7 @@ function classifyImport(candidate: ImportCandidate, existing: Song[]): 'new' | '
   return existing.some(song => sameImportFilename(song.origin.filename, candidate.filename)) ? 'possible-copy' : 'new';
 }
 /** Den største filen importen leser (#190). */
-const maxImportBytes = 10_000_000;
+export const maxImportBytes = 10_000_000;
 /** En fil fra filvalget. Innholdet leses først når størrelsen er kontrollert. */
 interface ImportFile {
   name: string;

@@ -8,7 +8,7 @@ Registeret er `assets/song-register/register.json`. Det har bare tittel, artist,
 
 ## Lage registeret på nytt
 
-1. Lag en mappe utenfor repoet, med én undermappe per samling. Undermappen har samme navn som samlingen har i `collections` øverst i skriptet.
+1. Lag en mappe utenfor repoet, med én undermappe per samling. Undermappen har samme navn som samlingen har i `collections` i `src/domain/song-sources.ts`.
 2. Last ned hver samling og pakk den ut i sin undermappe. GitHub legger alt i én mappe øverst, og den skal være med:
 
    ```sh
@@ -31,7 +31,7 @@ Skriptet leser samlingene bare som tekst. Kjør aldri noe fra dem.
 ## Legge til en samling
 
 1. Se over samlingen. Rene lovsangsamlinger velges bort her, for hånd.
-2. Legg samlingen til i `collections` i `scripts/song-register.mjs`, på plassen den skal ha i rekkefølgen. Listen er også de godkjente samlingene som registeret kontrolleres mot.
+2. Legg samlingen til i `collections` i `src/domain/song-sources.ts`, på plassen den skal ha i rekkefølgen. Listen er også de godkjente samlingene som registeret kontrolleres mot, og som appen henter sanger fra.
 3. Lag registeret på nytt.
 
 ## Regler for vaskingen

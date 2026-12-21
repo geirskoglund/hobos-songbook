@@ -1,4 +1,5 @@
 import {directive, parseLine} from './chordpro.ts';
+import type {RegisterEntry} from './song-register.ts';
 import type {Song} from '../core/song.ts';
 
 /** Så mange treff vises først, og så mange til for hvert trykk på Vis flere. */
@@ -46,6 +47,32 @@ export function songMatch(words: readonly string[], song: SongText): 'title' | '
   if (!words.length) return undefined;
   if (words.every(word => song.title.includes(word))) return 'title';
   return words.every(word => song.all.includes(word)) ? 'text' : undefined;
+}
+
+export interface RegisterText extends SongText {
+  entry: RegisterEntry;
+}
+const alphabet = new Intl.Collator('nb');
+/** Registeret gjort klart for søk (#315), alfabetisk. */
+export const registerTexts = (entries: readonly RegisterEntry[]): RegisterText[] =>
+  entries
+    .map(entry => ({entry, title: fold(entry.title), all: fold(`${entry.title}\n${entry.artist}`)}))
+    .sort((a, b) => alphabet.compare(a.entry.title, b.entry.title) || alphabet.compare(a.entry.artist, b.entry.artist));
+
+/**
+ * Treffene i registeret: tittelen er lik søket, tittelen begynner med søket, alle ordene er i tittelen, og resten.
+ * Like treff står alfabetisk.
+ */
+export function registerHits(words: readonly string[], texts: readonly RegisterText[]): RegisterEntry[] {
+  const phrase = words.join(' '),
+    ranks: RegisterEntry[][] = [[], [], [], []];
+  for (const text of texts) {
+    const match = songMatch(words, text);
+    if (!match) continue;
+    const rank = match === 'text' ? 3 : text.title === phrase ? 0 : text.title.startsWith(phrase) ? 1 : 2;
+    ranks[rank].push(text.entry);
+  }
+  return ranks.flat();
 }
 
 /** Hvor mange av treffene som vises, hvor mange som gjenstår, og grensen etter neste trykk på Vis flere. */

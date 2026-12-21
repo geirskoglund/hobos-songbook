@@ -1,7 +1,7 @@
 import {test, beforeEach, afterEach, mock} from 'node:test';
 import assert from 'node:assert/strict';
-import {hitRows, searchFailure, searchQuery, sortHits} from '../src/ui/search-rules.ts';
-import {messageRules} from '../src/ui/message-rules.ts';
+import {hitRows, onlineRows, searchFailure, searchQuery, sortHits} from '../src/ui/search-rules.ts';
+import {messageBoxes} from './message-boxes.mjs';
 import {NewerStorage} from '../src/storage/songs.ts';
 
 // #313: rekkefølgen og radene på søkesiden, hvor mye som vises, og feilen når sangene ikke kan leses, uten
@@ -64,25 +64,25 @@ const many = Array.from({length: 30}, (_, i) => ({song: song(`s${i}`, `Vise ${i}
 test('only as many rows as the user has asked for are made, with the total and what is left', () => {
   const query = typed(searchQuery(), 'vise');
   const shown = () => {
-    const {total, rows, left} = hitRows(many, query.limit, parts);
+    const {total, rows, left} = hitRows(many, query.limit('own'), parts);
     return [total, rows.length, left];
   };
   assert.deepEqual(shown(), [30, 5, 25]);
-  query.showUpTo(hitRows(many, query.limit, parts).next);
+  query.showUpTo('own', hitRows(many, query.limit('own'), parts).next);
   assert.deepEqual(shown(), [30, 25, 5]);
-  query.showUpTo(hitRows(many, query.limit, parts).next);
+  query.showUpTo('own', hitRows(many, query.limit('own'), parts).next);
   assert.deepEqual(shown(), [30, 30, 0]);
 });
 
 test('a new search starts at five again, but the same words keep what was shown', () => {
   const query = typed(searchQuery(), 'vise');
-  query.showUpTo(25);
-  assert.equal(typed(query, 'vise ').limit, 25);
-  assert.equal(typed(query, 'VISE').limit, 25);
-  assert.equal(typed(query, 'vis').limit, 5);
-  query.showUpTo(25);
+  query.showUpTo('own', 25);
+  assert.equal(typed(query, 'vise ').limit('own'), 25);
+  assert.equal(typed(query, 'VISE').limit('own'), 25);
+  assert.equal(typed(query, 'vis').limit('own'), 5);
+  query.showUpTo('own', 25);
   // Et tomt felt er også et nytt søk.
-  assert.equal(typed(query, '').limit, 5);
+  assert.equal(typed(query, '').limit('own'), 5);
   assert.deepEqual(query.words, []);
 });
 
@@ -94,50 +94,62 @@ test('one letter is no search yet', () => {
 test('the search is kept with what was shown, and an empty one is not', () => {
   const query = searchQuery();
   assert.equal(query.view(''), undefined);
-  typed(query, 'vise').showUpTo(25);
+  typed(query, 'vise').showUpTo('own', 25);
+  query.showUpTo('online', 45);
   const view = query.view('vise');
-  assert.deepEqual(view, {query: 'vise', shown: 25});
+  assert.deepEqual(view, {query: 'vise', shown: 25, shownOnline: 45});
   const restored = searchQuery();
   restored.restore(view);
-  assert.deepEqual([restored.words, restored.limit], [['vise'], 25]);
-  assert.equal(typed(restored, 'vise').limit, 25);
+  assert.deepEqual(restored.words, ['vise']);
+  typed(restored, 'vise');
+  assert.deepEqual([restored.limit('own'), restored.limit('online')], [25, 45]);
+  // Lagret av versjonen før treffene på nettet.
+  restored.restore({query: 'vise', shown: 25});
+  assert.deepEqual([restored.limit('own'), restored.limit('online')], [25, 5]);
+});
+
+test('#315: Vis flere is for each group, and a new search starts both at five again', () => {
+  const query = typed(searchQuery(), 'vise');
+  query.showUpTo('online', 25);
+  assert.deepEqual([query.limit('own'), query.limit('online')], [5, 25]);
+  query.showUpTo('own', 45);
+  assert.deepEqual([query.limit('own'), query.limit('online')], [45, 25]);
+  typed(query, 'viser');
+  assert.deepEqual([query.limit('own'), query.limit('online')], [5, 5]);
+});
+
+test('#315: a row from the net has the artist under the title and the collection as its mark', () => {
+  const online = Array.from({length: 7}, (_, i) => ({
+    title: `Road ${i}`,
+    artist: i ? 'Singer' : '',
+    source: 'TUG',
+    url: `address ${i}`,
+  }));
+  const {total, rows, left, next} = onlineRows(online, 5);
+  assert.deepEqual([total, rows.length, left, next], [7, 5, 2, 25]);
+  assert.deepEqual(rows.slice(0, 2), [
+    {id: 'address 0', title: 'Road 0', details: [''], source: 'TUG'},
+    {id: 'address 1', title: 'Road 1', details: ['Singer'], source: 'TUG'},
+  ]);
 });
 
 /** Søkesiden og biblioteket slik feilen ser dem. `cause`: hvorfor siste lesing mislyktes. */
 function reading() {
-  const boxes = [],
+  const {boxes, messages, texts} = messageBoxes(),
     updates = [];
-  const messages = messageRules(
-    (close, gone) => {
-      const box = {
-        leaving: false,
-        close,
-        show: (kind, text, button) => {
-          Object.assign(box, {leaving: false, kind, text, button});
-          if (!boxes.includes(box)) boxes.push(box);
-        },
-        setText: text => (box.text = text),
-        leave() {
-          boxes.splice(boxes.indexOf(box), 1);
-          gone();
-        },
-      };
-      return box;
-    },
-    () => Date.now(),
-  );
-  const now = {shown: true, reading: false, cause: undefined};
+  const now = {shown: true, reading: false, cause: undefined, register: undefined};
   const failure = searchFailure(messages, {
     shown: () => now.shown,
     reading: () => now.reading,
     failed: () => now.cause !== undefined,
     cause: () => now.cause,
+    register: () => now.register,
     updateNow: () => updates.push('nå'),
   });
   return {
     boxes,
     updates,
-    texts: () => boxes.map(({text}) => text),
+    texts,
     tell(next) {
       Object.assign(now, next);
       failure.tell();
@@ -190,4 +202,18 @@ test('Oppdater nå asks for the update, and the error stays with the button unti
   assert.deepEqual(app.updates, ['nå']);
   assert.deepEqual(app.texts(), ['Dette krever den nyeste versjonen av appen']);
   assert.equal(app.boxes[0].button.label, 'Oppdater nå');
+});
+
+test('#315: a register that cannot be read gives the same error, only one when the songs cannot be read either', () => {
+  const app = reading();
+  app.tell({shown: false, register: new Error('Lesefeil')});
+  assert.deepEqual(app.texts(), []);
+  app.tell({shown: true});
+  assert.deepEqual(app.texts(), [cannotRead]);
+  assert.equal(app.boxes[0].button, undefined);
+  app.tell({cause: new Error('Lesefeil')});
+  assert.deepEqual(app.texts(), [cannotRead]);
+  app.tell({cause: undefined, register: undefined});
+  mock.timers.tick(5000);
+  assert.deepEqual(app.texts(), []);
 });

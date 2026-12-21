@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {buildRegister, checkRegister, collections, formatRegister, registerFile} from '../scripts/song-register.mjs';
+import {buildRegister, checkRegister, formatRegister, registerFile} from '../scripts/song-register.mjs';
+import {collections} from '../src/domain/song-sources.ts';
 
 const english =
   'when I was on my way to you and the road was long but all of it is so good to me that you are in my heart for now';
@@ -72,6 +73,7 @@ test('the check stops a register with errors', () => {
     'an encoded path out of the collection': {...valid, url: `${url}TuesdayUkes/TUG/%2e%2e/%2e%2e/someone/else/a.cho`},
     'an encoded slash': {...valid, url: `${url}TuesdayUkes/TUG/..%2f..%2fsomeone/else/a.cho`},
     'a query': {...valid, url: `${valid.url}?a=b`},
+    'not a song file': {...valid, url: `${url}TuesdayUkes/TUG/HEAD/a.pdf`},
     'an invalid encoding': {...valid, url: `${valid.url}%ff`},
     'not an object': 'Road',
     nothing: null,

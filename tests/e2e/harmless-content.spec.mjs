@@ -11,7 +11,7 @@ import {
   savedSongs,
   tool,
 } from './song-helpers.mjs';
-import {field, goSearch, hits} from './search-helpers.mjs';
+import {field, goSearch, hits, onlineHits} from './search-helpers.mjs';
 import {dropboxMock} from './dropbox-mock.mjs';
 
 // #320: ondsinnet innhold vises som tekst, uansett hvor det kom inn. At innholdet kommer uendret inn i appen, prøves i
@@ -260,5 +260,41 @@ test('#320: ondsinnede navn og innhold fra Dropbox og en delt mappe vises som te
   await goSearch(page);
   await field(page).fill('ond');
   await expect(hits(page)).toHaveCount(2);
+  expect(harm).toEqual([]);
+});
+
+test('#315: en ondsinnet fil fra GitHub vises som tekst i forhåndsvisningen', async ({page, context}) => {
+  const harm = await watchHarm(context);
+  await context.route('https://raw.githubusercontent.com/**', route =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: [
+        `{title: ${attack}}`,
+        `{artist: ${attack}}`,
+        `{key: ${attack}}`,
+        `{time: ${attack}}`,
+        '{soc}',
+        `[D]${attack}`,
+        `[${image}]Ord`,
+        `{comment: ${attack}}`,
+        '{eoc}',
+        '{chorus}',
+        `{x_ukjent: ${attack}}`,
+        `{sog label="${image}"}`,
+        `${attack} | D . |`,
+        '{eog}',
+      ].join('\n'),
+    }),
+  );
+  await page.goto(url);
+  await goSearch(page);
+  await field(page).fill('road');
+  await onlineHits(page).first().click();
+  await expect(page.locator('#song-title')).toHaveText(attack);
+  await expect(page.locator('.song-metadata .song-key').first()).toHaveText(attack);
+  await expect(page.locator('.chorus').first()).toContainText(`[${image}]Ord`);
+  await expect(page.locator('.chorus .comment').first()).toContainText(attack);
+  await expect(page.locator('.unknown').first()).toContainText(attack);
+  await expect(page.locator('#chart-dock')).toContainText(image);
   expect(harm).toEqual([]);
 });

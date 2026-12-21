@@ -1,18 +1,26 @@
 import {actionButton, textInput} from './controls.ts';
 import {byId, element} from './dom.ts';
 import {currentPage, readingTop} from './layout.ts';
-import {listRow} from './list-controls.ts';
-import {hitRows, searchFailure, searchQuery, sortHits, type Hit} from './search-rules.ts';
+import {listRow, type RowStatus} from './list-controls.ts';
+import {hitRows, onlineRows, searchFailure, searchQuery, sortHits, type Hit, type HitGroup} from './search-rules.ts';
 import {shortTurns, shownFrame} from './turns.ts';
 import {listReturn, type UpdateView} from './update-view.ts';
 import {rowStatuses} from '../domain/song-details.ts';
-import {songMatch, songText, type SongText} from '../domain/song-search.ts';
+import {loadSongRegister, type RegisterEntry} from '../domain/song-register.ts';
+import {
+  registerHits,
+  registerTexts,
+  songMatch,
+  songText,
+  type RegisterText,
+  type SongText,
+} from '../domain/song-search.ts';
 import type {Song} from '../core/song.ts';
 import type {Messages} from './messages.ts';
 import type {SongLibrary} from './song-library.ts';
 
 /**
- * Søkesiden (#313): treff i alle sangene i biblioteket, uansett sangbokfilteret. Søketeksten og det som er
+ * Søkesiden (#313, #315): treff i alle sangene i biblioteket, uansett sangbokfilteret, og i registeret. Søketeksten og det som er
  * vist med Vis flere, står til brukeren søker på noe annet, også mens en sang er åpnet fra et treff.
  */
 export function searchPage(
@@ -21,6 +29,8 @@ export function searchPage(
   options: {
     /** Sangen åpnes fra treffet; `from` er søket Tilbake går til. */
     open: (song: Song, from: UpdateView) => void;
+    /** Sangen på nettet forhåndsvises, som `open`. */
+    preview: (entry: RegisterEntry, from: UpdateView) => void;
     published: (id: string) => boolean;
     /** Oppdaterer appen uten egne meldinger. */
     updateNow: () => void;
@@ -36,7 +46,7 @@ export function searchPage(
   form.setAttribute('role', 'search');
   form.append(field);
   hint.id = 'search-hint';
-  hint.textContent = 'Skriv minst to tegn for å søke i sangbøkene dine.';
+  hint.textContent = 'Skriv minst to tegn for å søke i sangbøkene dine og i sanger på nettet.';
   hint.setAttribute('role', 'status');
   results.id = 'search-results';
   byId('search').append(form, hint, results);
@@ -51,8 +61,30 @@ export function searchPage(
     return text;
   }
 
+  /** Registeret, når det er lest. Det leses først når brukeren kommer til søket. */
+  let register: RegisterText[] | undefined, registerFailure: unknown, registerRead: Promise<void> | undefined;
+  /** Ferdig når registeret er lest eller ikke kunne leses. Et som ikke kunne leses, prøves igjen neste gang. */
+  const readRegister = () =>
+    (registerRead ??= loadSongRegister()
+      .then(
+        entries => {
+          register = registerTexts(entries);
+          registerFailure = undefined;
+        },
+        error => {
+          registerFailure = error;
+          registerRead = undefined;
+        },
+      )
+      .then(() => {
+        failure.tell();
+        changed();
+      }));
+
   const query = searchQuery();
   let hits: Hit[] = [],
+    /** Treffene i registeret; ingen gruppe når det ikke er lest. */
+    onlineHits: RegisterEntry[] | undefined,
     /** Det treffene viser nå; de tegnes bare på nytt når det er endret. */
     drawn = '',
     /** Nummeret på siste søk; et eldre som ikke er ferdig, gir seg. */
@@ -92,54 +124,76 @@ export function searchPage(
     }
     if (!query.words.length) return;
     hits = sortHits(found);
+    onlineHits = register && registerHits(query.words, register);
     draw();
   }
 
   function draw() {
     const books = new Map(library.localBooks().map(book => [book.id, book.name])),
-      {total, rows, left, next} = hitRows(hits, query.limit, {
+      own = hitRows(hits, query.limit('own'), {
         book: id => books.get(id),
         details: library.details,
         statuses: song => rowStatuses(song, options.published(song.id)),
       }),
-      now = JSON.stringify([total, rows]);
+      online = onlineHits && onlineRows(onlineHits, query.limit('online')),
+      now = JSON.stringify([own, online]);
     if (now === drawn) return;
     drawn = now;
     const focused = results.contains(document.activeElement) ? document.activeElement!.id : '';
-    const heading = element('h2', 'Mine sangbøker ', 'hits-heading');
+    results.replaceChildren(group('own', 'Mine sangbøker', own, openOwn));
+    if (online) results.append(group('online', 'Sanger på nettet', online, openOnline));
+    if (focused) document.getElementById(focused)?.focus({preventScroll: true});
+  }
+  /** Overskriften med antallet, radene og Vis flere for en gruppe treff. */
+  function group(
+    name: HitGroup,
+    title: string,
+    {total, rows, left, next}: ReturnType<typeof hitRows<RowStatus>> | ReturnType<typeof onlineRows>,
+    open: (id: string, row: HTMLElement) => void,
+  ) {
+    const section = element('section'),
+      heading = element('h2', `${title} `, 'hits-heading');
+    section.id = `search-${name}`;
     heading.append(element('span', `(${total})`));
-    results.replaceChildren(heading);
+    section.append(heading);
     if (!rows.length) {
-      results.append(element('p', 'Ingen treff', 'hits-none'));
-      return;
+      section.append(element('p', 'Ingen treff', 'hits-none'));
+      return section;
     }
     const list = element('ul', undefined, 'song-list');
     for (const {id, ...hit} of rows) {
       const {row, main} = listRow({...hit, choose: () => open(id, main)});
       main.id = `search-hit-${id}`;
-      main.dataset.songId = id;
+      main.dataset[name === 'own' ? 'songId' : 'address'] = id;
       list.append(row);
     }
-    results.append(list);
+    section.append(list);
     if (left) {
       const more = actionButton(`Vis flere (${left})`, () => {
-        query.showUpTo(next);
+        query.showUpTo(name, next);
         draw();
-        results.querySelectorAll<HTMLElement>('.row-choice')[rows.length]?.focus({preventScroll: true});
+        byId(section.id).querySelectorAll<HTMLElement>('.row-choice')[rows.length]?.focus({preventScroll: true});
       });
-      more.id = 'search-more';
-      results.append(more);
+      more.id = `search-more-${name}`;
+      more.classList.add('hits-more');
+      section.append(more);
     }
-    if (focused) document.getElementById(focused)?.focus({preventScroll: true});
+    return section;
   }
-  /** Tilbake fra sangen går til søket med treffet der det sto da brukeren trykket på det. */
-  function open(id: string, row: HTMLElement) {
-    const song = library.find(id);
-    if (!song) return;
+  /** Tilbake går til søket med treffet der det sto da brukeren trykket på det. */
+  function viewAt(id: string, row: HTMLElement) {
     const view = listReturn(row.id),
       rows = [...results.querySelectorAll('.row-choice')];
     view.anchor = {index: rows.indexOf(row), offset: row.getBoundingClientRect().top - readingTop(), itemId: id};
-    options.open(song, view);
+    return view;
+  }
+  function openOwn(id: string, row: HTMLElement) {
+    const song = library.find(id);
+    if (song) options.open(song, viewAt(id, row));
+  }
+  function openOnline(url: string, row: HTMLElement) {
+    const entry = onlineHits?.find(hit => hit.url === url);
+    if (entry) options.preview(entry, viewAt(url, row));
   }
 
   /** Søket på nytt, i sangene slik biblioteket sist ble lest. Ferdig når treffene er tegnet. */
@@ -152,6 +206,7 @@ export function searchPage(
     reading: library.reading,
     failed: () => Boolean(library.readError()),
     cause: library.readCause,
+    register: () => registerFailure,
     updateNow: options.updateNow,
   });
   /** Sangene eller merkene på dem er endret; vises søket ikke, søkes det når brukeren kommer dit. */
@@ -177,6 +232,7 @@ export function searchPage(
     start() {
       field.value = '';
       search();
+      void readRegister();
       field.focus({preventScroll: true});
     },
     /** Søket slik det beholdes når appen lastes på nytt. */
@@ -184,6 +240,7 @@ export function searchPage(
     async restore(view: NonNullable<UpdateView['search']>) {
       field.value = view.query;
       query.restore(view);
+      await readRegister();
       await refresh();
     },
   };

@@ -1,3 +1,4 @@
+import {withoutPreview} from './preview-rules.ts';
 import {currentPage, showPage, readingTop, pages, type Page} from './layout.ts';
 /** View capture is independent of the one-shot, per-tab update handoff. */
 export interface UpdateView {
@@ -10,7 +11,7 @@ export interface UpdateView {
   /** Raden i Sanger den åpne sangen ble åpnet fra (#180). */
   libraryReturn?: UpdateView;
   /** Søket, også når en annen side vises, og treffene som var vist med Vis flere (#313). */
-  search?: {query: string; shown: number};
+  search?: {query: string; shown: number; shownOnline?: number};
   /** Setlisten var åpen i Rediger. */
   setlistEditing?: boolean;
   /** Elementet i setlisten som vises i sangvisningen eller på elementsiden (#124). */
@@ -31,6 +32,8 @@ export interface UpdateView {
 export function viewsBehind(view: UpdateView): UpdateView[] {
   return [view, ...(view.settingsReturn ? viewsBehind(view.settingsReturn) : [])];
 }
+/** Det raden viser. */
+const itemId = ({dataset}: HTMLElement) => dataset.songId ?? dataset.setlistId ?? dataset.songbookId ?? dataset.address;
 const stateKey = (namespace: string) => `${namespace}:update-view`;
 const rows = (songId: string | null, page?: Page) => [
   ...document.querySelectorAll<HTMLElement>(
@@ -40,7 +43,7 @@ const rows = (songId: string | null, page?: Page) => [
         ? '#search-results .row-choice'
         : page === 'songbooks'
           ? '#songbook-list .row-choice'
-          : songId
+          : songId || page === 'preview'
             ? '#song-body .song-line, #song-body .comment, #song-body .unknown, #song-body .chorus > h2'
             : '#song-list .row-choice',
   ),
@@ -73,7 +76,7 @@ export function captureView(focusId: string | null, open: OpenView = {}, setting
     ...open,
     songId,
   };
-  if (scrollY > 0 && ['library', 'reader', 'setlists', 'songbooks', 'search'].includes(currentPage())) {
+  if (scrollY > 0 && ['library', 'reader', 'setlists', 'songbooks', 'search', 'preview'].includes(currentPage())) {
     const content = rows(songId, currentPage()),
       top = readingTop(),
       index = content.findIndex(row => {
@@ -84,7 +87,7 @@ export function captureView(focusId: string | null, open: OpenView = {}, setting
       view.anchor = {
         index,
         offset: content[index].getBoundingClientRect().top - top,
-        itemId: content[index].dataset.songId ?? content[index].dataset.setlistId ?? content[index].dataset.songbookId,
+        itemId: itemId(content[index]),
       };
   }
   return view;
@@ -106,9 +109,19 @@ export async function returnToList(page: 'library' | 'setlists' | 'search', view
   await restoreUpdateView(view, () => currentPage() === page);
   focusUpdateView(view);
 }
-export function saveUpdateView(namespace: string, focusId: string | null, open: OpenView, settingsReturn?: UpdateView) {
+/** `previewed`: søket bak en åpen forhåndsvisning, som ikke lagres (#315). */
+export function saveUpdateView(
+  namespace: string,
+  focusId: string | null,
+  open: OpenView,
+  settingsReturn?: UpdateView,
+  previewed?: UpdateView,
+) {
   try {
-    history.replaceState({...history.state, [stateKey(namespace)]: captureView(focusId, open, settingsReturn)}, '');
+    history.replaceState(
+      {...history.state, [stateKey(namespace)]: withoutPreview(captureView(focusId, open, settingsReturn), previewed)},
+      '',
+    );
   } catch {
     /* Unavailable history must not block an update. */
   }
@@ -137,7 +150,8 @@ function valid(view: UpdateView, depth = 0): boolean {
     return false;
   if (
     view.search !== undefined &&
-    (typeof view.search?.query !== 'string' || !Number.isInteger(view.search.shown) || view.search.shown < 1)
+    (typeof view.search?.query !== 'string' ||
+      ![view.search.shown, view.search.shownOnline ?? 1].every(shown => Number.isInteger(shown) && shown > 0))
   )
     return false;
   const a = view.editor?.annotation;
@@ -193,7 +207,7 @@ export function takeUpdateView(namespace: string): UpdateView | null {
 export async function restoreUpdateView(view: UpdateView, isCurrent: () => boolean) {
   showPage(
     view.page ?? (view.songId ? 'reader' : 'library'),
-    Boolean(view.songId || view.setlistId || view.settingsReturn),
+    Boolean(view.songId || view.setlistId || view.settingsReturn) || view.page === 'preview',
   );
   await document.fonts.ready;
   await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -202,7 +216,7 @@ export async function restoreUpdateView(view: UpdateView, isCurrent: () => boole
   if (view.anchor) {
     const content = rows(view.songId, view.page),
       chosen = view.anchor.itemId
-        ? content.find(r => (r.dataset.songId ?? r.dataset.setlistId ?? r.dataset.songbookId) === view.anchor!.itemId)
+        ? content.find(row => itemId(row) === view.anchor!.itemId)
         : content[view.anchor.index],
       row = chosen?.closest('[hidden]') ? chosen.closest('.reference')?.querySelector('h2') : chosen,
       rect = row?.getBoundingClientRect();
@@ -216,7 +230,7 @@ export function focusUpdateView(view: UpdateView) {
   const old = view.focusId ? document.getElementById(view.focusId) : null;
   const page = view.page ?? (view.songId ? 'reader' : 'library'),
     id =
-      page === 'reader'
+      page === 'reader' || (page === 'preview' && document.getElementById('song-title'))
         ? 'song-title'
         : page === 'library'
           ? 'library-title'

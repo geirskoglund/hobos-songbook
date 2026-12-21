@@ -42,4 +42,6 @@ export async function goSearch(page) {
   await expect(page.locator('html')).toHaveAttribute('data-page', 'search');
 }
 export const field = page => page.getByRole('searchbox', {name: 'Søk etter tittel, artist eller tekst'}),
-  hits = page => page.locator('#search-results .row-choice');
+  /** Treffene i Mine sangbøker og i Sanger på nettet. */
+  hits = page => page.locator('#search-own .row-choice'),
+  onlineHits = page => page.locator('#search-online .row-choice');

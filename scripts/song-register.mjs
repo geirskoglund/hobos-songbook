@@ -4,40 +4,21 @@
 import {readFile, readdir, writeFile} from 'node:fs/promises';
 import {join, parse, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {
+  approvedAddress,
+  collectionAddress,
+  collections,
+  songFile,
+  unsafeCharacters,
+} from '../src/domain/song-sources.ts';
 
 export const registerFile = resolve(import.meta.dirname, '../assets/song-register/register.json');
 const omittedFile = 'utelatt.txt';
-const server = 'https://raw.githubusercontent.com/';
-
-/** De godkjente samlingene. Rekkefølgen avgjør hvilken utgave som vinner når samme sang finnes i flere. */
-export const collections = [
-  {source: 'chordprotools', repo: 'scottwdavidson/chordprotools'},
-  {source: 'HarmonyHelper', repo: 'emorrison1962/HarmonyHelper'},
-  {source: 'TUG', repo: 'TuesdayUkes/TUG'},
-  {source: 'chordmaster', repo: 'perivar/chordmaster'},
-  {source: 'setlists', repo: 'chordpro-setlists/setlists'},
-  {source: 'california-bloodlines-archiver', repo: 'segiddins/california-bloodlines-archiver'},
-  // Tittel og artist leses fra filnavnet: «tittel - artist».
-  {source: 'sidechannelio', repo: 'sidechannelio/songs', namedByFile: true},
-];
 
 // --- Kontroll av registeret ---
 
 const fields = ['title', 'artist', 'source', 'url'];
 const maxLengths = {title: 200, artist: 200, source: 50, url: 500};
-// Kontrolltegn, usynlige formateringstegn, linje- og avsnittsskiller og halve tegn.
-const unsafeCharacters = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
-
-function safeUrl(url, prefix) {
-  // En adresse som endres når den tolkes, kan peke et annet sted enn den ser ut til, for eksempel med «..».
-  if (!url.startsWith(prefix) || !URL.canParse(url) || new URL(url).href !== url) return false;
-  if (/[?#\\]|%2f|%5c/i.test(url)) return false;
-  try {
-    return !unsafeCharacters.test(decodeURIComponent(url));
-  } catch {
-    return false;
-  }
-}
 
 function entryError(entry) {
   if (typeof entry !== 'object' || entry === null) return 'er ikke en oppføring';
@@ -50,9 +31,8 @@ function entryError(entry) {
     if (unsafeCharacters.test(value)) return `har kontrolltegn i ${field}`;
   }
   if (!entry.title.trim()) return 'har tom tittel';
-  const collection = collections.find(({source}) => source === entry.source);
-  if (!collection) return `har den ukjente samlingen «${entry.source}»`;
-  if (!safeUrl(entry.url, `${server}${collection.repo}/`)) return `har en adresse som ikke er godkjent: ${entry.url}`;
+  if (!collections.some(({source}) => source === entry.source)) return `har den ukjente samlingen «${entry.source}»`;
+  if (!approvedAddress(entry.source, entry.url)) return `har en adresse som ikke er godkjent: ${entry.url}`;
 }
 
 /** Kaster ved første feil i registeret. */
@@ -219,14 +199,14 @@ export async function buildRegister(root) {
   for (const [rank, {source, repo, namedByFile}] of collections.entries()) {
     const directory = join(root, source);
     for (const file of await filesIn(directory)) {
-      if (!/\.(cho|chopro|chordpro|crd|pro)$/i.test(file)) continue;
+      if (!songFile(file)) continue;
       const text = decode(await readFile(file));
       // Den øverste mappen er GitHubs egen, for eksempel TUG-HEAD.
       const path = relative(directory, file).split(sep).slice(1).map(encodeURIComponent).join('/');
       const song = {
         ...titleAndArtist(text, parse(file).name, namedByFile),
         source,
-        url: `${server}${repo}/HEAD/${path}`,
+        url: `${collectionAddress(repo)}HEAD/${path}`,
         rank,
         hasKey: tag(text, 'key') !== '',
         chords: (text.match(/\[[A-H][^\]]{0,9}\]/g) ?? []).length,

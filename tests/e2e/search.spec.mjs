@@ -16,10 +16,10 @@ test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
 });
 
-const titles = page => page.locator('#search-results .row-title'),
-  more = page => page.getByRole('button', {name: /^Vis flere/}),
+const titles = page => page.locator('#search-own .row-title'),
+  more = page => page.locator('#search-own').getByRole('button', {name: /^Vis flere/}),
   heading = page => page.getByRole('heading', {name: /^Mine sangbøker/}),
-  hint = 'Skriv minst to tegn for å søke i sangbøkene dine.';
+  hint = 'Skriv minst to tegn for å søke i sangbøkene dine og i sanger på nettet.';
 
 test('#313: Søk stands above Innstillinger at the bottom of the menu, and finds songs from every songbook while typing', async ({
   page,
@@ -156,7 +156,7 @@ test('#313: the error and the search follow how the songs were last read, whiche
   await goSearch(page);
   await expect(errorMessages(page)).toHaveCount(1);
   await field(page).fill('regn');
-  await expect(page.locator('#search-results')).toHaveText('Mine sangbøker (0)Ingen treff');
+  await expect(page.locator('#search-own')).toHaveText('Mine sangbøker (0)Ingen treff');
   // Fra Innstillinger, der sangene ble lest.
   await openSettings(page);
   await page.evaluate(() => (window.failing = false));

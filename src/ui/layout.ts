@@ -12,6 +12,7 @@ export const pages = [
   'publication',
   'files',
   'search',
+  'preview',
 ] as const;
 export type Page = (typeof pages)[number];
 const pageNames: Record<Page, string> = {
@@ -27,6 +28,7 @@ const pageNames: Record<Page, string> = {
   publication: 'Publisering',
   files: 'Filer',
   search: 'Søk',
+  preview: 'Forhåndsvisning',
 };
 /** A page may show its own content in the shared title, such as the open setlist's name. */
 const pageTitles: Partial<Record<Page, string>> = {};
@@ -67,7 +69,7 @@ let fromSearch = false;
 export function setFromSearch(from: boolean) {
   fromSearch = from;
 }
-export function showPage(page: Page, canGoBack = page === 'reader' || page === 'setlist' || page === 'setlist-entry') {
+export function showPage(page: Page, canGoBack = ['reader', 'setlist', 'setlist-entry', 'preview'].includes(page)) {
   document.documentElement.dataset.page = page;
   document
     .querySelector('.topbar')!
@@ -83,7 +85,7 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
           ? 'Tilbake til setlisten'
           : page === 'settings' || page === 'whats-new'
             ? 'Tilbake'
-            : page === 'reader' && fromSearch
+            : page === 'preview' || (page === 'reader' && fromSearch)
               ? 'Tilbake til søket'
               : '← Mine sanger',
     );
@@ -103,6 +105,7 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
 export function mainDestination(page: Page) {
   if (page === 'setlist' || page === 'setlist-entry' || (page === 'reader' && playingSetlist)) return 'setlists';
   if (page === 'whats-new') return 'settings';
+  if (page === 'preview') return 'search';
   if (page === 'reader') return fromSearch ? 'search' : 'library';
   return page;
 }

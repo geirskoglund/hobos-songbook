@@ -1,0 +1,233 @@
+import {test, beforeEach, afterEach, mock} from 'node:test';
+import assert from 'node:assert/strict';
+import {fetchSongFile} from '../src/adapters/song-files.ts';
+import {parseChordPro} from '../src/domain/chordpro.ts';
+import {onlineSong} from '../src/domain/online-song.ts';
+import {importSong} from '../src/domain/song.ts';
+
+// #315: sangfiler hentet fra nettet: adressen, hentingen, tegnene og kontrollen før sangen vises.
+
+const entry = {
+  title: 'Road',
+  artist: 'Singer',
+  source: 'TUG',
+  url: 'https://raw.githubusercontent.com/TuesdayUkes/TUG/HEAD/music/My%20Road.cho',
+};
+const bytes = text => new TextEncoder().encode(text);
+const latin = text => Uint8Array.from(text, char => char.charCodeAt(0));
+
+beforeEach(() => mock.timers.enable({apis: ['setTimeout']}));
+afterEach(() => mock.timers.reset());
+
+/** Nettet slik appen ser det: `answer` er svaret, eller hva som skjer i stedet. */
+function net(answer) {
+  const calls = [];
+  return {
+    calls,
+    get: (found = entry, signal = new AbortController().signal) =>
+      fetchSongFile(found, signal, async (url, options) => {
+        calls.push({url, options});
+        return answer(options.signal);
+      }),
+  };
+}
+/** Et svar som kommer i deler, og aldri slutter når `endless`. */
+const parts = (chunks, {endless, taken = () => {}, cancelled = () => {}} = {}) =>
+  new Response(
+    new ReadableStream(
+      {
+        pull(controller) {
+          const chunk = chunks.shift();
+          if (chunk) {
+            taken();
+            controller.enqueue(chunk);
+          } else if (!endless) controller.close();
+        },
+        cancel: cancelled,
+      },
+      {highWaterMark: 0},
+    ),
+  );
+
+test('the file is fetched as it is, without sign-in, referrer, redirects or a copy on the device', async () => {
+  const {calls, get} = net(() => parts([bytes('{t: Ro'), bytes('ad}')]));
+  assert.equal(new TextDecoder().decode(await get()), '{t: Road}');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, entry.url);
+  const {signal, ...options} = calls[0].options;
+  assert.ok(signal);
+  assert.deepEqual(options, {
+    redirect: 'error',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    cache: 'no-store',
+  });
+});
+
+test('an address that is not approved is never asked', async () => {
+  const {calls, get} = net(() => new Response('{t: Road}'));
+  for (const url of [
+    entry.url.replace('https', 'http'),
+    entry.url.replace('raw.githubusercontent.com', 'example.com'),
+    entry.url.replace('raw.githubusercontent.com', 'raw.githubusercontent.com@example.com'),
+    entry.url.replace('TuesdayUkes', 'someone'),
+    entry.url.replace('HEAD', '../../someone/else/HEAD'),
+    `${entry.url}?a=b`,
+    entry.url.replace('.cho', '.pdf'),
+  ])
+    await assert.rejects(get({...entry, url}), undefined, url);
+  await assert.rejects(get({...entry, source: 'setlists'}));
+  await assert.rejects(get({...entry, source: 'other'}));
+  assert.equal(calls.length, 0);
+});
+
+test('no network and a file that is gone are errors', async () => {
+  await assert.rejects(
+    net(() => {
+      throw new TypeError('Failed to fetch');
+    }).get(),
+  );
+  await assert.rejects(net(() => new Response('404: Not Found', {status: 404})).get());
+});
+
+test('the fetch stops at the size limit of the import, whatever the server says about the size', async () => {
+  const megabyte = () => new Uint8Array(1_000_000).fill(97);
+  let taken = 0,
+    cancelled = false;
+  const chunks = Array.from({length: 50}, megabyte);
+  await assert.rejects(net(() => parts(chunks, {taken: () => taken++, cancelled: () => (cancelled = true)})).get());
+  assert.equal(taken, 11);
+  assert.ok(cancelled);
+  assert.equal((await net(() => parts(Array.from({length: 10}, megabyte))).get()).length, 10_000_000);
+});
+
+/** Nettleseren avbryter både ventingen på svaret og lesingen av det når signalet kommer. */
+const silent = signal =>
+  new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once: true}));
+const stalled = signal =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes('{t: Ro'));
+        signal.addEventListener('abort', () => controller.error(signal.reason), {once: true});
+      },
+    }),
+  );
+const settled = async promise => {
+  let state = 'waiting';
+  promise.then(
+    () => (state = 'done'),
+    () => (state = 'failed'),
+  );
+  return async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    return state;
+  };
+};
+
+for (const [name, answer] of Object.entries({'no answer': silent, 'an answer that stops halfway': stalled}))
+  test(`the fetch gives up after ten seconds with ${name}`, async () => {
+    const state = await settled(net(answer).get());
+    assert.equal(await state(), 'waiting');
+    mock.timers.tick(9999);
+    assert.equal(await state(), 'waiting');
+    mock.timers.tick(1);
+    assert.equal(await state(), 'failed');
+  });
+
+test('the fetch stops when the user leaves, and one that has been left is never begun', async () => {
+  const left = new AbortController(),
+    state = await settled(net(silent).get(entry, left.signal));
+  assert.equal(await state(), 'waiting');
+  left.abort();
+  assert.equal(await state(), 'failed');
+  const {calls, get} = net(() => new Response('{t: Road}'));
+  await assert.rejects(get(entry, left.signal));
+  assert.equal(calls.length, 0);
+});
+
+test('the song is what the import makes of the same file', async () => {
+  for (const text of ['{title: Vår}\r\n{key: G}\r\n[G]Blåbær', '\uFEFF{t: Med BOM}\n[C]Hei', '[C]Uten tittel\n']) {
+    const {id, origin, ...song} = onlineSong('My Road.cho', bytes(text));
+    const imported = await importSong('My Road.cho', bytes(text), song.songbookId);
+    assert.ok(id);
+    assert.equal(origin.filename, 'My Road.cho');
+    assert.equal(song.original, imported.original);
+    assert.equal(song.title, imported.title);
+    assert.equal(song.key, imported.key);
+  }
+});
+
+test('a file that is not UTF-8 is read as Windows-1252, but not by the ordinary import', async () => {
+  const file = latin('{t: Bl\xe5b\xe6r p\xe5 \xf8ya}\nCaf\xe9 \x96 \x93hei\x94');
+  const song = onlineSong('a.cho', file);
+  assert.equal(song.title, 'Blåbær på øya');
+  assert.equal(song.original.split('\n')[1], 'Café – “hei”');
+  await assert.rejects(importSong('a.cho', file, 'band'), /UTF-8/);
+});
+
+test('a few invisible characters are taken out, but not by the ordinary import', async () => {
+  const words = 'Now I ride and I ride, singing la la la la\n'.repeat(40);
+  for (const [text, clean] of [
+    [`{t: A}\n${words}\u001a`, `{t: A}\n${words}`],
+    [`{t: A}\n\u0002\u0013\u0014\u007f${words}`, `{t: A}\n${words}`],
+    [`{t: A}\n${words}I\u0080\u0099m`, `{t: A}\n${words}Im`],
+    [`{t: A}\n\t${words}\r\n`, `{t: A}\n\t${words}\r\n`],
+  ])
+    assert.equal(onlineSong('a.cho', bytes(text)).original, clean);
+  await assert.rejects(importSong('a.cho', bytes(`{t: A}\n${words}\u001a`), 'band'), /binær/);
+});
+
+test('a file that is not text, or has no text, is no song', () => {
+  const picture = Uint8Array.from([
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 2, 1, 2, 0x80, 1, 1, 255, 255, 255, 1, 1, 1, 0x21, 0xf9, 4, 1, 1, 1, 1, 1,
+    0x2c, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 0x44, 1, 1, 0x3b,
+  ]);
+  const words = 'Now I ride\n'.repeat(1000);
+  for (const file of [
+    picture,
+    Uint8Array.from({length: 5000}, (_, i) => i % 256),
+    bytes(`${words}\u0000`),
+    bytes(words + '\u0001'.repeat(21)),
+    bytes(`kort \u0001 tekst`),
+    bytes(''),
+    bytes(' \n\t\n'),
+  ])
+    assert.throws(() => onlineSong('a.cho', file));
+});
+
+test('only a song file is read, so a document from the net is never unpacked', () => {
+  for (const name of ['a.pdf', 'a.docx', 'a.odt', 'a.rtf', 'a.html'])
+    assert.throws(() => onlineSong(name, bytes('{t: Hei}\nHei')), undefined, name);
+});
+
+test('a file with a line over 10 000 characters is refused before it is read as a song', () => {
+  const line = length => bytes(`{t: Lang}\n${'['.repeat(length)}\nHei`);
+  assert.equal(onlineSong('a.cho', line(10_000)).title, 'Lang');
+  const started = performance.now();
+  for (const text of [line(10_001), line(9_000_000), bytes('[C]a'.repeat(2_000_000))])
+    assert.throws(() => onlineSong('a.cho', text));
+  assert.ok(performance.now() - started < 3000);
+});
+
+test('hostile content in every field stays the same text', () => {
+  const attack = `"><img src=x onerror=alert(1)><script>alert(2)</script><a href='javascript:alert(3)'>https://ond.example</a>`;
+  const text = [
+    `{title: ${attack}}`,
+    `{artist: ${attack}}`,
+    `{key: ${attack}}`,
+    `{comment: ${attack}}`,
+    `{x_ukjent: ${attack}}`,
+    '[<img src=x onerror=alert(1)>]Ord',
+    `[C]${attack}`,
+  ].join('\n');
+  const song = onlineSong('<img src=x onerror=alert(1)>.cho', bytes(text));
+  assert.equal(song.original, text);
+  assert.equal(song.title, attack);
+  assert.equal(song.key, attack);
+  // Verken akkorden eller lenken blir noe annet enn tekst.
+  assert.deepEqual(parseChordPro(text, '').blocks.at(-2).segments, [
+    {chord: undefined, text: '[<img src=x onerror=alert(1)>]Ord'},
+  ]);
+});

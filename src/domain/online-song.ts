@@ -1,0 +1,35 @@
+import type {Song} from '../core/song.ts';
+import {createSong} from './song.ts';
+import {songFile} from './song-sources.ts';
+
+// En sang hentet fra nettet (#315). Filene der har feil som vanlig filimport ikke retter, så de rettes her først.
+
+/** Lengre linjer enn dette kan låse appen. */
+const longestLine = 10_000;
+/** Tegnene importen regner som tegn på en binær fil. */
+const invisible = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu;
+/** Er det flere usynlige tegn enn dette, eller et nulltegn, er ikke filen tekst. */
+const mostInvisible = 20,
+  largestShare = 0.01;
+
+function decode(bytes: Uint8Array) {
+  try {
+    return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}
+function withoutInvisible(text: string) {
+  const found = text.match(invisible)?.length ?? 0;
+  if (text.includes('\0') || found > mostInvisible || found > text.length * largestShare)
+    throw new Error('Filen er ikke tekst.');
+  return text.replace(invisible, '');
+}
+
+/** Sangen i filen, gjennom samme kontroll som importen. Den er ikke lagret, og hører ikke til noen sangbok. */
+export function onlineSong(filename: string, bytes: Uint8Array): Song {
+  if (!songFile(filename)) throw new Error('Filen er ikke en sangfil.');
+  const text = decode(bytes);
+  if (text.split(/\r\n|\n|\r/).some(line => line.length > longestLine)) throw new Error('Filen har for lange linjer.');
+  return createSong(filename, new TextEncoder().encode(withoutInvisible(text)), '');
+}

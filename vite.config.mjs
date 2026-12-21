@@ -18,14 +18,6 @@ export default defineConfig({
   plugins: [
     contentSecurity,
     {
-      // Registeret over sangfiler skal være med i appen og virke uten nett, også før noe i appen bruker det.
-      name: 'song-register',
-      apply: 'build',
-      buildStart() {
-        this.emitFile({type: 'chunk', id: 'src/domain/song-register.ts', preserveSignature: 'strict'});
-      },
-    },
-    {
       name: 'environment-identity',
       generateBundle() {
         this.emitFile({type: 'asset', fileName: 'build-info.json', source: JSON.stringify(env)});
