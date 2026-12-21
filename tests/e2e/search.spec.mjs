@@ -53,15 +53,15 @@ test('#313: Søk stands above Innstillinger at the bottom of the menu, and finds
   await context.setOffline(true);
   await page.keyboard.type('oner');
   await expect(page.getByText(hint)).toBeHidden();
-  await expect(heading(page)).toHaveText('Mine sangbøker2');
-  await expect(hits(page)).toHaveText(['Pål sine hønerG4/4', 'AftenG4/4Treff i teksten']);
-  await expect(hits(page).first()).toHaveAccessibleName('Pål sine høner, G, 4/4, Importert');
+  await expect(heading(page)).toHaveText('Mine sangbøker (2)');
+  await expect(hits(page)).toHaveText(['Pål sine hønerBandG4/4', 'AftenStandardG4/4Treff i teksten']);
+  await expect(hits(page).first()).toHaveAccessibleName('Pål sine høner, Band, G, 4/4, Importert');
   await page.keyboard.press('Enter');
   await expect(field(page)).toBeFocused();
   await field(page).fill('koffert');
   await expect(titles(page)).toHaveText(['Aften', 'Regn over Hobo']);
   await field(page).fill('finnes ikke');
-  await expect(heading(page)).toHaveText('Mine sangbøker0');
+  await expect(heading(page)).toHaveText('Mine sangbøker (0)');
   await expect(page.getByText('Ingen treff')).toBeVisible();
   await field(page).fill('f');
   await expect(page.getByText(hint)).toBeVisible();
@@ -174,7 +174,7 @@ test('#313: songs that cannot be read give an error in the message box on Søk, 
   await expect(errorMessages(page).locator('.message-action')).toHaveCount(0);
   await expect(page.locator('#search-hint')).toHaveText(hint);
   await field(page).fill('regn');
-  await expect(page.locator('#search-results')).toHaveText('Mine sangbøker0Ingen treff');
+  await expect(page.locator('#search-results')).toHaveText('Mine sangbøker (0)Ingen treff');
   await page.evaluate(() => window.restoreReading());
   await returnToApp(page);
   await expect(errorMessages(page)).toHaveCount(0);
@@ -198,7 +198,7 @@ test('#313: back from Innstillinger, the search has the songs as they were read 
   await expect(page.locator('#library-status')).toHaveText(/./);
   await goSearch(page);
   await field(page).fill('regn');
-  await expect(page.locator('#search-results')).toHaveText('Mine sangbøker0Ingen treff');
+  await expect(page.locator('#search-results')).toHaveText('Mine sangbøker (0)Ingen treff');
   await expect(errorMessages(page)).toHaveCount(1);
   await openSettings(page);
   await page.evaluate(() => (window.failing = false));

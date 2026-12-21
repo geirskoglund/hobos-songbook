@@ -102,18 +102,19 @@ export function searchPage(
 
   function draw() {
     const {count, left, next} = shownHits(hits.length, limit),
+      books = new Map(library.localBooks().map(book => [book.id, book.name])),
       shown = hits.slice(0, count).map(({song, inText}) => ({
         id: song.id,
         title: song.title,
-        details: [...library.details(song), ...(inText ? ['Treff i teksten'] : [])],
+        details: [books.get(song.songbookId) ?? '', ...library.details(song), ...(inText ? ['Treff i teksten'] : [])],
         statuses: rowStatuses(song, options.published(song.id)),
       })),
       now = JSON.stringify([hits.length, shown]);
     if (now === drawn) return;
     drawn = now;
     const focused = results.contains(document.activeElement) ? document.activeElement!.id : '';
-    const heading = element('h2', 'Mine sangbøker', 'hits-heading');
-    heading.append(element('span', String(hits.length)));
+    const heading = element('h2', 'Mine sangbøker ', 'hits-heading');
+    heading.append(element('span', `(${hits.length})`));
     results.replaceChildren(heading);
     if (!shown.length) {
       results.append(element('p', 'Ingen treff', 'hits-none'));
