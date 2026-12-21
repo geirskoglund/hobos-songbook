@@ -31,5 +31,6 @@ npm run check   # full validering, som i CI
 - [Arkitektur](docs/ARCHITECTURE.md)
 - [Design](docs/DESIGN.md)
 - [Test og publisering](docs/TESTING.md)
+- [Registeret over sangfiler](docs/SONG_REGISTER.md)
 - [Ordliste](GLOSSARY.md)
 - [Arbeidsform for Claude Code](CLAUDE.md)
