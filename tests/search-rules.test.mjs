@@ -126,6 +126,39 @@ test('#315: Vis flere is for each group, and a new search starts both at five ag
   assert.deepEqual([query.limit('own'), query.limit('online')], [5, 5]);
 });
 
+test('#316: an imported song stands first, besides the hits that were shown, until the text is changed', () => {
+  const query = typed(searchQuery(), 'vise'),
+    hits = [...many, {song: song('ny', 'Åvise'), inText: true}, {song: song('nyere', 'Uten ordet'), inText: false}];
+  const shown = () => {
+    const {total, rows, left} = hitRows(hits, query.limit('own'), parts, query.imported);
+    return {total, left, ids: rows.map(({id}) => id)};
+  };
+  query.importing()('ny');
+  assert.deepEqual(shown(), {total: 32, left: 26, ids: ['ny', 's0', 's1', 's2', 's3', 's4']});
+  query.importing()('nyere');
+  typed(query, 'vise');
+  assert.deepEqual(shown(), {total: 32, left: 25, ids: ['nyere', 'ny', 's0', 's1', 's2', 's3', 's4']});
+  // En slettet sang er borte.
+  assert.deepEqual(
+    hitRows(many, 5, parts, query.imported).rows.map(({id}) => id),
+    ['s0', 's1', 's2', 's3', 's4'],
+  );
+  // En oppdatering av appen beholder den.
+  const restored = searchQuery();
+  restored.restore(query.view('vise'));
+  assert.deepEqual(typed(restored, 'vise').imported, ['nyere', 'ny']);
+  assert.deepEqual(typed(query, 'vise ').imported, []);
+});
+
+test('#316: a song whose import ends after the search has changed does not stand first in the new one', () => {
+  const query = typed(searchQuery(), 'vise'),
+    done = query.importing();
+  typed(query, '');
+  typed(query, 'vise');
+  done('ny');
+  assert.deepEqual(query.imported, []);
+});
+
 test('#315: a row from the net has the artist under the title and the collection as its mark', () => {
   const online = Array.from({length: 7}, (_, i) => ({
     title: `Road ${i}`,
@@ -158,9 +191,9 @@ function reading() {
     boxes,
     updates,
     texts,
-    tell(next) {
+    tell(next, asked) {
       Object.assign(now, next);
-      failure.tell();
+      failure.tell(asked);
     },
   };
 }
@@ -200,6 +233,21 @@ test('a closed error does not come back for the same reading, but does for a new
   assert.deepEqual(app.texts(), []);
   app.tell({cause: new Error('Lesefeil')});
   assert.deepEqual(app.texts(), [cannotRead]);
+});
+
+test('#316: Importer says each time why the songs cannot be read, in the same box as Søk, until they are read', () => {
+  const app = reading(),
+    cause = new Error('Lesefeil');
+  app.tell({shown: false, cause}, true);
+  assert.deepEqual(app.texts(), [cannotRead]);
+  app.boxes[0].close();
+  app.tell({}, true);
+  assert.deepEqual(app.texts(), [cannotRead]);
+  app.tell({shown: true, cause: new Error('Lesefeil')});
+  assert.deepEqual(app.texts(), [cannotRead]);
+  app.tell({cause: undefined});
+  mock.timers.tick(5000);
+  assert.deepEqual(app.texts(), []);
 });
 
 test('Oppdater nå asks for the update, and the error stays with the button until the app is updated', () => {

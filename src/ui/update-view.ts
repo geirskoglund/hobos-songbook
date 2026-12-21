@@ -10,8 +10,8 @@ export interface UpdateView {
   setlistsReturn?: UpdateView;
   /** Raden i Sanger den åpne sangen ble åpnet fra (#180). */
   libraryReturn?: UpdateView;
-  /** Søket, også når en annen side vises, og treffene som var vist med Vis flere (#313). */
-  search?: {query: string; shown: number; shownOnline?: number};
+  /** Søket, også når en annen side vises, og treffene som var vist med Vis flere (#313), og sangene importert fra søket (#316). */
+  search?: {query: string; shown: number; shownOnline?: number; imported?: string[]};
   /** Setlisten var åpen i Rediger. */
   setlistEditing?: boolean;
   /** Elementet i setlisten som vises i sangvisningen eller på elementsiden (#124). */
@@ -151,7 +151,8 @@ function valid(view: UpdateView, depth = 0): boolean {
   if (
     view.search !== undefined &&
     (typeof view.search?.query !== 'string' ||
-      ![view.search.shown, view.search.shownOnline ?? 1].every(shown => Number.isInteger(shown) && shown > 0))
+      ![view.search.shown, view.search.shownOnline ?? 1].every(shown => Number.isInteger(shown) && shown > 0) ||
+      !(Array.isArray(view.search.imported ?? []) && (view.search.imported ?? []).every(id => typeof id === 'string')))
   )
     return false;
   const a = view.editor?.annotation;

@@ -13,10 +13,11 @@ import {
   transposeSong,
   patchSong,
   mergeRawSource,
+  setTempo,
 } from '../src/domain/source-edit.ts';
 import {createEditSession} from '../src/domain/edit-session.ts';
 import {withOriginal} from '../src/domain/original.ts';
-import {shiftGridText} from '../src/domain/personal.ts';
+import {sharedGridText, shiftGridText, validGrid} from '../src/domain/personal.ts';
 const song = original =>
   withOriginal(
     {
@@ -186,4 +187,68 @@ test('#303: a session moved to a new song goes on in it with its history, and a 
   assert.equal(session.dirty(), false);
   assert.equal(session.canUndo(), false);
   assert.equal(session.canRedo(), false);
+});
+
+test('#316: tags in the source are found exactly as before, whatever the line has', () => {
+  /** Slik taggen ble funnet med ett uttrykk, som brukte lang tid på en lang linje. */
+  const asBefore = text => {
+    const tag = text.match(/^(\s*\{([a-z_]+)(?:\s*:\s*|\s+)?)(.*?)(\}\s*)$/i);
+    return tag
+      ? {
+          name: tag[2].toLowerCase(),
+          value: tag[3],
+          start: tag[1].length,
+          end: tag[1].length + tag[3].length,
+        }
+      : undefined;
+  };
+  const gridBefore = text =>
+    [
+      ...text.matchAll(
+        /^[ \t]*\{(?:start_of_grid|sog)(?:[ \t]*[: ][ \t]*.*?)?\}[ \t]*(?:\r\n|\r|\n)[\s\S]*?^[ \t]*\{(?:end_of_grid|eog)\}[ \t]*/gim,
+      ),
+    ]
+      .map(match => match[0])
+      .join('\n');
+  const pieces = ['{', '}', ':', ' ', '\t', '\u00a0', '\u2028', '\uFEFF', 't', 'Title', 'C_x', 'é', '1', '[C]'];
+  let seed = 11;
+  const next = count => (seed = (seed * 48271) % 2147483647) % count;
+  let tags = 0,
+    grids = 0;
+  for (let i = 0; i < 40_000; i++) {
+    const inner = Array.from({length: next(7)}, () => pieces[next(pieces.length)]).join(''),
+      line = i % 2 ? `x${inner}`.slice(next(2)) : `${[' ', '', '\t'][next(3)]}{${pieces[8 + next(3)]}${inner}}`;
+    const tag = asBefore(line);
+    if (tag) tags++;
+    // Den første linjen står for seg, så BOM på begynnelsen av linjen ikke er filens BOM.
+    const [, found] = sourceLines(`x\n${line}`);
+    assert.deepEqual(
+      found?.directive && {...found.directive, start: found.directive.start - 2, end: found.directive.end - 2},
+      tag,
+      JSON.stringify(line),
+    );
+    const grid = `{sog${inner}}${['', ' ', '\t'][next(3)]}\n| C |\n{eog}\nx`,
+      expected = gridBefore(grid);
+    if (expected) grids++;
+    assert.equal(sharedGridText(grid), expected, JSON.stringify(grid));
+  }
+  assert.ok(tags > 5000 && grids > 1000, `${tags} ${grids}`);
+});
+
+test('#316: a line of 10 000 characters, which an imported song can have, does not lock the editing', () => {
+  const fill = (start, repeated, end) =>
+    start + repeated.repeat(Math.floor((10_000 - start.length - end.length) / repeated.length)) + end;
+  for (const start of ['', '{', '{c', '{c:', '{sog', '{sog:', '['])
+    for (const repeated of [' ', '\t', 'a', '{', '}', '} ', ':', ': ', '[', '[C', '[C]', '|', '|1', 'C~', '1'])
+      for (const end of ['', 'x', '}', '}x', ']', ' {']) {
+        const line = fill(start, repeated, end),
+          original = `{t: A}\n${line}\n| C |\n{eog}\nHei`,
+          begun = performance.now();
+        sourceLines(original).map(sourceChords);
+        shiftGridText(sharedGridText(original), 1);
+        validGrid(line);
+        setTempo(withOriginal(song(original), original), 96);
+        const taken = performance.now() - begun;
+        assert.ok(taken < 250, `${Math.round(taken)} ms: ${JSON.stringify([start, repeated, end])}`);
+      }
 });

@@ -14,7 +14,10 @@ export type Hit = {song: Song; inText: boolean};
 export const sortHits = (hits: Hit[]) =>
   hits.sort((a, b) => Number(a.inText) - Number(b.inText) || compareSongs(a.song, b.song));
 
-/** Radene som vises, antallet treff i alt, hvor mange som gjenstår, og grensen etter neste trykk på Vis flere. */
+/**
+ * Radene som vises, antallet treff i alt, hvor mange som gjenstår, og grensen etter neste trykk på Vis flere. Sangene i
+ * `first` står øverst og kommer i tillegg til grensen, så de andre treffene står som før (#316).
+ */
 export function hitRows<Status>(
   hits: Hit[],
   limit: number,
@@ -23,9 +26,12 @@ export function hitRows<Status>(
     details: (song: Song) => string[];
     statuses: (song: Song) => Status[];
   },
+  first: readonly string[] = [],
 ) {
-  const {count, left, next} = shownHits(hits.length, limit);
-  const rows = hits.slice(0, count).map(({song, inText}) => ({
+  const top = first.flatMap(id => hits.filter(({song}) => song.id === id)),
+    others = hits.filter(({song}) => !first.includes(song.id)),
+    {count, left, next} = shownHits(others.length, limit);
+  const rows = [...top, ...others.slice(0, count)].map(({song, inText}) => ({
     id: song.id,
     title: song.title,
     details: [parts.book(song.songbookId) ?? '', ...parts.details(song), ...(inText ? ['Treff i teksten'] : [])],
@@ -49,6 +55,9 @@ export type HitGroup = 'own' | 'online';
 /** Det det søkes etter, og hvor mange treff brukeren har bedt om å se i hver gruppe. */
 export function searchQuery() {
   let words: string[] = [],
+    typed = '',
+    /** Sangene importert fra dette søket, den nyeste først (#316). En annen tekst i feltet gir en ny liste. */
+    imported: string[] = [],
     limits: Record<HitGroup, number> = {own: firstHits, online: firstHits};
   return {
     get words() {
@@ -58,17 +67,34 @@ export function searchQuery() {
     /** Andre ord er et nytt søk, og viser de første treffene. */
     type(text: string) {
       const next = searchWords(text);
+      if (text !== typed) imported = [];
+      typed = text;
       if (next.join(' ') !== words.join(' ')) limits = {own: firstHits, online: firstHits};
       words = next;
+    },
+    /** Sangene som står øverst i Mine sangbøker. */
+    get imported() {
+      return imported as readonly string[];
+    },
+    /** Setter en sang øverst når den er importert, hvis søket fortsatt er det samme. */
+    importing() {
+      const search = imported;
+      return (id: string) => {
+        if (imported === search) imported.unshift(id);
+      };
     },
     showUpTo(group: HitGroup, next: number) {
       limits[group] = next;
     },
     /** Søket slik det beholdes når appen lastes på nytt. */
     view: (text: string): UpdateView['search'] =>
-      text ? {query: text, shown: limits.own, shownOnline: limits.online} : undefined,
-    restore({query, shown, shownOnline = firstHits}: NonNullable<UpdateView['search']>) {
+      text
+        ? {query: text, shown: limits.own, shownOnline: limits.online, ...(imported.length ? {imported} : {})}
+        : undefined,
+    restore({query, shown, shownOnline = firstHits, imported: songs = []}: NonNullable<UpdateView['search']>) {
       words = searchWords(query);
+      typed = query;
+      imported = [...songs];
       limits = {own: shown, online: shownOnline};
     },
   };
@@ -126,12 +152,13 @@ export function searchFailure(
     /** Årsaken brukeren har fått melding om. Hver lesing som mislykkes, har sin egen. */
     told: unknown;
   return {
-    tell() {
+    /** `asked`: brukeren trengte sangene på en annen side, og får vite det hver gang (#316). */
+    tell(asked = false) {
       const cause = library.failed() ? library.cause() : library.register();
       if (!library.failed() && cause === undefined) {
         failure?.end();
         failure = told = undefined;
-      } else if (library.shown() && !library.reading() && cause !== told) {
+      } else if (asked || (library.shown() && !library.reading() && cause !== told)) {
         told = cause;
         const {text, button} = searchError(told);
         failure = messages.begin('search-songs');

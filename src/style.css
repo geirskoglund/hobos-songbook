@@ -2141,6 +2141,7 @@ main > section {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.publication-actions button {
+.publication-actions button,
+.preview-origin button {
   flex: none;
 }

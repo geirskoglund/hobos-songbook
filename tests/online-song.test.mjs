@@ -4,7 +4,8 @@ import {fetchSongFile} from '../src/adapters/song-files.ts';
 import {logicalLines} from '../src/domain/annotations.ts';
 import {parseChordPro} from '../src/domain/chordpro.ts';
 import {selectSongGrid} from '../src/domain/song-grid.ts';
-import {onlineSong} from '../src/domain/online-song.ts';
+import {importFiles, songFilename} from '../src/domain/import.ts';
+import {onlineFilename, onlineSong} from '../src/domain/online-song.ts';
 import {importSong} from '../src/domain/song.ts';
 
 // #315: sangfiler hentet fra nettet: adressen, hentingen, tegnene og kontrollen før sangen vises.
@@ -289,4 +290,55 @@ test('hostile content in every field stays the same text', () => {
   assert.deepEqual(parseChordPro(text, '').blocks.at(-2).segments, [
     {chord: undefined, text: '[<img src=x onerror=alert(1)>]Ord'},
   ]);
+});
+
+test('#316: the filename is always one safe name, whatever the source calls the song', () => {
+  const names = {
+    'My Road.chopro': 'My Road.chopro',
+    '../../Private/x.cho': '.._.._Private_x.cho',
+    '..\\x.cho': '.._x.cho',
+    '/Songbooks/Band/x.cho': '_Songbooks_Band_x.cho',
+    'a\u0000b\nc\u0085d\u202Ee\u200Bf.cho': 'a_b_c_d_e_f.cho',
+    'Hva? <b>: "1|2*".cho': 'Hva_ _b__ _1_2__.cho',
+    '...cho': '...cho',
+    '.cho': 'Sang.cho',
+    ' .cho': 'Sang.cho',
+    [`${'æ'.repeat(5000)}.pro`]: `${'æ'.repeat(150)}.pro`,
+    [`${'a'.repeat(149)}🎸.cho`]: `${'a'.repeat(149)}.cho`,
+  };
+  for (const [name, safe] of Object.entries(names)) {
+    assert.equal(onlineFilename(name), safe, JSON.stringify(name));
+    const path = `/Songbooks/Band/Private/${songFilename({title: 'x', origin: {filename: safe}})}`;
+    // Som en adresse, der «..» ville gått ut av mappen.
+    assert.equal(decodeURI(new URL(encodeURI(path), 'https://a.example').pathname), path);
+    assert.ok(path.split('/').length === 5 && path.split('/').at(-1).length < 200, path);
+  }
+});
+
+test('#316: the import reads the song that was shown to exactly the same song, once more with an unsafe name', async () => {
+  const files = {
+    'My Road.cho': '\uFEFFHei\r\n[C]æøå\r\n',
+    '../a}b?.cho': 'Hei',
+    'Hva?.cho': '{title: }\nHei',
+    'Latin.cho': latin('{t: Bj\xf8rn}\n\x07' + 'Hei '.repeat(50)),
+  };
+  for (const [name, content] of Object.entries(files)) {
+    const shown = onlineSong(name, typeof content === 'string' ? bytes(content) : content);
+    let saved;
+    const file = {name: shown.origin.filename, size: 1, read: async () => bytes(shown.original)};
+    await importFiles([file], 'band', {
+      existing: async () => [],
+      progress() {},
+      save: async song => {
+        saved = song;
+        return 'band';
+      },
+    });
+    const {title, key, original, origin} = shown;
+    assert.deepEqual(
+      [saved.title, saved.key, saved.original, saved.origin.kind, saved.origin.filename, saved.songbookId],
+      [title, key, original, 'local', origin.filename, 'band'],
+    );
+    assert.notEqual(saved.id, shown.id);
+  }
 });

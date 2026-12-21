@@ -453,6 +453,7 @@ export function startSongLibrary(
     songs: () => files.songs as readonly Song[],
     localBooks: () => songbooks as readonly Songbook[],
     chooseNew,
+    chooseBook,
     saveInBook,
     /** Setlistene slik de sist ble lest; ingen når lesingen mislyktes eller ikke er gjort. */
     setlists: () => (ready ? (files.setlists as readonly Setlist[]) : undefined),

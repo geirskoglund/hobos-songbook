@@ -263,8 +263,12 @@ test('#320: ondsinnede navn og innhold fra Dropbox og en delt mappe vises som te
   expect(harm).toEqual([]);
 });
 
-test('#315: en ondsinnet fil fra GitHub vises som tekst i forhåndsvisningen', async ({page, context}) => {
+test('#315, #316: en ondsinnet fil fra GitHub vises som tekst i forhåndsvisningen, og overalt når den er importert', async ({
+  page,
+  context,
+}) => {
   const harm = await watchHarm(context);
+  await dropboxMock(context);
   await context.route('https://raw.githubusercontent.com/**', route =>
     route.fulfill({
       contentType: 'text/html',
@@ -296,5 +300,31 @@ test('#315: en ondsinnet fil fra GitHub vises som tekst i forhåndsvisningen', a
   await expect(page.locator('.chorus .comment').first()).toContainText(attack);
   await expect(page.locator('.unknown').first()).toContainText(attack);
   await expect(page.locator('#chart-dock')).toContainText(image);
+
+  await button(page.locator('.preview-origin'), 'Importer').click();
+  await button(page.getByRole('dialog', {name: 'Importer i sangbok', exact: true}), 'Fortsett').click();
+  await expect(page.locator('.message').filter({hasText: `«${attack}» er importert`})).toBeVisible();
+  for (const mode of ['Visning', 'Rediger']) {
+    if (mode === 'Rediger') await button(page, 'Rediger').click();
+    await expect(page.locator('#song-title')).toHaveText(attack);
+    await expect(page.locator('.unknown').first()).toContainText(attack);
+    await expect(page.locator('.chorus').first()).toContainText(`[${image}]Ord`);
+  }
+  await page.locator('#back').click();
+  await expect(hits(page).first().locator('.row-title')).toHaveText(attack);
+  await goSongs(page);
+  await expect(page.locator('#song-list .row-title')).toHaveText([attack]);
+  await go(page, 'Setlister');
+  await page.locator('#add-setlist').click();
+  await button(page.getByRole('dialog', {name: 'Opprett i sangbok', exact: true}), 'Fortsett').click();
+  await page.getByLabel('Navn', {exact: true}).fill('Liste');
+  await button(page, 'Lagre').click();
+  await page.locator('#add-setlist-item').click();
+  await page.getByRole('menuitem', {name: 'Sanger', exact: true}).click();
+  await page.getByRole('option').first().click();
+  await button(page, 'Legg til').last().click();
+  await expect(page.locator('#setlist-items .row-title')).toHaveText([attack]);
+  await go(page, 'Publisering');
+  await expect(page.locator('#publication .row-title')).toHaveText([attack]);
   expect(harm).toEqual([]);
 });

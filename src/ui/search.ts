@@ -102,7 +102,7 @@ export function searchPage(
       found: Hit[] = [];
     for (const song of songs) {
       const match = songMatch(query.words, textOf(song));
-      if (match) found.push({song, inText: match === 'text'});
+      if (match || query.imported.includes(song.id)) found.push({song, inText: match === 'text'});
       if (!turns.over()) continue;
       await turns.next();
       if (turn !== searching) return;
@@ -120,11 +120,16 @@ export function searchPage(
 
   function draw() {
     const books = new Map(library.localBooks().map(book => [book.id, book.name])),
-      own = hitRows(hits, query.limit('own'), {
-        book: id => books.get(id),
-        details: library.details,
-        statuses: song => rowStatuses(song, options.published(song.id)),
-      }),
+      own = hitRows(
+        hits,
+        query.limit('own'),
+        {
+          book: id => books.get(id),
+          details: library.details,
+          statuses: song => rowStatuses(song, options.published(song.id)),
+        },
+        query.imported,
+      ),
       online = onlineHits && onlineRows(onlineHits, query.limit('online')),
       now = JSON.stringify([own, online]);
     if (now === drawn) return;
@@ -230,6 +235,16 @@ export function searchPage(
     changed,
     /** Biblioteket er lest eller kunne ikke leses. */
     update,
+    /** Sangene trengs på en annen side og kan ikke leses. */
+    unreadable: () => failure.tell(true),
+    /** En import fra søket begynner; svaret kalles med sangen, som da står øverst til søket endres (#316). */
+    importing() {
+      const add = query.importing();
+      return (song: Song) => {
+        add(song.id);
+        changed();
+      };
+    },
     /** Søk er valgt i menyen: feltet er tomt og klart til å skrive i. */
     start() {
       field.value = '';

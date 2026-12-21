@@ -129,6 +129,107 @@ test('#315: a song from the net is shown as in the app, and Tilbake, Innstilling
   await expect(title(page)).toHaveText('Road song');
 });
 
+test("#316: Importer makes the shown song the user's own, also offline, and Tilbake goes past the preview to the search", async ({
+  page,
+  context,
+  request,
+}) => {
+  let asked = 0;
+  await context.route(address, route => {
+    asked++;
+    return route.fulfill({body: text});
+  });
+  await seed(
+    page,
+    Array.from({length: 6}, (_, i) => song(`s${i}`, `Road ${i}`)),
+  );
+  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await goSearch(page);
+  await field(page).fill('road');
+  await page.locator('#search-more-online').click();
+  const hit = onlineHits(page).nth(15);
+  await hit.scrollIntoViewIfNeeded();
+  const before = (await hit.boundingBox()).y;
+  await hit.click();
+  await expect(title(page)).toHaveText('Prøvesang');
+  await context.setOffline(true);
+
+  const importer = page.locator('.preview-origin').getByRole('button', {name: 'Importer', exact: true}),
+    dialog = name => page.getByRole('dialog', {name, exact: true}),
+    answer = (name, button) => dialog(name).getByRole('button', {name: button, exact: true}).click(),
+    notice = page.locator('.message').filter({hasText: '«Prøvesang» er importert'});
+  // Sangene kan ikke leses akkurat nå.
+  await page.evaluate(() => {
+    const {getAll} = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.getAll = function (...args) {
+      if (this.name === 'songs') throw new Error('Lesefeil');
+      return getAll.apply(this, args);
+    };
+    window.readable = () => (IDBObjectStore.prototype.getAll = getAll);
+  });
+  await importer.click();
+  await expect(errorMessages(page)).toHaveText(['Kunne ikke lese sangene. Start appen på nytt.']);
+  await expect(importer).toBeEnabled();
+  await page.evaluate(() => void window.readable());
+
+  await importer.click();
+  await answer('Importer i sangbok', 'Avbryt');
+  await expect(importer).toBeFocused();
+  await expect(errorMessages(page)).toHaveCount(0);
+  expect(await savedSongs(page)).toHaveLength(6);
+  await importer.dblclick();
+  await answer('Importer i sangbok', 'Sangbok: Velg sangbok');
+  await answer('Importer i sangbok', 'Ny sangbok');
+  await page.getByLabel('Navn', {exact: true}).fill('Fra nettet');
+  await page.getByRole('button', {name: 'Lagre', exact: true}).click();
+  await answer('Importer i sangbok', 'Fortsett');
+  await expect(page.locator('html')).toHaveAttribute('data-page', 'reader');
+  await expect(title(page)).toHaveText('Prøvesang');
+  await expect(page.locator('#edit-song')).toBeVisible();
+  await expect(notice).toBeVisible();
+  await expect(page.locator('[data-destination=search]')).toHaveAttribute('aria-current', 'page');
+  const added = (await savedSongs(page)).filter(({title}) => title === 'Prøvesang');
+  expect(added.map(({original, origin}) => [original, origin.kind])).toEqual([[text, 'local']]);
+  expect(asked).toBe(1);
+
+  // En oppdatering beholder sangen, og Tilbake går fortsatt til søket.
+  await request.post('/__test__/update?channel=test');
+  await context.setOffline(false);
+  await updateButton(page).click();
+  await expect(page.locator('.build')).toContainText('ccccccc');
+  await expect(title(page)).toHaveText('Prøvesang');
+  const atHit = async () => {
+    await expect(hit).toBeFocused();
+    await expect(onlineHits(page)).toHaveCount(25);
+    await expect(field(page)).toHaveValue('road');
+    expect(Math.abs((await hit.boundingBox()).y - before)).toBeLessThan(2);
+  };
+  await back(page).click();
+  await atHit();
+  // Den nye sangen står først, selv om ordet ikke finnes i den, og de fem andre står som før.
+  await expect(page.locator('#search-own .row-title')).toHaveText([
+    'Prøvesang',
+    ...Array.from({length: 5}, (_, i) => `Road ${i}`),
+  ]);
+  await expect(page.locator('#search-own h2')).toHaveText('Mine sangbøker (7)');
+
+  // Treffet står som før. Importert på nytt spørres det om kopi først, og Tilbake fjerner meldingen.
+  await hit.click();
+  await expect(title(page)).toHaveText('Prøvesang');
+  await importer.click();
+  await answer('Importer kopi', 'Importer');
+  await expect(dialog('Importer i sangbok')).toContainText('Fra nettet');
+  await answer('Importer i sangbok', 'Fortsett');
+  await expect(notice).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-page', 'reader');
+  await back(page).click();
+  await atHit();
+  await expect(notice).toHaveCount(0);
+  await expect(hits(page)).toHaveCount(7);
+  await goSongs(page);
+  await expect(page.locator('#song-list .row-title')).toHaveText(['Prøvesang', 'Prøvesang']);
+});
+
 test('#315: a register that cannot be read gives an error and no group, and the songs are still found', async ({
   browser,
 }) => {

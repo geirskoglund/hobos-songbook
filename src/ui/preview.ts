@@ -1,3 +1,4 @@
+import {primaryButton} from './controls.ts';
 import {byId, element} from './dom.ts';
 import {attachDynamicsProfile} from './dynamics-profile.ts';
 import {currentPage, showPage} from './layout.ts';
@@ -15,16 +16,30 @@ import type {Song, SongPersonal} from '../core/song.ts';
 import type {RegisterEntry} from '../domain/song-register.ts';
 
 /** Forhåndsvisningen av en sang fra nettet (#315). Sangen vises som i appen, men lagres ikke og kan ikke endres. */
-export function previewPage(messages: Messages) {
+export function previewPage(
+  messages: Messages,
+  /** Importer: `here` sier om brukeren fortsatt er i denne forhåndsvisningen (#316). */
+  importSong: (song: Song, here: () => boolean) => void,
+) {
   const section = byId('preview'),
     heading = byId('preview-title'),
     article = element('article'),
     bar = element('aside'),
     origin = element('p');
+  let shown: Song | undefined;
+  const button = primaryButton(
+    'Importer',
+    () => {
+      const opened = from;
+      if (shown && opened) importSong(shown, () => currentPage() === 'preview' && from === opened);
+    },
+    'importer',
+  );
+  button.id = 'import-preview';
   article.id = 'preview-content';
   bar.className = 'preview-origin';
   bar.hidden = true;
-  bar.append(origin);
+  bar.append(origin, button);
   section.append(article, bar);
   new ResizeObserver(() =>
     section.style.setProperty('--preview-origin-height', `${bar.getBoundingClientRect().height}px`),
@@ -36,6 +51,7 @@ export function previewPage(messages: Messages) {
     dispose();
     dispose = () => {};
     article.replaceChildren();
+    shown = undefined;
     bar.hidden = true;
     heading.hidden = false;
   }
@@ -60,6 +76,7 @@ export function previewPage(messages: Messages) {
       disposeChart();
     };
     origin.textContent = [artist, source].filter(Boolean).join(' · ');
+    shown = song;
     bar.hidden = false;
     // Brukeren kan være i Innstillinger når sangen kommer.
     if (document.activeElement === heading) title.focus({preventScroll: true});
@@ -71,6 +88,14 @@ export function previewPage(messages: Messages) {
     draw,
   });
   return {
+    importButton: button,
+    /** En import pågår, og ingen ny kan begynne. */
+    lock(importing: boolean) {
+      button.disabled = importing;
+      // Knappen mistet fokus da den ble slått av.
+      if (!importing && currentPage() === 'preview' && document.activeElement === document.body)
+        button.focus({preventScroll: true});
+    },
     /** Åpner sangen fra et treff; `search` er søket Tilbake går til. */
     open(entry: RegisterEntry, search: UpdateView) {
       if (currentPage() !== 'search') return;

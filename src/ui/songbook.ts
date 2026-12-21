@@ -105,7 +105,18 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     restart: () => void restart('setlist'),
   });
   const entryPage = setlistEntryPage();
-  const preview = previewPage(messages);
+  const preview = previewPage(messages, (song, here) => {
+    const from = preview.from();
+    void importer.online.run(
+      song,
+      () => here() && !songPage.blocked(),
+      search.importing(),
+      async added => {
+        // Tilbake fra sangen går til søket, forbi forhåndsvisningen.
+        if (await songPage.open(added, from)) preview.close();
+      },
+    );
+  });
   const search = searchPage(library, messages, {
     open: (song, from) => void songPage.open(song, from),
     preview: (entry, from) => {
@@ -203,6 +214,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     imported: () => navigate('library'),
     started: () => cloud.busyChanged(),
     resume: () => cloud.resume('import'),
+    preview: {button: preview.importButton, lock: preview.lock, unreadable: search.unreadable},
   });
   byId('header-actions').append(library.filterButton, setlists.filterButton, setlists.modeButton, songPage.editButton);
   byId('back').replaceChildren(icon('tilbake'));
@@ -417,6 +429,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
   async function leavePreview() {
     const view = preview.from();
     await files.leave([], async () => {
+      importer.online.returned();
       await library.refresh();
       await search.refresh();
       preview.close();
@@ -437,7 +450,10 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     const view = songPage.listReturn();
     await files.leave(['song'], async () => {
       await library.refresh();
-      if (view?.page === 'search') await search.refresh();
+      if (view?.page === 'search') {
+        importer.online.returned();
+        await search.refresh();
+      }
       await returnToList(view?.page === 'search' ? 'search' : 'library', view);
     });
   }
