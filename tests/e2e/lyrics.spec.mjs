@@ -11,7 +11,9 @@ const evil = '<img src=x onerror="window.hacked=1">{key: C}',
   ],
   group = page => page.locator('#search-lyrics'),
   rows = page => group(page).locator('.row-choice'),
-  title = page => page.locator('#song-title');
+  title = page => page.locator('#song-title'),
+  pressSearch =
+    'Ingen treff. Her må du skrive hele ord. Søk skjer ikke mens du skriver, du må trykke søkeknappen eller enter.';
 
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
@@ -29,11 +31,13 @@ test('#317: Søk asks LRCLIB once, the hits open in the preview, and other words
   });
   await goSearch(page);
   await expect(page.locator('#search-hint')).toHaveText(
-    'Skriv minst to tegn for å søke i sangbøkene dine og i sanger på nettet.\nTrykk Søk for å finne enda flere sangtekster.',
+    'Mine sangbøker og Sanger på nettet søkes mens du skriver.\nSangtekster på nettet søkes først når du trykker Søk eller Enter.',
   );
   await field(page).fill('road');
   await expect(page.locator('#search-own h2')).toHaveText('Mine sangbøker (0)');
-  await expect(group(page)).toHaveCount(0);
+  await expect(group(page).locator('h2')).toHaveText('Sangtekster på nettet (0)');
+  await expect(group(page).locator('.hits-none')).toHaveText(pressSearch);
+  expect(asked).toHaveLength(0);
 
   await page.getByRole('button', {name: 'Søk', exact: true}).click();
   await expect(field(page)).toBeFocused();
@@ -68,7 +72,8 @@ test('#317: Søk asks LRCLIB once, the hits open in the preview, and other words
 
   // Andre ord fjerner treffene, og en feil kan prøves igjen.
   await field(page).fill('roads');
-  await expect(group(page)).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(group(page).locator('.hits-none')).toHaveText(pressSearch);
   answer = () => ({status: 500, body: ''});
   await field(page).press('Enter');
   release();
@@ -78,5 +83,5 @@ test('#317: Søk asks LRCLIB once, the hits open in the preview, and other words
   await field(page).press('Enter');
   await expect.poll(() => asked.length).toBe(3);
   release();
-  await expect(group(page).locator('.hits-none')).toHaveText('Ingen treff. Her må du skrive hele ord.');
+  await expect(group(page).locator('.hits-none')).toHaveText(pressSearch);
 });

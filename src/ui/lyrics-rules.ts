@@ -62,16 +62,19 @@ export function lyricsSearch<Hit>(
   };
 }
 
+/** Uten treff, og før brukeren har søkt på det som står i feltet. */
+const typeAndPress =
+  'Ingen treff. Her må du skrive hele ord. Søk skjer ikke mens du skriver, du må trykke søkeknappen eller enter.';
+
 /**
- * Gruppen Sangtekster på nettet: teksten ved overskriften, radene, Vis flere og tekstene i gruppen. Ingen gruppe før
- * brukeren har søkt.
+ * Gruppen Sangtekster på nettet: teksten ved overskriften, radene, Vis flere og tekstene i gruppen. Før brukeren har
+ * søkt på det som står i feltet, er gruppen tom, med (0).
  */
 export function lyricsView(
   state: LyricsState<{title: string; artist: string; album: string}> | undefined,
   limit: number,
 ) {
-  if (!state) return;
-  const hits = state.status === 'done' ? state.hits : [],
+  const hits = state?.status === 'done' ? state.hits : [],
     {count, left, next} = shownHits(hits.length, limit),
     rows = hits.slice(0, count).map(({title, artist, album}, index) => ({
       id: `lyrics-${index}`,
@@ -79,13 +82,13 @@ export function lyricsView(
       details: [artist, album].filter(Boolean),
       source: 'LRCLIB',
     }));
-  const detail = state.status === 'searching' ? 'Søker…' : state.status === 'failed' ? '' : `(${hits.length})`,
+  const detail = state?.status === 'searching' ? 'Søker…' : state?.status === 'failed' ? '' : `(${hits.length})`,
     notes =
-      state.status === 'failed'
+      state?.status === 'failed'
         ? ['Fikk ikke svar.']
-        : state.status === 'done' && !hits.length
-          ? ['Ingen treff. Her må du skrive hele ord.']
-          : state.status === 'done' && state.more && !left
+        : state?.status !== 'searching' && !hits.length
+          ? [typeAndPress]
+          : state?.status === 'done' && state.more && !left
             ? ['Det kan finnes flere. Skriv mer av tittelen for å finne dem.']
             : [];
   return {detail, rows, left, next, notes};

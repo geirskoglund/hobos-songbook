@@ -58,7 +58,7 @@ export function searchPage(
   form.append(field, submit);
   hint.id = 'search-hint';
   hint.textContent =
-    'Skriv minst to tegn for å søke i sangbøkene dine og i sanger på nettet.\nTrykk Søk for å finne enda flere sangtekster.';
+    'Mine sangbøker og Sanger på nettet søkes mens du skriver.\nSangtekster på nettet søkes først når du trykker Søk eller Enter.';
   hint.setAttribute('role', 'status');
   results.id = 'search-results';
   byId('search').append(form, hint, results);
@@ -154,7 +154,7 @@ export function searchPage(
     const focused = results.contains(document.activeElement) ? document.activeElement!.id : '';
     results.replaceChildren(group('own', 'Mine sangbøker', counted(own), openOwn));
     if (online) results.append(group('online', 'Sanger på nettet', counted(online), openOnline));
-    if (lyricsHits) results.append(group('lyrics', 'Sangtekster på nettet', lyricsHits, openLyrics));
+    results.append(group('lyrics', 'Sangtekster på nettet', lyricsHits, openLyrics));
     if (focused) document.getElementById(focused)?.focus({preventScroll: true});
   }
   /** Overskriften med antallet, radene, Vis flere og tekstene for en gruppe treff. */

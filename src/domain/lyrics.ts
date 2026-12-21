@@ -1,7 +1,6 @@
 import type {Song} from '../core/song.ts';
 import type {AppEnvironment} from '../environment.ts';
 import {onlineSong} from './online-song.ts';
-import {fold} from './song-search.ts';
 import {unsafeCharacters} from './song-sources.ts';
 
 // Sangtekster fra LRCLIB (#317): svaret kontrolleres før bruk, og et treff blir en sang uten akkorder. Svaret er fremmed
@@ -55,18 +54,17 @@ function field(item: Record<string, unknown>, name: string): string {
 export function readLyrics(text: string): {hits: LyricsHit[]; more: boolean} {
   const answer: unknown = JSON.parse(text);
   if (!Array.isArray(answer) || answer.length > mostInAnswer) throw new Error('Svaret er ikke en liste med treff.');
-  const hits = new Map<string, LyricsHit>();
+  const hits: LyricsHit[] = [];
   for (const item of answer as unknown[]) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Treffet er ikke et treff.');
     const fields = item as Record<string, unknown>,
       [title, artist, album] = ['trackName', 'artistName', 'albumName'].map(name => harmless(field(fields, name))),
       lyrics = field(fields, 'plainLyrics');
     if (!title || !lyrics.trim() || [title, artist, album].some(value => value.length > longestField)) continue;
-    // Samme sang står ofte flere ganger; den første vises.
-    const key = `${fold(title)}|${fold(artist)}`;
-    if (!hits.has(key)) hits.set(key, {title, artist, album, lyrics});
+    // Samme sang står ofte flere ganger, med ulik tekst; alle vises, så brukeren kan velge.
+    hits.push({title, artist, album, lyrics});
   }
-  return {hits: [...hits.values()], more: answer.length >= mostHits};
+  return {hits, more: answer.length >= mostHits};
 }
 
 /**

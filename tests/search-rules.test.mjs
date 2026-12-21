@@ -179,8 +179,8 @@ test('#315: a row from the net has the artist under the title and the collection
 test('#324: the collection has its short name where the user sees it, and the others keep theirs', () => {
   const source = 'california-bloodlines-archiver',
     [row] = onlineRows([{title: 'Road', artist: '', source, url: 'address'}], 5).rows;
-  assert.equal(row.source, 'c-b-a');
-  assert.equal(sourceLabel(source), 'c-b-a');
+  assert.equal(row.source, 'C-B-A');
+  assert.equal(sourceLabel(source), 'C-B-A');
   assert.equal(sourceLabel('TUG'), 'TUG');
 });
 

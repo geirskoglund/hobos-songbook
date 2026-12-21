@@ -45,24 +45,23 @@ test('the hits are title, artist and album; hits without text or title are not s
   assert.equal(more, false);
 });
 
-test('a song with the same title and artist is shown once, the first one; other versions are shown', () => {
+test('hits with the same title and artist are all shown, with their album, so the user can choose', () => {
   const {hits} = readLyrics(
     answer([
       hit('Yesterday', 'The Beatles', {albumName: 'Help!'}),
       hit('YESTERDAY', 'the beatles', {albumName: 'Other'}),
-      hit('Yésterday', 'The  Beatles'),
+      hit('Yesterday', 'The Beatles', {albumName: 'Help!'}),
+      hit('Yesterday', 'The Beatles', {plainLyrics: ' '}),
       hit('Yesterday (Live)', 'The Beatles'),
-      hit('The Beatles - Yesterday', 'The Beatles'),
-      hit('Yesterday', 'Beatles'),
     ]),
   );
   assert.deepEqual(
     hits.map(({title, artist, album}) => [title, artist, album]),
     [
       ['Yesterday', 'The Beatles', 'Help!'],
+      ['YESTERDAY', 'the beatles', 'Other'],
+      ['Yesterday', 'The Beatles', 'Help!'],
       ['Yesterday (Live)', 'The Beatles', 'Album'],
-      ['The Beatles - Yesterday', 'The Beatles', 'Album'],
-      ['Yesterday', 'Beatles', 'Album'],
     ],
   );
 });
@@ -71,7 +70,9 @@ test('20 hits from LRCLIB, the most it gives, means there may be more, also when
   assert.equal(readLyrics(answer(twenty)).more, true);
   assert.equal(readLyrics(answer(twenty.slice(1))).more, false);
   const same = Array.from({length: 20}, () => hit('Road'));
-  assert.deepEqual([readLyrics(answer(same)).hits.length, readLyrics(answer(same)).more], [1, true]);
+  assert.deepEqual([readLyrics(answer(same)).hits.length, readLyrics(answer(same)).more], [20, true]);
+  const someEmpty = [...twenty.slice(0, 19), hit('Quiet', 'Band', {plainLyrics: null})];
+  assert.deepEqual([readLyrics(answer(someEmpty)).hits.length, readLyrics(answer(someEmpty)).more], [19, true]);
 });
 
 test('an answer of the wrong form is an error, not hits', () => {
@@ -250,7 +251,7 @@ test('an error, a wrong answer, an answer over 10 MB and no answer after 10 seco
   await assert.rejects(slow);
 });
 
-test('when LRCLIB asks the app to wait, the error says for how long', async () => {
+test('when LRCLIB asks the app to wait, the error says for how long; without a time, the app does not wait', async () => {
   const wait = async headers => {
     try {
       await net(() => new Response('', {status: 429, headers})).get('road');
@@ -259,8 +260,8 @@ test('when LRCLIB asks the app to wait, the error says for how long', async () =
     }
   };
   assert.equal(await wait({'Retry-After': '30'}), 30);
-  assert.equal(await wait({}), 60);
-  assert.equal(await wait({'Retry-After': 'soon'}), 60);
+  assert.equal(await wait({}), 'other');
+  assert.equal(await wait({'Retry-After': 'soon'}), 'other');
   assert.equal(
     await (async () => {
       try {
@@ -348,8 +349,14 @@ test('while LRCLIB asks the app to wait, Søk gives the error without asking', a
 const found = n =>
   Array.from({length: n}, (_, i) => ({title: `Song ${i}`, artist: i % 2 ? 'Singer' : '', album: i % 3 ? 'Album' : ''}));
 
+const typeAndPress =
+  'Ingen treff. Her må du skrive hele ord. Søk skjer ikke mens du skriver, du må trykke søkeknappen eller enter.';
+
+test('before a search, and after other words without a new one, the group says (0) and that the user must press Søk', () => {
+  assert.deepEqual(lyricsView(undefined, 5), {detail: '(0)', rows: [], left: 0, next: 25, notes: [typeAndPress]});
+});
+
 test('the group says Søker… while searching and Fikk ikke svar. after an error', () => {
-  assert.equal(lyricsView(undefined, 5), undefined);
   assert.deepEqual(lyricsView({status: 'searching'}, 5), {detail: 'Søker…', rows: [], left: 0, next: 25, notes: []});
   assert.deepEqual(lyricsView({status: 'failed'}, 5), {
     detail: '',
@@ -362,10 +369,8 @@ test('the group says Søker… while searching and Fikk ikke svar. after an erro
 
 test('the group shows 5 hits first with the same Vis flere, and says when there may be more', () => {
   const none = lyricsView({status: 'done', hits: [], more: false}, 5);
-  assert.deepEqual([none.detail, none.rows, none.notes], ['(0)', [], ['Ingen treff. Her må du skrive hele ord.']]);
-  assert.deepEqual(lyricsView({status: 'done', hits: [], more: true}, 5).notes, [
-    'Ingen treff. Her må du skrive hele ord.',
-  ]);
+  assert.deepEqual([none.detail, none.rows, none.notes], ['(0)', [], [typeAndPress]]);
+  assert.deepEqual(lyricsView({status: 'done', hits: [], more: true}, 5).notes, [typeAndPress]);
   const first = lyricsView({status: 'done', hits: found(20), more: true}, 5);
   assert.deepEqual([first.detail, first.rows.length, first.left, first.next, first.notes], ['(20)', 5, 15, 25, []]);
   assert.deepEqual(first.rows.slice(0, 2), [

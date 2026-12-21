@@ -19,7 +19,7 @@ test.beforeEach(async ({request}) => {
 const titles = page => page.locator('#search-own .row-title'),
   more = page => page.locator('#search-own').getByRole('button', {name: /^Vis flere/}),
   heading = page => page.getByRole('heading', {name: /^Mine sangbøker/}),
-  hint = 'Skriv minst to tegn for å søke i sangbøkene dine og i sanger på nettet.';
+  hint = 'Mine sangbøker og Sanger på nettet søkes mens du skriver.';
 
 test('#313: Søk stands above Innstillinger at the bottom of the menu, and finds songs from every songbook while typing', async ({
   page,

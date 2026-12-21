@@ -8,7 +8,7 @@ export const collections: {source: string; repo: string; label?: string; namedBy
   {
     source: 'california-bloodlines-archiver',
     repo: 'segiddins/california-bloodlines-archiver',
-    label: 'c-b-a',
+    label: 'C-B-A',
   },
   // Tittel og artist leses fra filnavnet: «tittel - artist».
   {source: 'sidechannelio', repo: 'sidechannelio/songs', namedByFile: true},

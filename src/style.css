@@ -1878,9 +1878,10 @@ main > section {
   flex: none;
   justify-content: center;
 }
-/* Den andre setningen står på egen linje (#317). */
+/* Den andre setningen står på egen linje, og linjene er venstrestilt i den midtstilte boksen (#317). */
 #search-hint {
   white-space: pre-line;
+  text-align: left;
 }
 #search .song-list {
   padding-bottom: 0;

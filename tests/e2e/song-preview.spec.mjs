@@ -42,6 +42,7 @@ test('#315: the register is read first in Søk, also offline, and a song that ca
   await expect(page.getByRole('heading', {level: 2})).toHaveText([
     /^Mine sangbøker \(1\)$/,
     /^Sanger på nettet \(\d+\)$/,
+    'Sangtekster på nettet (0)',
   ]);
   await expect(onlineHits(page)).toHaveCount(5);
   expect(read).toHaveLength(1);
