@@ -180,6 +180,65 @@ test('#313: songs that cannot be read give an error in the message box on Søk, 
   await expect(errorMessages(page)).toHaveCount(0);
 });
 
+/** Lesingen av sangene mislykkes mens `window.failing` er sann. */
+const failReading = page =>
+  page.addInitScript(() => {
+    const getAll = IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll = function (...args) {
+      if (window.failing && this.name === 'songs') throw new Error('Lesefeil');
+      return getAll.apply(this, args);
+    };
+  });
+
+test('#313: back from Innstillinger, the search has the songs as they were read meanwhile', async ({page}) => {
+  await failReading(page);
+  await seed(page, [song('a', 'Regn')]);
+  await page.addInitScript(() => (window.failing = true));
+  await page.reload();
+  await expect(page.locator('#library-status')).toHaveText(/./);
+  await goSearch(page);
+  await field(page).fill('regn');
+  await expect(page.locator('#search-results')).toHaveText('Mine sangbøker0Ingen treff');
+  await expect(errorMessages(page)).toHaveCount(1);
+  await openSettings(page);
+  await page.evaluate(() => (window.failing = false));
+  await returnToApp(page);
+  await expect(errorMessages(page)).toHaveCount(0);
+  await closeSettings(page);
+  await expect(titles(page)).toHaveText(['Regn']);
+});
+
+test('#313: a reading that fails while Søk is not shown gives the error when the user comes back to it', async ({
+  page,
+}) => {
+  await failReading(page);
+  await seed(page, [song('a', 'Regn')]);
+  await goSearch(page);
+  await field(page).fill('regn');
+  await hits(page).click();
+  await expect(page.locator('#song-title')).toBeVisible();
+  // På vei tilbake fra sangen.
+  await page.evaluate(() => (window.failing = true));
+  await page.locator('#back').click();
+  await expect(page.locator('#search')).toBeVisible();
+  await expect(errorMessages(page)).toHaveCount(1);
+
+  // Lukket kommer den ikke igjen for samme lesing, men for en ny som mislykkes i Innstillinger.
+  await errorMessages(page).getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(errorMessages(page)).toHaveCount(0);
+  await openSettings(page);
+  await closeSettings(page);
+  await expect(field(page)).toBeVisible();
+  await expect(errorMessages(page)).toHaveCount(0);
+  await openSettings(page);
+  await returnToApp(page);
+  // Appen prøver selv på nytt i omtrent ett sekund før lesingen har mislyktes.
+  await page.waitForTimeout(2000);
+  await expect(errorMessages(page)).toHaveCount(0);
+  await closeSettings(page);
+  await expect(errorMessages(page)).toHaveCount(1);
+});
+
 test('#313: songs saved by a newer version give Oppdater nå, which updates the app', async ({page, request}) => {
   await page.goto('/__test__/ready');
   await page.evaluate(

@@ -154,13 +154,16 @@ export function searchPage(
     for (let seen; seen !== finished;) await (seen = finished);
   }
   /** Feilen i meldingsboksen når sangene ikke kan leses. Den kommer på søkesiden, og forsvinner når de er lest. */
-  let failure: ReturnType<Messages['begin']> | undefined;
+  let failure: ReturnType<Messages['begin']> | undefined,
+    /** Årsaken brukeren har fått melding om. Hver lesing som mislykkes, har sin egen. */
+    told: unknown;
   function tell() {
     if (!library.readError()) {
       failure?.end();
-      failure = undefined;
-    } else if (currentPage() === 'search' && !library.reading()) {
-      const {text, button} = searchError(library.readCause());
+      failure = told = undefined;
+    } else if (currentPage() === 'search' && !library.reading() && library.readCause() !== told) {
+      told = library.readCause();
+      const {text, button} = searchError(told);
       failure = messages.begin('search-songs');
       failure.error(text, button ? {label: button, run: options.updateNow} : undefined);
     }
@@ -179,8 +182,8 @@ export function searchPage(
   return {
     refresh,
     changed,
-    /** Biblioteket er lest, eller kunne ikke leses. */
-    read() {
+    /** Biblioteket er lest eller kunne ikke leses, eller brukeren er kommet tilbake til søket. */
+    update() {
       tell();
       changed();
     },

@@ -53,7 +53,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       if (library.readError()) bookManager.unreadable();
       // #119 F23: setlistene husker tittel og toneart til sangene som er lest eller lagret.
       if (files.songs) void setlists.songsChanged(files.songs);
-      if (files.songs || library.readError()) search.read();
+      if (files.songs || library.readError()) search.update();
     },
     filterChanged: () => {
       publication.render();
@@ -383,7 +383,9 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       const view = settingsReturn;
       settingsReturn = view.settingsReturn;
       if (view.page === 'publication' && !cloud.account()) view.page = 'library';
+      if (view.page === 'search') await search.refresh();
       await restoreUpdateView(view, () => true);
+      if (view.page === 'search') search.update();
       songPage.editButton.hidden = besideFiles(view.page) || !songPage.activeId();
       focusUpdateView(view);
       if (view.page === 'publication') void publication.open();
@@ -412,6 +414,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       await library.refresh();
       if (view?.page === 'search') await search.refresh();
       await returnToList(view?.page === 'search' ? 'search' : 'library', view);
+      search.update();
     });
   }
   // Lytteren har ingen som venter; en feil i back() havner i konsollen som før.
