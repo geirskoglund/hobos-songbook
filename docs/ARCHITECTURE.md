@@ -68,7 +68,7 @@ localStorage-nøkler, alle med prefikset `<namespace>:`:
 | Nøkkel | Innhold |
 | --- | --- |
 | `display` | Skriftstørrelse, skjema- og dynamikkvisning, tema |
-| `app-version` | SHA og PR for versjonen som sist ble startet, så «Appen er oppdatert.» vises én gang per versjon |
+| `app-versions` | SHA og PR for versjonene enheten har hatt (de siste 100), så «Appen er oppdatert.» ikke gjentas for en versjon brukeren ikke har bedt om |
 | `songbook-filter` | Valgt sangbok; tom streng betyr Alle |
 | `sync-diagnostics-v1` | Inntil 20 lokale synkrapporter |
 

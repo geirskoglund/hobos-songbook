@@ -127,7 +127,7 @@ test('a device in use before the app remembered its version gets the message, al
 }) => {
   await page.goto(url);
   await ready(page);
-  await page.evaluate(() => localStorage.removeItem('hobos-songbook-test:app-version'));
+  await page.evaluate(() => localStorage.removeItem('hobos-songbook-test:app-versions'));
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.getRegistration();
@@ -167,6 +167,21 @@ test('the log opened from the message while editing loses nothing, and Tilbake g
   await expect(page.locator('#song-title')).toHaveText('Ny tittel');
   await page.getByRole('button', {name: 'Angre', exact: true}).click();
   await expect(page.locator('#song-title')).toHaveText('Samme tittel');
+});
+
+test('Oppdater always ends with the message, also for a version the device has had', async ({page, request}) => {
+  await page.goto(url);
+  await ready(page);
+  await update(page, request);
+  await updated(page).getByRole('button', {name: 'Lukk', exact: true}).click();
+  await request.post('/__test__/reset');
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+  await updateButton(page).click();
+  await expect(page.locator('.build')).toContainText('bbbbbbb');
+  await expect(updated(page)).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#library-status')).not.toHaveText('Åpner sanglageret…');
+  await expect(page.locator('.message')).toHaveCount(0);
 });
 
 test('the message closes the open menu when it opens the log', async ({page, request}) => {
