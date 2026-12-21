@@ -1,6 +1,6 @@
 import {actionButton, icon} from './controls.ts';
 import {byId, element} from './dom.ts';
-import {currentPage, showPage} from './layout.ts';
+import {currentPage, setFromSearch, showPage} from './layout.ts';
 import {openRawEditor} from './original-editor.ts';
 import {createSongEditor} from './song-editor.ts';
 import {renderSongView, type SongView} from './song-view.ts';
@@ -45,8 +45,12 @@ export function startSongPage(
   let active: Song | null = null;
   let session: EditSession | undefined;
   let editing: UpdateView['editor'] | undefined;
-  /** Raden i Sanger sangen ble åpnet fra; Tilbake går dit (#180). */
+  /** Raden i Sanger eller Søk sangen ble åpnet fra; Tilbake går dit (#180). */
   let listView: UpdateView | undefined;
+  function returnTo(view: UpdateView | undefined) {
+    listView = view;
+    setFromSearch(view?.page === 'search');
+  }
   let editor: ReturnType<typeof createSongEditor> | undefined;
   let originalModal: ReturnType<typeof openRawEditor> | undefined;
   let disposeView = () => {};
@@ -238,7 +242,7 @@ export function startSongPage(
     if (turn !== opening) return;
     const left = page !== currentPage();
     if (personal && !left) return personal;
-    listView = undefined;
+    returnTo(undefined);
     // Feilen venter ikke på økten: sperrer en annen fane, svarer den ikke.
     void files.close('song').catch(() => {});
     if (!left) message.error('Kunne ikke åpne sangen.', {label: 'Restart appen', run: () => void restart()});
@@ -360,7 +364,7 @@ export function startSongPage(
     open: async (song: Song, from?: UpdateView) => {
       // En ny sang er i ferd med å åpnes.
       if (creating) return false;
-      listView = from;
+      returnTo(from);
       await openSong(song);
       return active?.id === song.id;
     },
@@ -388,7 +392,7 @@ export function startSongPage(
       },
       async close() {
         editing = undefined;
-        listView = undefined;
+        returnTo(undefined);
         await resetSong();
       },
       file: view => view.songId,
@@ -405,7 +409,7 @@ export function startSongPage(
       }),
       async reopen(id, view) {
         const song = library.find(id);
-        listView = view.libraryReturn;
+        returnTo(view.libraryReturn);
         if (!song) return false;
         await openSong(song, view);
         return active?.id === id || 'unopened';

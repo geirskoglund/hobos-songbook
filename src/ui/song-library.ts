@@ -3,7 +3,7 @@ import {listReturn, type UpdateView} from './update-view.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
 import {rowStatuses, songDetails} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
-import {importedSong} from '../domain/song.ts';
+import {compareSongs, importedSong} from '../domain/song.ts';
 import {songDownload} from '../domain/download.ts';
 import {downloadFile} from './download.ts';
 import {shortTurns} from './turns.ts';
@@ -159,9 +159,7 @@ export function startSongLibrary(
   }
   /** Sangene i valgt sangbok, i listens rekkefølge. */
   const listedSongs = (songs: Song[]) =>
-    songs
-      .sort((a, b) => a.title.localeCompare(b.title, 'nb') || a.origin.importedAt.localeCompare(b.origin.importedAt))
-      .filter(song => selectedBook === null || song.songbookId === selectedBook);
+    songs.sort(compareSongs).filter(song => selectedBook === null || song.songbookId === selectedBook);
   /** Nummeret på siste tegning; en eldre som ikke er ferdig, gir seg. */
   let drawing = 0,
     filled: Promise<void> = Promise.resolve();

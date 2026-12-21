@@ -9,6 +9,8 @@ export interface UpdateView {
   setlistsReturn?: UpdateView;
   /** Raden i Sanger den åpne sangen ble åpnet fra (#180). */
   libraryReturn?: UpdateView;
+  /** Søket, også når en annen side vises, og treffene som var vist med Vis flere (#313). */
+  search?: {query: string; shown: number};
   /** Setlisten var åpen i Rediger. */
   setlistEditing?: boolean;
   /** Elementet i setlisten som vises i sangvisningen eller på elementsiden (#124). */
@@ -34,18 +36,27 @@ const rows = (songId: string | null, page?: Page) => [
   ...document.querySelectorAll<HTMLElement>(
     page === 'setlists'
       ? '#setlist-list .row-choice'
-      : page === 'songbooks'
-        ? '#songbook-list .row-choice'
-        : songId
-          ? '#song-body .song-line, #song-body .comment, #song-body .unknown, #song-body .chorus > h2'
-          : '#song-list .row-choice',
+      : page === 'search'
+        ? '#search-results .row-choice'
+        : page === 'songbooks'
+          ? '#songbook-list .row-choice'
+          : songId
+            ? '#song-body .song-line, #song-body .comment, #song-body .unknown, #song-body .chorus > h2'
+            : '#song-list .row-choice',
   ),
 ];
 /** Filene som er åpne og sidene som viser dem, slik visningen lagres (#180). */
 export type OpenView = Partial<
   Pick<
     UpdateView,
-    'songId' | 'editor' | 'libraryReturn' | 'setlistId' | 'setlistsReturn' | 'setlistEditing' | 'setlistItemId'
+    | 'songId'
+    | 'editor'
+    | 'libraryReturn'
+    | 'setlistId'
+    | 'setlistsReturn'
+    | 'setlistEditing'
+    | 'setlistItemId'
+    | 'search'
   >
 >;
 export function captureView(focusId: string | null, open: OpenView = {}, settingsReturn?: UpdateView): UpdateView {
@@ -62,7 +73,7 @@ export function captureView(focusId: string | null, open: OpenView = {}, setting
     ...open,
     songId,
   };
-  if (scrollY > 0 && ['library', 'reader', 'setlists', 'songbooks'].includes(currentPage())) {
+  if (scrollY > 0 && ['library', 'reader', 'setlists', 'songbooks', 'search'].includes(currentPage())) {
     const content = rows(songId, currentPage()),
       top = readingTop(),
       index = content.findIndex(row => {
@@ -83,9 +94,9 @@ export const listReturn = (rowId: string) => captureView(rowId);
 /**
  * Tilbake fra en åpen sang eller setliste: listen vises der den sto, med raden filen ble åpnet fra i
  * fokus. Finnes ikke raden lenger, vises listen likevel. Uten en lagret liste vises toppen. Felles for
- * Sanger og Setlister (#180).
+ * Sanger, Setlister og Søk (#180, #313).
  */
-export async function returnToList(page: 'library' | 'setlists', view: UpdateView | undefined) {
+export async function returnToList(page: 'library' | 'setlists' | 'search', view: UpdateView | undefined) {
   if (!view) {
     showPage(page);
     document.getElementById(`${page}-title`)!.focus({preventScroll: true});
@@ -123,6 +134,11 @@ function valid(view: UpdateView, depth = 0): boolean {
   if (view.setlistId !== undefined && typeof view.setlistId !== 'string') return false;
   if (view.setlistItemId !== undefined && typeof view.setlistItemId !== 'string') return false;
   if (view.editor && (!['reader', 'library'].includes(view.editor.from) || view.editor.returnView?.editor))
+    return false;
+  if (
+    view.search !== undefined &&
+    (typeof view.search?.query !== 'string' || !Number.isInteger(view.search.shown) || view.search.shown < 1)
+  )
     return false;
   const a = view.editor?.annotation;
   if (

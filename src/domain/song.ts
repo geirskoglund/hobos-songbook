@@ -57,6 +57,9 @@ function songFrom(filename: string, original: string, songbookId: string): Song 
     origin: {kind: 'local', filename, importedAt: new Date().toISOString()},
   };
 }
+/** Rekkefølgen i listene: alfabetisk, og den eldste først når titlene er like. */
+export const compareSongs = (a: Song, b: Song) =>
+  a.title.localeCompare(b.title, 'nb') || a.origin.importedAt.localeCompare(b.origin.importedAt);
 /** A song fetched from an import's shared folder. Its file content is read-only (#101 F16). */
 export const importedSong = (song: Pick<Song, 'origin'>) => song.origin.kind === 'external';
 /** Det personlige laget til sangen `id`, kopiert fra en annen sang, med markeringene forankret i `id`. */

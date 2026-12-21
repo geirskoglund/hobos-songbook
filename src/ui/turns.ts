@@ -1,5 +1,5 @@
 /** Venter til det som er tegnet, er vist. En skjult side tegner ikke, og venter bare et øyeblikk. */
-const shownFrame = () =>
+export const shownFrame = () =>
   new Promise<void>(resolve => {
     const timer = setTimeout(resolve, 100);
     requestAnimationFrame(() => {

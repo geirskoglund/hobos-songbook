@@ -11,6 +11,7 @@ export const pages = [
   'sync',
   'publication',
   'files',
+  'search',
 ] as const;
 export type Page = (typeof pages)[number];
 const pageNames: Record<Page, string> = {
@@ -25,6 +26,7 @@ const pageNames: Record<Page, string> = {
   sync: 'Synkronisering',
   publication: 'Publisering',
   files: 'Filer',
+  search: 'Søk',
 };
 /** A page may show its own content in the shared title, such as the open setlist's name. */
 const pageTitles: Partial<Record<Page, string>> = {};
@@ -60,6 +62,11 @@ export function setSetlistPlay(playing: boolean) {
   playingSetlist = playing;
   document.documentElement.toggleAttribute('data-setlist-play', playing);
 }
+/** Sangen er åpnet fra et treff i søket (#313). Tilbake går da til søket, og hovedmenyen viser Søk. */
+let fromSearch = false;
+export function setFromSearch(from: boolean) {
+  fromSearch = from;
+}
 export function showPage(page: Page, canGoBack = page === 'reader' || page === 'setlist' || page === 'setlist-entry') {
   document.documentElement.dataset.page = page;
   document
@@ -76,7 +83,9 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
           ? 'Tilbake til setlisten'
           : page === 'settings' || page === 'whats-new'
             ? 'Tilbake'
-            : '← Mine sanger',
+            : page === 'reader' && fromSearch
+              ? 'Tilbake til søket'
+              : '← Mine sanger',
     );
   for (const id of pages) document.getElementById(id)!.hidden = id !== page;
   showTitle(page);
@@ -94,7 +103,8 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
 export function mainDestination(page: Page) {
   if (page === 'setlist' || page === 'setlist-entry' || (page === 'reader' && playingSetlist)) return 'setlists';
   if (page === 'whats-new') return 'settings';
-  return page === 'reader' ? 'library' : page;
+  if (page === 'reader') return fromSearch ? 'search' : 'library';
+  return page;
 }
 export function overlayWidth(kind: 'grid' | 'value' | 'note') {
   return parseFloat(

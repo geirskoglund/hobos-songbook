@@ -428,7 +428,8 @@ code {
 }
 
 #song-content h1:focus,
-#library-title:focus {
+#library-title:focus,
+#search-title:focus {
   outline: none;
 }
 
@@ -1607,7 +1608,7 @@ body.original-open {
   border-top: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
   margin-top: 8px;
 }
-#main-menu [data-destination='settings'] {
+#main-menu [data-destination='search'] {
   margin-top: auto;
   border-top: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
 }
@@ -1856,6 +1857,38 @@ main > section {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+}
+#search-field {
+  font-size: 18px;
+  padding: 12px 14px;
+  background: var(--panel);
+}
+#search .song-list {
+  padding-bottom: 0;
+}
+#search-results {
+  padding-bottom: calc(48px + var(--safe-bottom));
+}
+#search .hits-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin: 26px 0 0;
+  font: 600 14px/1.5 var(--font-ui);
+  color: var(--accent);
+}
+.hits-heading span {
+  font-weight: 400;
+  color: var(--muted);
+}
+.hits-none {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font: 400 15px/1.5 var(--font-ui);
+}
+#search-more {
+  margin-top: 14px;
 }
 #whats-new {
   max-width: 720px;

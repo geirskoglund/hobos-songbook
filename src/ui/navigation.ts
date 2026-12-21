@@ -14,6 +14,7 @@ export function navigation(choose: (page: Page) => void) {
     ['songbooks', 'Sangbøker', 'sangbok'],
     ['publication', 'Publisering', 'publiser'],
     ['files', 'Filer', 'fil-sang'],
+    ['search', 'Søk', 'sok'],
     ['settings', 'Innstillinger', 'innstillinger'],
   ];
   for (const [page, name, glyph] of destinations) {

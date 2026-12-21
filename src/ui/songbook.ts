@@ -28,6 +28,7 @@ import {startSongImport} from './song-import.ts';
 import {startSongPage} from './song-page.ts';
 import {startDisplaySettings} from './display-settings.ts';
 import {drawWhatsNew} from './whats-new.ts';
+import {searchPage} from './search.ts';
 import {setlistEntryPage} from './setlist-entry.ts';
 import {setlistSwipe, slideSetlist} from './setlist-swipe.ts';
 import type {SetlistItem} from '../domain/setlist.ts';
@@ -51,6 +52,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       if (library.readError()) bookManager.unreadable();
       // #119 F23: setlistene husker tittel og toneart til sangene som er lest eller lagret.
       if (files.songs) void setlists.songsChanged(files.songs);
+      if (files.songs || library.readError()) search.changed();
     },
     filterChanged: () => {
       publication.render();
@@ -101,6 +103,10 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     restart: () => void restart('setlist'),
   });
   const entryPage = setlistEntryPage();
+  const search = searchPage(library, {
+    open: (song, from) => void songPage.open(song, from),
+    published: id => published.has(id),
+  });
   /**
    * #119 F25: en sang i setlisten åpnes i sangvisningen, øverst. Pauser, påminnelser og sanger som
    * mangler i biblioteket, vises på elementsiden. Gir false når sangen ikke kunne åpnes (#300).
@@ -227,6 +233,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     published = next;
     library.statusesChanged();
     setlists.draw();
+    search.changed();
   }
   /** #292: the lost network goes before the sync icon. */
   function showHeaderStatus() {
@@ -287,11 +294,12 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       async () => {
         entryPage.clear();
         showPage(page);
-        // Sanger og Setlister leser biblioteket på nytt, sanger og setlister sammen (#180).
-        if (page === 'library' || page === 'setlists') void library.refresh();
+        // Sanger, Setlister og Søk leser biblioteket på nytt, sanger og setlister sammen (#180).
+        if (page === 'library' || page === 'setlists' || page === 'search') void library.refresh();
         if (page === 'songbooks') await bookManager.refresh();
         if (page === 'sync') void cloudPage.refreshImports(true);
         byId(page === 'library' ? 'library-title' : `${page}-title`).focus({preventScroll: true});
+        if (page === 'search') search.focus();
         window.scrollTo(0, 0);
       },
       () => (settingsReturn = undefined),
@@ -325,7 +333,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     const focusId = document.activeElement?.id || null;
     // En annen åpen fil, som setlisten sangen vises fra, fullfører lagringen sin først.
     for (const page of [setlists.file, songPage.file]) if (page.holder !== unsaved) await page.settle().catch(() => {});
-    saveUpdateView(__APP_ENV__.namespace, focusId, files.view(), settingsReturn);
+    saveUpdateView(__APP_ENV__.namespace, focusId, {...files.view(), search: search.view()}, settingsReturn);
     location.reload();
   }
   window.addEventListener('beforeunload', event => {
@@ -352,6 +360,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
             return;
           }
         }
+        if (resume.search) await search.restore(resume.search);
         // Filene som var åpne, sang og setliste, åpnes igjen gjennom den felles økten (#180).
         restoredId = await files.restore(resume);
         if (restoredId === null) await restoreUpdateView(resume, () => files.activeId() === null);
@@ -398,7 +407,8 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     const view = songPage.listReturn();
     await files.leave(['song'], async () => {
       await library.refresh();
-      await returnToList('library', view);
+      if (view?.page === 'search') await search.refresh();
+      await returnToList(view?.page === 'search' ? 'search' : 'library', view);
     });
   }
   // Lytteren har ingen som venter; en feil i back() havner i konsollen som før.
@@ -413,7 +423,12 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     beforeUpdateReload: async (focusId: string | null) => {
       await bookManager.beforeUpdate();
       if (importer.importing()) throw new Error('Vent til importen er fullført før oppdatering.');
-      saveUpdateView(__APP_ENV__.namespace, focusId, await files.beforeUpdate(), settingsReturn);
+      saveUpdateView(
+        __APP_ENV__.namespace,
+        focusId,
+        {...(await files.beforeUpdate()), search: search.view()},
+        settingsReturn,
+      );
     },
   };
 }

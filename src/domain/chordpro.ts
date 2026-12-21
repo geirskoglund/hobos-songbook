@@ -54,6 +54,11 @@ export function parseLine(line: string): Segment[] {
   if (text || chord || !result.length) result.push({chord, text});
   return result;
 }
+/** Taggen på linjen, med navn og verdi, om linjen er en tagg. */
+export function directive(line: string): {name: string; value: string} | undefined {
+  const found = line.trim().match(/^\{([a-z_]+)(?:(?:\s*:\s*|\s+)(.*?))?\s*\}$/i);
+  return found ? {name: found[1].toLowerCase(), value: found[2] ?? ''} : undefined;
+}
 export function parseChordPro(original: string, fallbackTitle: string): ParsedSong {
   const song: ParsedSong = {
     title: fallbackTitle,
@@ -98,14 +103,13 @@ export function parseChordPro(original: string, fallbackTitle: string): ParsedSo
     .replace(/^\uFEFF/, '')
     .split(/\r\n|\n|\r/)
     .forEach((line, index) => {
-      const directive = line.trim().match(/^\{([a-z_]+)(?:(?:\s*:\s*|\s+)(.*?))?\s*\}$/i);
-      if (!directive) {
+      const tag = directive(line);
+      if (!tag) {
         if (grid) grid.rows.push(parseGridRow(line));
         else emit({kind: 'line', segments: parseLine(line), sourceLine: index});
         return;
       }
-      const name = directive[1].toLowerCase(),
-        value = directive[2] ?? '';
+      const {name, value} = tag;
       switch (name) {
         case 'title':
         case 't':

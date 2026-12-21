@@ -200,6 +200,16 @@ for (const width of [320, 768, 1440]) {
       await shot(page, `innstillinger-skyver-fokus-${width}`);
     });
 
+    test('Søk', async ({page}) => {
+      await openMenu(page);
+      await button(page, 'Søk').click();
+      await expect(page.locator('#search-hint')).toBeVisible();
+      await shot(page, `sok-tomt-${width}`);
+      await page.locator('#search-field').fill('vinter');
+      await expect(page.locator('#search-results .row-choice')).toHaveCount(1);
+      await shot(page, `sok-treff-${width}`);
+    });
+
     test('Hva er nytt', async ({page}) => {
       await openSettings(page);
       await page.locator('#open-whats-new').click();
