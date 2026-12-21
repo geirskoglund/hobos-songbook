@@ -62,7 +62,7 @@ export type FromEngine =
       /** Dropbox har avvist den lagrede tilgangen underveis. */
       lost?: NumberedError;
     };
-type EngineWorker = Pick<Worker, 'postMessage' | 'terminate'> & {
+export type EngineWorker = Pick<Worker, 'postMessage' | 'terminate'> & {
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
   onmessageerror: ((event: MessageEvent) => void) | null;
@@ -82,8 +82,7 @@ export function engineThread(
     saved(name: SavedName): Promise<void>;
     busy(): boolean;
   },
-  open: () => EngineWorker = () =>
-    new Worker(new URL('./engine-worker.ts', import.meta.url), {type: 'module'}) as EngineWorker,
+  open: () => EngineWorker,
 ) {
   let worker: EngineWorker | undefined,
     runs = 0,

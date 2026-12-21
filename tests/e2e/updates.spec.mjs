@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {
+  addStyle,
   importAndOpenSong,
   savedSongs,
   openSettings,
@@ -59,7 +60,7 @@ test('long reading session gets an automatic visible notice; update still needs 
   );
   const before = await savedSongs(page);
 
-  await page.addStyleTag({content: '.song-line {line-height:1.8; min-height:1.8em}'});
+  await page.evaluate(addStyle, '.song-line {line-height:1.8; min-height:1.8em}');
   await page.evaluate(() => scrollTo(0, 1000));
   const navigations = [];
   page.on('framenavigated', frame => {

@@ -1,4 +1,4 @@
-import {test as base} from '@playwright/test';
+import {test as base, expect} from '@playwright/test';
 import {e2eOrigin} from '../../scripts/e2e-ports.mjs';
 
 export * from '@playwright/test';
@@ -36,12 +36,34 @@ function waitForSongStorage() {
   indexedDB.open.waitsForSongStorage = true;
 }
 
+/** What the browser has stopped because of the app's Content Security Policy (#314), in the running test. */
+const breaches = [],
+  watched = new WeakSet();
+function watchPolicy(context) {
+  if (watched.has(context)) return;
+  watched.add(context);
+  context.on('console', message => {
+    if (/Content Security Policy/i.test(message.text())) breaches.push(message.text());
+  });
+}
+
 /** Points each worker at its own test server, so app version state is never shared. */
 export const test = base.extend({
   baseURL: async ({}, use, testInfo) => {
     await use(e2eOrigin(testInfo.parallelIndex));
   },
+  /** A test that breaks the policy on purpose, sets this. In all others the app must keep within it. */
+  provokesPolicy: [false, {option: true}],
+  keepsPolicy: [
+    async ({provokesPolicy}, use) => {
+      breaches.length = 0;
+      await use();
+      expect(provokesPolicy ? [] : breaches, 'Brudd på appens Content Security Policy').toEqual([]);
+    },
+    {auto: true},
+  ],
   context: async ({context}, use) => {
+    watchPolicy(context);
     await context.addInitScript(waitForSongStorage);
     await use(context);
   },
@@ -51,6 +73,7 @@ export const test = base.extend({
       const newContext = browser.newContext.bind(browser);
       browser.newContext = async (...options) => {
         const context = await newContext(...options);
+        watchPolicy(context);
         await context.addInitScript(waitForSongStorage);
         return context;
       };

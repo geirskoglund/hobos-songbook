@@ -1,12 +1,14 @@
 /** Runs `script` first in the worker the sync engine runs in, before the worker's own code. */
 export function inSyncWorker(context, script) {
-  return context.route(/\/assets\/engine-worker-[^/]+\.js$/, async route => {
-    const response = await route.fetch();
-    await route.fulfill({response, body: `(${script})();\n${await response.text()}`});
-  });
+  // The worker's code is part of the app's script; the only script the app makes an address for, is that one.
+  return context.addInitScript(code => {
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = blob =>
+      create(/javascript/.test(blob.type) ? new Blob([code, blob], {type: blob.type}) : blob);
+  }, `(${script})();\n`);
 }
 /** The worker the sync engine runs in. */
-export const syncWorker = page => page.workers().find(worker => /\/engine-worker-[^/]+\.js$/.test(worker.url()));
+export const syncWorker = page => page.workers().find(worker => worker.url().startsWith('blob:'));
 
 /**
  * The clock of the sync worker follows `moveClock`, as the page's does: Playwright's own clock reaches only

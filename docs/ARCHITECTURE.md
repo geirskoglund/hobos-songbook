@@ -53,6 +53,15 @@ Produksjon og test er to fullt adskilte PWA-er på samme origin (`geirskoglund.g
 - Navnene hindrer kollisjon, men skript på samme origin er ikke sikkerhetsisolert fra hverandre. Data kopieres aldri automatisk mellom kanalene.
 - Ingen root-worker for `/hobos-songbook/`.
 
+## Vern i nettleseren
+
+Bygget legger en Content Security Policy i `index.html` (`scripts/content-security.mjs`), siden GitHub Pages ikke kan sende egne headere.
+
+- Alt som ikke er tillatt der, stanses av nettleseren. En ny adresse, eller et skript, en stil eller en fil på en ny måte, krever en endring der.
+- En arbeidstråd med egen filadresse følger ikke vernet. Arbeidstråder startes derfor fra kode som ligger i appen (`?worker&inline`).
+- Service workeren er heller ikke omfattet. Den kjører bare appens egne filer og henter ingenting utenfra.
+- Utviklingsserveren har ikke vernet. E2E-testene kjører mot bygget og feiler ved ethvert brudd.
+
 ## Lokal lagring
 
 IndexedDB har skjemaversjon 5 med lagrene `songs`, `personal`, `songbooks`, `setlists` og `sync`.

@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {contentSecurity} from './scripts/content-security.mjs';
 import {appLog} from './scripts/whats-new.mjs';
 import {environment} from './src/environment.ts';
 
@@ -12,8 +13,10 @@ export default defineConfig({
   base: env.base,
   publicDir: `assets/icons/${env.channel}`,
   define: {__APP_ENV__: JSON.stringify(env), __APP_LOG__: JSON.stringify(await appLog(import.meta.dirname))},
-  build: {target: 'es2022'},
+  // Filer i appen blir aldri `data:`-adresser, så vernet (scripts/content-security.mjs) slipper å tillate dem.
+  build: {target: 'es2022', assetsInlineLimit: 0},
   plugins: [
+    contentSecurity,
     {
       // Registeret over sangfiler skal være med i appen og virke uten nett, også før noe i appen bruker det.
       name: 'song-register',
