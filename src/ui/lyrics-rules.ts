@@ -8,11 +8,13 @@ export type LyricsState<Hit> =
 
 /**
  * Søket hos LRCLIB. Det sendes bare når brukeren trykker Søk eller Enter, og bare én gang for samme søk, unntatt etter
- * en feil. `changed` kalles når det som skal vises, er endret.
+ * en feil. `changed` kalles når det som skal vises, er endret, og `cleared` når treffene fjernes eller et nytt søk
+ * sendes.
  */
 export function lyricsSearch<Hit>(
   ask: (query: string, left: AbortSignal) => Promise<{hits: Hit[]; more: boolean}>,
   changed: () => void,
+  cleared: () => void = () => {},
 ) {
   /** Teksten som ble sendt, uten mellomrom i starten og slutten. */
   let sent = '',
@@ -25,6 +27,7 @@ export function lyricsSearch<Hit>(
     stop = () => {};
     sent = '';
     state = undefined;
+    cleared();
   }
   return {
     state: () => state,

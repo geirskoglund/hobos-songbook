@@ -5,6 +5,7 @@ import {parseChordPro} from '../src/domain/chordpro.ts';
 import {importFiles} from '../src/domain/import.ts';
 import {LyricsWait, lyricsClient, lyricsSong, readLyrics} from '../src/domain/lyrics.ts';
 import {lyricsSearch, lyricsView} from '../src/ui/lyrics-rules.ts';
+import {searchQuery} from '../src/ui/search-rules.ts';
 
 // #317: sangtekster fra LRCLIB: spørringen, kontrollen av svaret, treffene, sangen som vises og importeres, og når
 // appen spør. Hvordan gruppen ser ut på søkesiden, prøves i tests/e2e/search.spec.mjs.
@@ -351,6 +352,46 @@ test('the hits belong to the text that is sent: other letters, accents, ø or ap
       [first, then],
     );
   }
+});
+
+test('Vis flere for the sangtekster starts on 5 again when the hits are removed or a new search is sent', async () => {
+  const query = searchQuery(),
+    sent = [];
+  const search = lyricsSearch(
+    (text, left) => new Promise(resolve => sent.push({resolve, left})),
+    () => {},
+    query.firstLyrics,
+  );
+  const shown = async (text, more = 25) => {
+    query.type(text);
+    search.type(text);
+    search.ask(query.words, text);
+    sent.at(-1).resolve({hits: [], more: false});
+    await done();
+    query.showUpTo('lyrics', more);
+  };
+  await shown('hello');
+  query.type('hello ');
+  search.type('hello ');
+  assert.equal(query.limit('lyrics'), 25);
+  search.ask(query.words, 'hello ');
+  assert.equal(query.limit('lyrics'), 25);
+  for (const text of ['Hello', 'hello!']) {
+    query.type(text);
+    search.type(text);
+    assert.equal(query.limit('lyrics'), 5, text);
+    query.showUpTo('lyrics', 25);
+    search.ask(query.words, text);
+    assert.equal(query.limit('lyrics'), 5, text);
+    sent.at(-1).resolve({hits: [], more: false});
+    await done();
+    query.showUpTo('lyrics', 25);
+  }
+  query.showUpTo('own', 25);
+  query.showUpTo('online', 25);
+  query.type('Hello?');
+  search.type('Hello?');
+  assert.deepEqual([query.limit('own'), query.limit('online'), query.limit('lyrics')], [25, 25, 5]);
 });
 
 test('while LRCLIB asks the app to wait, Søk gives the error without asking', async () => {

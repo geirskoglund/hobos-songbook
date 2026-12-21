@@ -79,13 +79,14 @@ export function searchPage(
     changed();
   });
 
+  const query = searchQuery();
   /** Sangtekstene hos LRCLIB, som bare spørres når brukeren trykker Søk eller Enter (#317). */
   const lyrics = lyricsSearch<LyricsHit>(
     (text, left) => fetchLyrics(text, left, lyricsClient(__APP_ENV__)),
     () => changed(),
+    query.firstLyrics,
   );
 
-  const query = searchQuery();
   let hits: Hit[] = [],
     /** Treffene i registeret; ingen gruppe når det ikke er lest. */
     onlineHits: RegisterEntry[] | undefined,

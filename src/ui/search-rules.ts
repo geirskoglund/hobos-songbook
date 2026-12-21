@@ -95,6 +95,10 @@ export function searchQuery() {
     showUpTo(group: HitGroup, next: number) {
       limits[group] = next;
     },
+    /** Treffene fra LRCLIB er fjernet, eller et nytt søk er sendt: gruppen viser de første igjen (#317). */
+    firstLyrics() {
+      limits.lyrics = firstHits;
+    },
     /** Søket slik det beholdes når appen lastes på nytt. */
     view: (text: string): UpdateView['search'] =>
       text
