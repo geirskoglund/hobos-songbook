@@ -97,7 +97,7 @@ export function searchPage(
 
   function search() {
     query.type(field.value);
-    lyrics.type(query.words);
+    lyrics.type(field.value);
     hint.hidden = query.words.length > 0;
     if (!hint.hidden) {
       results.replaceChildren();

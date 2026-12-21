@@ -14,7 +14,8 @@ export function lyricsSearch<Hit>(
   ask: (query: string, left: AbortSignal) => Promise<{hits: Hit[]; more: boolean}>,
   changed: () => void,
 ) {
-  let words = '',
+  /** Teksten som ble sendt, uten mellomrom i starten og slutten. */
+  let sent = '',
     state: LyricsState<Hit> | undefined,
     stop = () => {},
     /** Tiden LRCLIB har bedt appen vente til. */
@@ -22,20 +23,23 @@ export function lyricsSearch<Hit>(
   function clear() {
     stop();
     stop = () => {};
-    words = '';
+    sent = '';
     state = undefined;
   }
   return {
     state: () => state,
-    /** Ordene i feltet. Andre ord enn i søket fjerner treffene, så de aldri hører til et annet søk. */
-    type(now: readonly string[]) {
-      if (state && now.join(' ') !== words) clear();
+    /**
+     * Teksten i feltet. En annen tekst enn den som ble sendt, også bare med andre store og små bokstaver, aksenter eller
+     * apostrofer, fjerner treffene, så de aldri hører til et annet søk.
+     */
+    type(text: string) {
+      if (state && text.trim() !== sent) clear();
     },
-    /** Brukeren trykker Søk eller Enter. `text` er det som står i feltet. */
+    /** Brukeren trykker Søk eller Enter. `now` er søkeordene, og `text` det som står i feltet. */
     ask(now: readonly string[], text: string) {
-      if (!now.length || (now.join(' ') === words && state?.status !== 'failed')) return;
+      if (!now.length || (text.trim() === sent && state?.status !== 'failed')) return;
       clear();
-      words = now.join(' ');
+      sent = text.trim();
       if (Date.now() < waitUntil) {
         state = {status: 'failed'};
         changed();
@@ -45,7 +49,7 @@ export function lyricsSearch<Hit>(
       stop = () => left.abort();
       state = {status: 'searching'};
       changed();
-      ask(text.trim(), left.signal).then(
+      ask(sent, left.signal).then(
         found => {
           if (left.signal.aborted) return;
           state = {status: 'done', ...found};

@@ -291,7 +291,7 @@ const done = () => new Promise(resolve => setImmediate(resolve));
 
 test('LRCLIB is asked only on Søk, once per search; after an error the same search can be tried again', async () => {
   const {search, sent} = asking();
-  search.type(['road']);
+  search.type('road');
   assert.equal(sent.length, 0);
   search.ask(['road'], ' Road ');
   assert.deepEqual(search.state(), {status: 'searching'});
@@ -302,7 +302,7 @@ test('LRCLIB is asked only on Søk, once per search; after an error the same sea
   await done();
   assert.deepEqual(search.state(), {status: 'done', hits: [], more: false});
   search.ask(['road'], 'Road');
-  search.type(['road']);
+  search.type(' Road ');
   assert.equal(sent.length, 1);
   search.ask(['road', 'song'], 'Road song');
   sent[1].reject(new Error('offline'));
@@ -317,7 +317,7 @@ test('LRCLIB is asked only on Søk, once per search; after an error the same sea
 test('other words remove the hits, and an old answer never replaces a newer search', async () => {
   const {search, sent} = asking();
   search.ask(['road'], 'road');
-  search.type(['roads']);
+  search.type('roads');
   assert.equal(search.state(), undefined);
   assert.ok(sent[0].left.aborted);
   search.ask(['roads'], 'roads');
@@ -327,8 +327,30 @@ test('other words remove the hits, and an old answer never replaces a newer sear
   sent[1].resolve({hits: ['new'], more: false});
   await done();
   assert.deepEqual(search.state().hits, ['new']);
-  search.type([]);
+  search.type('');
   assert.equal(search.state(), undefined);
+});
+
+test('the hits belong to the text that is sent: other letters, accents, ø or apostrophes are another search', async () => {
+  for (const [first, then, words] of [
+    ['Ost', 'Øst', ['ost']],
+    ['Road', 'road', ['road']],
+    ['dont stop', "don't stop", ['dont', 'stop']],
+  ]) {
+    const {search, sent} = asking();
+    search.ask(words, first);
+    sent[0].resolve({hits: ['old'], more: false});
+    await done();
+    search.type(` ${first} `);
+    assert.deepEqual(search.state().hits, ['old'], first);
+    search.type(then);
+    assert.equal(search.state(), undefined, then);
+    search.ask(words, ` ${then} `);
+    assert.deepEqual(
+      sent.map(({query}) => query),
+      [first, then],
+    );
+  }
 });
 
 test('while LRCLIB asks the app to wait, Søk gives the error without asking', async () => {
