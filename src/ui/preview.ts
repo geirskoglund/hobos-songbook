@@ -11,7 +11,7 @@ import {fetchSongFile} from '../adapters/song-files.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
 import {onlineSong} from '../domain/online-song.ts';
 import {tempoText} from '../domain/song-details.ts';
-import {addressFilename} from '../domain/song-sources.ts';
+import {addressFilename, sourceLabel} from '../domain/song-sources.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {RegisterEntry} from '../domain/song-register.ts';
 
@@ -75,7 +75,7 @@ export function previewPage(
       disposeProfile();
       disposeChart();
     };
-    origin.textContent = [artist, source].filter(Boolean).join(' · ');
+    origin.textContent = [artist, sourceLabel(source)].filter(Boolean).join(' · ');
     shown = song;
     bar.hidden = false;
     // Brukeren kan være i Innstillinger når sangen kommer.

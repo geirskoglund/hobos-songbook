@@ -3,6 +3,7 @@ import type {Messages} from './message-rules.ts';
 import type {UpdateView} from './update-view.ts';
 import {compareSongs} from '../domain/song.ts';
 import {firstHits, registerTexts, searchWords, shownHits, type RegisterText} from '../domain/song-search.ts';
+import {sourceLabel} from '../domain/song-sources.ts';
 import type {Song} from '../core/song.ts';
 import type {RegisterEntry} from '../domain/song-register.ts';
 
@@ -45,7 +46,7 @@ export function onlineRows(hits: RegisterEntry[], limit: number) {
   const {count, left, next} = shownHits(hits.length, limit);
   const rows = hits
     .slice(0, count)
-    .map(({title, artist, source, url}) => ({id: url, title, details: [artist], source}));
+    .map(({title, artist, source, url}) => ({id: url, title, details: [artist], source: sourceLabel(source)}));
   return {total: hits.length, rows, left, next};
 }
 

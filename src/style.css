@@ -1874,8 +1874,8 @@ main > section {
   padding-bottom: calc(48px + var(--safe-bottom));
 }
 #search .hits-heading {
-  margin: 26px 0 0;
-  font: 600 14px/1.5 var(--font-ui);
+  margin: 36px 0 0;
+  font: 600 20px/1.5 var(--font-ui);
   color: var(--accent);
 }
 .hits-heading span {

@@ -10,6 +10,7 @@ import {
   sortHits,
 } from '../src/ui/search-rules.ts';
 import {messageBoxes} from './message-boxes.mjs';
+import {sourceLabel} from '../src/domain/song-sources.ts';
 import {NewerStorage} from '../src/storage/songs.ts';
 
 // #313: rekkefølgen og radene på søkesiden, hvor mye som vises, og feilen når sangene ikke kan leses, uten
@@ -172,6 +173,14 @@ test('#315: a row from the net has the artist under the title and the collection
     {id: 'address 0', title: 'Road 0', details: [''], source: 'TUG'},
     {id: 'address 1', title: 'Road 1', details: ['Singer'], source: 'TUG'},
   ]);
+});
+
+test('#324: the collection has its short name where the user sees it, and the others keep theirs', () => {
+  const source = 'california-bloodlines-archiver',
+    [row] = onlineRows([{title: 'Road', artist: '', source, url: 'address'}], 5).rows;
+  assert.equal(row.source, 'c-b-a');
+  assert.equal(sourceLabel(source), 'c-b-a');
+  assert.equal(sourceLabel('TUG'), 'TUG');
 });
 
 /** Søkesiden og biblioteket slik feilen ser dem. `cause`: hvorfor siste lesing mislyktes. */

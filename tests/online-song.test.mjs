@@ -283,7 +283,8 @@ test('hostile content in every field stays the same text', () => {
     `[C]${attack}`,
   ].join('\n');
   const song = onlineSong('<img src=x onerror=alert(1)>.cho', bytes(text));
-  assert.equal(song.original, text);
+  // Taggene appen ikke bruker, er ryddet (#324).
+  assert.equal(song.original, text.replace('{artist:', '{comment:').replace(`{x_ukjent: ${attack}}\n`, ''));
   assert.equal(song.title, attack);
   assert.equal(song.key, attack);
   // Verken akkorden eller lenken blir noe annet enn tekst.

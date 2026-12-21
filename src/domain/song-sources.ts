@@ -1,16 +1,22 @@
 /** De godkjente samlingene på GitHub, felles for registeret og appen. Rekkefølgen avgjør hvilken utgave som vinner når samme sang finnes i flere. */
-export const collections: {source: string; repo: string; namedByFile?: boolean}[] = [
+export const collections: {source: string; repo: string; label?: string; namedByFile?: boolean}[] = [
   {source: 'chordprotools', repo: 'scottwdavidson/chordprotools'},
   {source: 'HarmonyHelper', repo: 'emorrison1962/HarmonyHelper'},
   {source: 'TUG', repo: 'TuesdayUkes/TUG'},
   {source: 'chordmaster', repo: 'perivar/chordmaster'},
   {source: 'setlists', repo: 'chordpro-setlists/setlists'},
-  {source: 'california-bloodlines-archiver', repo: 'segiddins/california-bloodlines-archiver'},
+  {
+    source: 'california-bloodlines-archiver',
+    repo: 'segiddins/california-bloodlines-archiver',
+    label: 'c-b-a',
+  },
   // Tittel og artist leses fra filnavnet: «tittel - artist».
   {source: 'sidechannelio', repo: 'sidechannelio/songs', namedByFile: true},
 ];
 const server = 'https://raw.githubusercontent.com/';
 
+/** Navnet på samlingen slik brukeren ser det. */
+export const sourceLabel = (source: string) => collections.find(known => known.source === source)?.label ?? source;
 /** Adressen filene i samlingen `repo` begynner med. */
 export const collectionAddress = (repo: string) => `${server}${repo}/`;
 /** Sangfiler i samlingene. Dokumenter tas ikke med: de ville blitt pakket ut. */

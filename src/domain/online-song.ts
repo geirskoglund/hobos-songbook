@@ -1,5 +1,6 @@
 import type {Song} from '../core/song.ts';
 import {safeFilename} from './import.ts';
+import {withoutRawTags} from './online-cleanup.ts';
 import {createSong} from './song.ts';
 import {songFile, unsafeCharacters} from './song-sources.ts';
 
@@ -48,7 +49,7 @@ export function onlineSong(filename: string, bytes: Uint8Array): Song {
   if (!songFile(filename)) throw new Error('Filen er ikke en sangfil.');
   const text = decode(bytes);
   if (text.split(/\r\n|\n|\r/).some(line => line.length > longestLine)) throw new Error('Filen har for lange linjer.');
-  const song = createSong(filename, new TextEncoder().encode(withoutInvisible(text)), ''),
+  const song = createSong(filename, new TextEncoder().encode(withoutRawTags(withoutInvisible(text))), ''),
     safe = onlineFilename(filename);
   // Tittelen er alt lest av navnet i kilden, og importen leser sangen på nytt med det trygge navnet.
   return safe === filename ? song : createSong(safe, new TextEncoder().encode(song.original), '');
