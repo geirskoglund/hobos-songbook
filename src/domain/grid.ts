@@ -40,7 +40,11 @@ export function gridOptions(value: string, previous?: GridOptions): GridOptions 
   const label = value.match(/\blabel\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
   const legacyLabel = shape ? value.replace(/^([0-9+x]+)\s*/i, '').trim() : value.trim();
   const center =
-    shape?.split('+').length === 3 ? shape.split('+')[1] : shape?.includes('x') ? shape.match(/\d+x\d+/i)?.[0] : shape;
+    shape?.split('+').length === 3
+      ? shape.split('+')[1]
+      : shape?.includes('x')
+        ? shape.match(/(?:^|\D)(\d+x\d+)/i)?.[1]
+        : shape;
   const dimensions = center?.match(/^(\d+)x(\d+)$/i);
   const bounded = (number: string, max: number) =>
     Number(number) >= 1 && Number(number) <= max ? Number(number) : null;

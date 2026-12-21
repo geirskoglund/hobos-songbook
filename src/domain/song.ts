@@ -1,6 +1,6 @@
 import type {Song, SongPersonal} from '../core/song.ts';
 import {songFilename} from './import.ts';
-import {parseChordPro} from './chordpro.ts';
+import {directive, parseChordPro} from './chordpro.ts';
 import {documentFile, readDocument} from './document.ts';
 import {pdfFile, readPdf} from './pdf.ts';
 const acceptedExtensions = '.cho,.chordpro,.chopro,.crd,.pro,.chord,.txt,.docx,.odt,.rtf,.pdf';
@@ -19,14 +19,13 @@ export function decodeSong(bytes: Uint8Array): string {
 /** Endelsene importen tar imot. */
 export const importable = (filename: string) =>
   acceptedExtensions.split(',').some(extension => filename.toLowerCase().endsWith(extension));
-const titleTag = /^\{(?:title|t)(?:(?:\s*:\s*|\s+).*?)?\s*\}$/i;
 /**
  * Teksten med `{title: <filnavn uten endelse>}` først, etter en eventuell BOM, når den ikke har en title-
  * eller t-tagg (#190). Linjeskiftet er filens eget; resten av teksten er uendret.
  */
 export function withTitle(text: string, filename: string) {
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
-  if (lines.some(line => titleTag.test(line.trim()))) return text;
+  if (lines.some(line => ['title', 't'].includes(directive(line)?.name ?? ''))) return text;
   const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '',
     eol = /\r\n|\n|\r/.exec(text)?.[0] ?? '\n';
   return `${bom}{title: ${filename.replace(/\.[^.]+$/, '') || filename}}${eol}${text.slice(bom.length)}`;

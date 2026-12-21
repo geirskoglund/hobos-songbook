@@ -378,7 +378,11 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
         if (resume.search) await search.restore(resume.search);
         // Filene som var åpne, sang og setliste, åpnes igjen gjennom den felles økten (#180).
         restoredId = await files.restore(resume);
-        if (restoredId === null) await restoreUpdateView(resume, () => files.activeId() === null);
+        if (restoredId === null) {
+          await restoreUpdateView(resume, () => files.activeId() === null);
+          // Søket ble gjort klart før siden var vist, og en feil i lesingen er derfor ikke meldt.
+          search.update();
+        }
       }
     } catch (error) {
       messages.begin('library').error(error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.');

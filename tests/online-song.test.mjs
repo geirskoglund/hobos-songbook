@@ -1,7 +1,9 @@
 import {test, beforeEach, afterEach, mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {fetchSongFile} from '../src/adapters/song-files.ts';
+import {logicalLines} from '../src/domain/annotations.ts';
 import {parseChordPro} from '../src/domain/chordpro.ts';
+import {selectSongGrid} from '../src/domain/song-grid.ts';
 import {onlineSong} from '../src/domain/online-song.ts';
 import {importSong} from '../src/domain/song.ts';
 
@@ -209,6 +211,63 @@ test('a file with a line over 10 000 characters is refused before it is read as 
   for (const text of [line(10_001), line(9_000_000), bytes('[C]a'.repeat(2_000_000))])
     assert.throws(() => onlineSong('a.cho', text));
   assert.ok(performance.now() - started < 3000);
+});
+
+test('no line within the limit takes long, whatever it repeats, from the file to what is drawn', () => {
+  const fill = (start, repeated, end) =>
+    (start + repeated.repeat(Math.floor((10_000 - start.length - end.length) / repeated.length)) + end).slice(
+      0,
+      10_000,
+    );
+  const starts = [
+      '',
+      '{c',
+      '{t',
+      '{title:',
+      '{time:1',
+      '{tempo:',
+      '{key:',
+      '{x_dyn:',
+      '{sog ',
+      '{sog shape=x',
+      '{sog label="',
+      '[',
+    ],
+    repeats = [
+      ' ',
+      '\t',
+      '[',
+      '{',
+      '}',
+      ':',
+      '|',
+      '1',
+      '1+',
+      '1 + ',
+      'x',
+      'C',
+      'm',
+      '[C]',
+      '[C',
+      'label=',
+      "label='",
+      'shape=',
+      '|1',
+    ],
+    ends = ['', 'x', '}', 'x}', ']'];
+  for (const start of starts)
+    for (const repeated of repeats)
+      for (const end of ends) {
+        const line = fill(start, repeated, end),
+          begun = performance.now();
+        for (const text of [line, `{sog}\n${line}\n{eog}`]) {
+          const {original, title} = onlineSong('a.cho', bytes(`${text}\nHei`));
+          selectSongGrid(parseChordPro(original, title), {songId: 'a', chorus: {}});
+          logicalLines({original, title});
+        }
+        const taken = performance.now() - begun;
+        assert.ok(taken < 250, `${Math.round(taken)} ms: ${JSON.stringify([start, repeated, end])}`);
+      }
 });
 
 test('hostile content in every field stays the same text', () => {

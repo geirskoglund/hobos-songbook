@@ -141,5 +141,28 @@ test('#315: a register that cannot be read gives an error and no group, and the 
   await field(page).fill('road');
   await expect(hits(page)).toHaveCount(1);
   await expect(page.locator('#search-online')).toHaveCount(0);
+
+  // Appen starter rett på søket, som etter en oppdatering.
+  await page.evaluate(() =>
+    history.replaceState(
+      {
+        'hobos-songbook-test:update-view': {
+          version: 1,
+          page: 'search',
+          search: {query: 'road', shown: 5},
+          songId: null,
+          scrollY: 0,
+          chartReleased: false,
+          menu: {open: false, scrollTop: 0, infoOpen: true},
+          focusId: null,
+        },
+      },
+      '',
+    ),
+  );
+  await page.reload();
+  await expect(hits(page)).toHaveCount(1);
+  await expect(errorMessages(page)).toHaveText(['Kunne ikke lese sangene. Start appen på nytt.']);
+  await expect(page.locator('#search-online')).toHaveCount(0);
   await context.close();
 });

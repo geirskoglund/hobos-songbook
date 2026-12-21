@@ -22,11 +22,10 @@ export const unsafeCharacters = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
 export function approvedAddress(source: string, url: string): boolean {
   const collection = collections.find(known => known.source === source);
   if (!collection || !url.startsWith(collectionAddress(collection.repo))) return false;
-  // En adresse som endres når den tolkes, kan peke et annet sted enn den ser ut til, for eksempel med «..».
-  if (!URL.canParse(url) || new URL(url).href !== url) return false;
   if (/[?#\\]|%2f|%5c/i.test(url)) return false;
   try {
-    return !unsafeCharacters.test(decodeURIComponent(url)) && songFile(url);
+    // En adresse som endres når den tolkes, kan peke et annet sted enn den ser ut til, for eksempel med «..».
+    return new URL(url).href === url && !unsafeCharacters.test(decodeURIComponent(url)) && songFile(url);
   } catch {
     return false;
   }

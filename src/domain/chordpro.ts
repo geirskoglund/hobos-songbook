@@ -44,7 +44,9 @@ export function parseLine(line: string): Segment[] {
   const result: Segment[] = [];
   let text = '',
     chord: string | undefined;
-  for (const token of line.split(/(\[[^\]\r\n]*\])/)) {
+  // Etter siste `]` er det ingen akkorder. Å lete der tar lang tid når linjen har mange `[` (#315).
+  const end = line.lastIndexOf(']') + 1;
+  for (const token of [...line.slice(0, end).split(/(\[[^\]\r\n]*\])/), line.slice(end)]) {
     if (token.startsWith('[') && token.endsWith(']') && isChord(token.slice(1, -1))) {
       if (text || chord) result.push({chord, text});
       text = '';
@@ -54,10 +56,21 @@ export function parseLine(line: string): Segment[] {
   if (text || chord || !result.length) result.push({chord, text});
   return result;
 }
-/** Taggen på linjen, med navn og verdi, om linjen er en tagg. */
+/**
+ * Taggen på linjen, med navn og verdi, om linjen er en tagg. Leses i steg: ett uttrykk for hele taggen kan bruke
+ * minutter på en lang linje med mange mellomrom (#315).
+ */
 export function directive(line: string): {name: string; value: string} | undefined {
-  const found = line.trim().match(/^\{([a-z_]+)(?:(?:\s*:\s*|\s+)(.*?))?\s*\}$/i);
-  return found ? {name: found[1].toLowerCase(), value: found[2] ?? ''} : undefined;
+  const text = line.trim(),
+    start = /^\{([a-z_]+)/i.exec(text);
+  if (!start || !text.endsWith('}')) return;
+  const rest = text.slice(start[0].length, -1),
+    after = rest.trimStart(),
+    colon = after.startsWith(':');
+  // Mellom navnet og verdien står det kolon eller mellomrom.
+  if (after && after === rest && !colon) return;
+  const value = (colon ? after.slice(1) : after).trim();
+  return /[\n\r\u2028\u2029]/.test(value) ? undefined : {name: start[1].toLowerCase(), value};
 }
 export function parseChordPro(original: string, fallbackTitle: string): ParsedSong {
   const song: ParsedSong = {
