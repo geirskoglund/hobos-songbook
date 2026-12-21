@@ -32,7 +32,10 @@ export default defineConfig({
         this.emitFile({
           type: 'asset',
           fileName: workerBuildFile,
-          source: `self.addEventListener('message', event => {if (event.data?.type === 'GET_BUILD_INFO') event.ports[0]?.postMessage(${JSON.stringify(env)});});`,
+          source: `self.addEventListener('message', event => {
+  if (event.data?.type === 'GET_BUILD_INFO') event.ports[0]?.postMessage(${JSON.stringify(env)});
+  if (event.data?.type === 'CLAIM') event.waitUntil(self.clients.claim());
+});`,
         });
       },
       transformIndexHtml(html) {

@@ -71,7 +71,7 @@ async function start({beforeReload = () => {}} = {}) {
     scope: `https://example.test${base}`,
     waiting: null,
     installing: null,
-    active: {state: 'activated'},
+    active: {state: 'activated', postMessage() {}},
     update: async () => {},
   });
   /** En versjon av appen. `answer` er svaret på hvilken versjon den er; `activates` sier om den tas i bruk. */

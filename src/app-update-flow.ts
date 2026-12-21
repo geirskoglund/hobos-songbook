@@ -182,6 +182,9 @@ export function appUpdates({
         const existing = await workers.getRegistration(env.base);
         if (existing && new URL(existing.scope).pathname === env.base) {
           registration = existing;
+          // Åpnes siden utenom workeren, som ved tvungen omlasting, må workeren ta den over (#314). Ellers har den
+          // ingen sider, og nettleseren tar i bruk en ny versjon uten at brukeren har trykket Oppdater.
+          if (!workers.controller) registration.active?.postMessage({type: 'CLAIM'});
           registration.addEventListener('updatefound', () => {
             void inspect();
           });
