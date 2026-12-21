@@ -1,0 +1,193 @@
+import {test, beforeEach, afterEach, mock} from 'node:test';
+import assert from 'node:assert/strict';
+import {hitRows, searchFailure, searchQuery, sortHits} from '../src/ui/search-rules.ts';
+import {messageRules} from '../src/ui/message-rules.ts';
+import {NewerStorage} from '../src/storage/songs.ts';
+
+// #313: rekkefølgen og radene på søkesiden, hvor mye som vises, og feilen når sangene ikke kan leses, uten
+// nettleser. Hvordan siden ser ut og henger sammen med resten av appen, prøves i tests/e2e/search.spec.mjs.
+
+beforeEach(() => mock.timers.enable({apis: ['setTimeout', 'Date'], now: 0}));
+afterEach(() => mock.timers.reset());
+
+const song = (id, title, extra = {}) => ({
+  id,
+  title,
+  songbookId: 'standard',
+  original: '',
+  origin: {kind: 'local', importedAt: '2026-01-01'},
+  ...extra,
+});
+const parts = {
+  book: id => ({standard: 'Standard', band: 'Band'})[id],
+  details: () => ['G', '4/4'],
+  statuses: () => [],
+};
+
+test('hits in the title come first, then hits only in the text, both in alphabetical order', () => {
+  const hits = [
+    {song: song('c', 'Aften'), inText: true},
+    {song: song('b', 'Regn'), inText: false},
+    {song: song('e', 'Ærlig'), inText: false},
+    {song: song('d', 'Ås'), inText: false},
+    {song: song('a', 'Zebra'), inText: true},
+  ];
+  assert.deepEqual(
+    sortHits(hits).map(({song}) => song.title),
+    ['Regn', 'Ærlig', 'Ås', 'Aften', 'Zebra'],
+  );
+});
+
+test('a row has the songbook first, then what the row in Sanger has, and says when the hit is only in the text', () => {
+  const {rows} = hitRows(
+    [
+      {song: song('a', 'Regn', {songbookId: 'band'}), inText: false},
+      {song: song('b', 'Aften'), inText: true},
+      {song: song('c', 'Uten bok', {songbookId: 'borte'}), inText: false},
+    ],
+    5,
+    {...parts, statuses: ({id}) => (id === 'a' ? ['status-importert'] : [])},
+  );
+  assert.deepEqual(rows, [
+    {id: 'a', title: 'Regn', details: ['Band', 'G', '4/4'], statuses: ['status-importert']},
+    {id: 'b', title: 'Aften', details: ['Standard', 'G', '4/4', 'Treff i teksten'], statuses: []},
+    {id: 'c', title: 'Uten bok', details: ['', 'G', '4/4'], statuses: []},
+  ]);
+});
+
+const typed = (query, text) => {
+  query.type(text);
+  return query;
+};
+const many = Array.from({length: 30}, (_, i) => ({song: song(`s${i}`, `Vise ${i}`), inText: false}));
+
+test('only as many rows as the user has asked for are made, with the total and what is left', () => {
+  const query = typed(searchQuery(), 'vise');
+  const shown = () => {
+    const {total, rows, left} = hitRows(many, query.limit, parts);
+    return [total, rows.length, left];
+  };
+  assert.deepEqual(shown(), [30, 5, 25]);
+  query.showUpTo(hitRows(many, query.limit, parts).next);
+  assert.deepEqual(shown(), [30, 25, 5]);
+  query.showUpTo(hitRows(many, query.limit, parts).next);
+  assert.deepEqual(shown(), [30, 30, 0]);
+});
+
+test('a new search starts at five again, but the same words keep what was shown', () => {
+  const query = typed(searchQuery(), 'vise');
+  query.showUpTo(25);
+  assert.equal(typed(query, 'vise ').limit, 25);
+  assert.equal(typed(query, 'VISE').limit, 25);
+  assert.equal(typed(query, 'vis').limit, 5);
+  query.showUpTo(25);
+  // Et tomt felt er også et nytt søk.
+  assert.equal(typed(query, '').limit, 5);
+  assert.deepEqual(query.words, []);
+});
+
+test('one letter is no search yet', () => {
+  assert.deepEqual(typed(searchQuery(), 'f').words, []);
+  assert.deepEqual(typed(searchQuery(), 'fi').words, ['fi']);
+});
+
+test('the search is kept with what was shown, and an empty one is not', () => {
+  const query = searchQuery();
+  assert.equal(query.view(''), undefined);
+  typed(query, 'vise').showUpTo(25);
+  const view = query.view('vise');
+  assert.deepEqual(view, {query: 'vise', shown: 25});
+  const restored = searchQuery();
+  restored.restore(view);
+  assert.deepEqual([restored.words, restored.limit], [['vise'], 25]);
+  assert.equal(typed(restored, 'vise').limit, 25);
+});
+
+/** Søkesiden og biblioteket slik feilen ser dem. `cause`: hvorfor siste lesing mislyktes. */
+function reading() {
+  const boxes = [],
+    updates = [];
+  const messages = messageRules(
+    (close, gone) => {
+      const box = {
+        leaving: false,
+        close,
+        show: (kind, text, button) => {
+          Object.assign(box, {leaving: false, kind, text, button});
+          if (!boxes.includes(box)) boxes.push(box);
+        },
+        setText: text => (box.text = text),
+        leave() {
+          boxes.splice(boxes.indexOf(box), 1);
+          gone();
+        },
+      };
+      return box;
+    },
+    () => Date.now(),
+  );
+  const now = {shown: true, reading: false, cause: undefined};
+  const failure = searchFailure(messages, {
+    shown: () => now.shown,
+    reading: () => now.reading,
+    failed: () => now.cause !== undefined,
+    cause: () => now.cause,
+    updateNow: () => updates.push('nå'),
+  });
+  return {
+    boxes,
+    updates,
+    texts: () => boxes.map(({text}) => text),
+    tell(next) {
+      Object.assign(now, next);
+      failure.tell();
+    },
+  };
+}
+const cannotRead = 'Kunne ikke lese sangene. Start appen på nytt.';
+
+test('songs that cannot be read give one error on Søk, without a button, until they are read', () => {
+  const app = reading();
+  app.tell({});
+  assert.deepEqual(app.texts(), []);
+  app.tell({cause: new Error('Lesefeil')});
+  assert.deepEqual(app.texts(), [cannotRead]);
+  assert.equal(app.boxes[0].kind, 'error');
+  assert.equal(app.boxes[0].button, undefined);
+  app.tell({});
+  assert.deepEqual(app.texts(), [cannotRead]);
+  app.tell({cause: undefined});
+  mock.timers.tick(5000);
+  assert.deepEqual(app.texts(), []);
+});
+
+test('a reading that fails elsewhere gives the error when the user comes to Søk, and not while it is read again', () => {
+  const app = reading();
+  app.tell({shown: false, cause: new Error('Lesefeil')});
+  assert.deepEqual(app.texts(), []);
+  app.tell({shown: true, reading: true});
+  assert.deepEqual(app.texts(), []);
+  app.tell({reading: false});
+  assert.deepEqual(app.texts(), [cannotRead]);
+});
+
+test('a closed error does not come back for the same reading, but does for a new one that fails', () => {
+  const app = reading();
+  app.tell({cause: new Error('Lesefeil')});
+  app.boxes[0].close();
+  assert.deepEqual(app.texts(), []);
+  app.tell({});
+  assert.deepEqual(app.texts(), []);
+  app.tell({cause: new Error('Lesefeil')});
+  assert.deepEqual(app.texts(), [cannotRead]);
+});
+
+test('Oppdater nå asks for the update, and the error stays with the button until the app is updated', () => {
+  const app = reading();
+  app.tell({cause: new NewerStorage()});
+  assert.equal(app.boxes[0].button.label, 'Oppdater nå');
+  app.boxes[0].button.run();
+  assert.deepEqual(app.updates, ['nå']);
+  assert.deepEqual(app.texts(), ['Dette krever den nyeste versjonen av appen']);
+  assert.equal(app.boxes[0].button.label, 'Oppdater nå');
+});

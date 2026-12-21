@@ -104,7 +104,7 @@ for (const channel of ['app', 'test'])
     expect(blocked).toBe('connect-src');
   });
 
-test('#314: arbeidstråden for synk har det samme vernet som siden', async ({page, context}) => {
+test('#314: arbeidstråden for synk har det samme vernet som siden', async ({page, context, keepsPolicy}) => {
   await openInternet(context);
   await page.goto('/hobos-songbook/test/');
   await ready(page);
@@ -126,4 +126,25 @@ test('#314: arbeidstråden for synk har det samme vernet som siden', async ({pag
         ),
     ),
   ).toBe('stanset');
+  // Kontrollen alle testene har, ser også bruddene i arbeidstråden.
+  await expect.poll(() => unknown.filter(address => !keepsPolicy.some(text => text.includes(address)))).toEqual([]);
+});
+
+test('#314: kontrollen av vernet gjelder også en nettleser testen starter selv', async ({
+  playwright,
+  browserName,
+  baseURL,
+  keepsPolicy,
+}, testInfo) => {
+  const context = await playwright[browserName].launchPersistentContext(testInfo.outputPath('profil'), {
+    executablePath: testInfo.project.use.launchOptions.executablePath,
+    args: ['--no-sandbox'],
+    baseURL,
+    headless: true,
+  });
+  const page = context.pages()[0];
+  await page.goto('/hobos-songbook/test/');
+  await page.evaluate(reached, [unknown[0]]);
+  await expect.poll(() => keepsPolicy.some(text => text.includes(unknown[0]))).toBe(true);
+  await context.close();
 });
