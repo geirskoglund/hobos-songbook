@@ -5,6 +5,10 @@ import {approvedAddress} from '../domain/song-sources.ts';
 /** Så lenge venter appen på hele filen. */
 const patience = 10_000;
 
+/** Nettet slik appen bruker det; byttes ut i tester. */
+export type Get = (url: string, options: RequestInit) => Promise<Response>;
+const browserGet: Get = (...request) => fetch(...request);
+
 /**
  * Henter sangfilen fra GitHub (#315), til `left` sier at brukeren har gått videre. Kaster når den ikke kan hentes.
  * Adressen kontrolleres her, rett før hentingen, uansett hvor den kommer fra.
@@ -12,9 +16,22 @@ const patience = 10_000;
 export async function fetchSongFile(
   {source, url}: Pick<RegisterEntry, 'source' | 'url'>,
   left: AbortSignal,
-  get: (url: string, options: RequestInit) => Promise<Response> = (...request) => fetch(...request),
+  get: Get = browserGet,
 ): Promise<Uint8Array> {
   if (!approvedAddress(source, url)) throw new Error('Adressen er ikke godkjent.');
+  return fetchLimited(url, left, get);
+}
+
+/**
+ * Henter `url` fra en fremmed tjeneste, med de samme grensene for tid og størrelse (#315, #317). `refused` gir feilen
+ * når tjeneren ikke svarer med innholdet.
+ */
+export async function fetchLimited(
+  url: string,
+  left: AbortSignal,
+  get: Get = browserGet,
+  {headers, refused}: {headers?: Record<string, string>; refused?: (response: Response) => Error} = {},
+): Promise<Uint8Array> {
   left.throwIfAborted();
   const stopping = new AbortController(),
     stop = () => stopping.abort(),
@@ -23,13 +40,14 @@ export async function fetchSongFile(
   try {
     const response = await get(url, {
       signal: stopping.signal,
+      ...(headers ? {headers} : {}),
       redirect: 'error',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
       // Nettleseren skal heller ikke legge igjen en kopi på enheten.
       cache: 'no-store',
     });
-    if (!response.ok || !response.body) throw new Error(`GitHub svarte ${response.status}.`);
+    if (!response.ok || !response.body) throw refused?.(response) ?? new Error(`Tjeneren svarte ${response.status}.`);
     return await limited(response.body);
   } finally {
     clearTimeout(timer);

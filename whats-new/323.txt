@@ -1,1 +1,4 @@
-Tekniske forbedringer
+Egen søkeside i appen
+Søk på sanger i sangbøkene
+Søk på sanger på klarerte nettressurser
+Forhåndsvisning og import av sanger fra klarerte nettressurser

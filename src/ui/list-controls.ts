@@ -10,9 +10,9 @@ const rowStatuses = {
   'status-slettet': 'Slettet',
   'status-slettet-hos-kilden': 'Slettet hos kilden',
 } as const;
-export type RowStatus = keyof typeof rowStatuses;
+type RowStatus = keyof typeof rowStatuses;
 
-type RowOptions = {
+export type RowOptions = {
   title: string;
   details: string[];
   choose?: () => void;

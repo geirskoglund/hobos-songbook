@@ -50,8 +50,16 @@ export function onlineRows(hits: RegisterEntry[], limit: number) {
   return {total: hits.length, rows, left, next};
 }
 
-/** Gruppene av treff: sangene i appen og sangene på nettet. */
-export type HitGroup = 'own' | 'online';
+/** Gruppene av treff: sangene i appen, sangene på nettet og sangtekstene på nettet (#317). */
+export type HitGroup = 'own' | 'online' | 'lyrics';
+const first = (): Record<HitGroup, number> => ({own: firstHits, online: firstHits, lyrics: firstHits});
+
+/** Teksten ved overskriften og i gruppen for treffene i Mine sangbøker og Sanger på nettet. */
+export const counted = <Row>({total, ...shown}: {total: number; rows: Row[]; left: number; next: number}) => ({
+  ...shown,
+  detail: `(${total})`,
+  notes: total ? [] : ['Ingen treff'],
+});
 
 /** Det det søkes etter, og hvor mange treff brukeren har bedt om å se i hver gruppe. */
 export function searchQuery() {
@@ -59,7 +67,7 @@ export function searchQuery() {
     typed = '',
     /** Sangene importert fra dette søket, den nyeste først (#316). En annen tekst i feltet gir en ny liste. */
     imported: string[] = [],
-    limits: Record<HitGroup, number> = {own: firstHits, online: firstHits};
+    limits = first();
   return {
     get words() {
       return words;
@@ -70,7 +78,7 @@ export function searchQuery() {
       const next = searchWords(text);
       if (text !== typed) imported = [];
       typed = text;
-      if (next.join(' ') !== words.join(' ')) limits = {own: firstHits, online: firstHits};
+      if (next.join(' ') !== words.join(' ')) limits = first();
       words = next;
     },
     /** Sangene som står øverst i Mine sangbøker. */
@@ -96,7 +104,8 @@ export function searchQuery() {
       words = searchWords(query);
       typed = query;
       imported = [...songs];
-      limits = {own: shown, online: shownOnline};
+      // Treffene fra LRCLIB er ikke med etter en oppdatering.
+      limits = {...first(), own: shown, online: shownOnline};
     },
   };
 }

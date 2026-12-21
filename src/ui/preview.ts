@@ -9,13 +9,35 @@ import type {Messages} from './messages.ts';
 import type {UpdateView} from './update-view.ts';
 import {fetchSongFile} from '../adapters/song-files.ts';
 import {parseChordPro} from '../domain/chordpro.ts';
+import {lyricsSong, type LyricsHit} from '../domain/lyrics.ts';
 import {onlineSong} from '../domain/online-song.ts';
 import {tempoText} from '../domain/song-details.ts';
 import {addressFilename, sourceLabel} from '../domain/song-sources.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
 import type {RegisterEntry} from '../domain/song-register.ts';
 
-/** Forhåndsvisningen av en sang fra nettet (#315). Sangen vises som i appen, men lagres ikke og kan ikke endres. */
+/** En sang på nettet som kan forhåndsvises: hvem som synger den, hvor den kommer fra, og hvordan den hentes. */
+export interface PreviewEntry {
+  artist: string;
+  /** Kilden, slik brukeren ser den. */
+  label: string;
+  /** Kaster når sangen ikke kan vises, uansett årsak. `left` stanser hentingen. */
+  load: (left: AbortSignal) => Promise<Song>;
+}
+/** En sang i registeret (#315), hentet fra GitHub. */
+export const registerPreview = (entry: RegisterEntry): PreviewEntry => ({
+  artist: entry.artist,
+  label: sourceLabel(entry.source),
+  load: async left => onlineSong(addressFilename(entry.url), await fetchSongFile(entry, left)),
+});
+/** En sangtekst fra LRCLIB (#317). Den kom med søket, så den hentes ikke. */
+export const lyricsPreview = (hit: LyricsHit): PreviewEntry => ({
+  artist: hit.artist,
+  label: 'LRCLIB',
+  load: async () => lyricsSong(hit),
+});
+
+/** Forhåndsvisningen av en sang fra nettet (#315, #317). Sangen vises som i appen, men lagres ikke og kan ikke endres. */
 export function previewPage(
   messages: Messages,
   /** Importer: `here` sier om brukeren fortsatt er i denne forhåndsvisningen (#316). */
@@ -55,7 +77,7 @@ export function previewPage(
     bar.hidden = true;
     heading.hidden = false;
   }
-  function draw({artist, source}: RegisterEntry, song: Song) {
+  function draw({artist, label}: PreviewEntry, song: Song) {
     const parsed = parseChordPro(song.original, song.title),
       personal: SongPersonal = {songId: song.id, chorus: {}};
     const {title, body, disposeChart} = renderSongView(article, {
@@ -75,7 +97,7 @@ export function previewPage(
       disposeProfile();
       disposeChart();
     };
-    origin.textContent = [artist, sourceLabel(source)].filter(Boolean).join(' · ');
+    origin.textContent = [artist, label].filter(Boolean).join(' · ');
     shown = song;
     bar.hidden = false;
     // Brukeren kan være i Innstillinger når sangen kommer.
@@ -83,8 +105,7 @@ export function previewPage(
     heading.hidden = true;
   }
   const loader = previewLoader(messages, {
-    load: async (entry: RegisterEntry, left) =>
-      onlineSong(addressFilename(entry.url), await fetchSongFile(entry, left)),
+    load: (entry: PreviewEntry, left) => entry.load(left),
     draw,
   });
   return {
@@ -97,7 +118,7 @@ export function previewPage(
         button.focus({preventScroll: true});
     },
     /** Åpner sangen fra et treff; `search` er søket Tilbake går til. */
-    open(entry: RegisterEntry, search: UpdateView) {
+    open(entry: PreviewEntry, search: UpdateView) {
       if (currentPage() !== 'search') return;
       from = search;
       clear();

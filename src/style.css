@@ -1862,10 +1862,25 @@ main > section {
   flex-wrap: wrap;
   gap: 12px;
 }
+#search-form {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
 #search-field {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 18px;
   padding: 12px 14px;
   background: var(--panel);
+}
+#search-form button {
+  flex: none;
+  justify-content: center;
+}
+/* Den andre setningen står på egen linje (#317). */
+#search-hint {
+  white-space: pre-line;
 }
 #search .song-list {
   padding-bottom: 0;

@@ -53,6 +53,10 @@ function reportFromWorker() {
 async function watchPolicy(context) {
   if (watched.has(context)) return;
   watched.add(context);
+  // Testene spør aldri den ekte LRCLIB (#317). Uten noe annet svar finnes det ingen sangtekster; en test kan svare selv.
+  await context.route('https://lrclib.net/**', route =>
+    route.fulfill({contentType: 'application/json', headers: {'Access-Control-Allow-Origin': '*'}, body: '[]'}),
+  );
   await context.addInitScript(reportFromWorker);
   context.on('console', message => {
     if (/Content Security Policy/i.test(message.text())) breaches.push(message.text());

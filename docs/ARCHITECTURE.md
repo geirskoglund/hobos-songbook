@@ -86,6 +86,7 @@ Dropbox-tilkoblingen, med access- og refresh-token, og ventetiden Dropbox sist b
 ## Offline og oppdatering
 
 - Workbox genererer én `sw.js` per kanal med alt appskallet i precache, også fonter og ikoner. Ingen runtime-cache av Dropbox eller eksterne tjenester. Bred `cleanupOutdatedCaches` er av.
+- Søket hos LRCLIB (`src/adapters/lyrics.ts`) går bare på nettet, uten cache, og svaret holdes bare i minnet.
 - Registeret over sangfiler ([SONG_REGISTER](SONG_REGISTER.md)) følger med i precache som en egen fil. Det leses først når søket trenger det (`src/domain/song-register.ts`), aldri ved oppstart, og legges aldri på Dropbox.
 - Appen lover offline først når workeren er ferdig installert. Manglende workerstøtte gir ingen falsk klarstatus.
 - `src/app-updates.ts` ser etter oppdatering ved oppstart, fokus, nettilbakekomst og hvert minutt mens appen er synlig. `updateViaCache: none`.

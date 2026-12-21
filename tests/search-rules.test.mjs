@@ -1,6 +1,7 @@
 import {test, beforeEach, afterEach, mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  counted,
   hitRows,
   onlineRows,
   pageShown,
@@ -328,4 +329,33 @@ test('#315: the register is read once, and one that cannot be read is tried agai
   assert.equal(register.texts()[0].entry.title, 'Road');
   await register.read();
   assert.deepEqual([asked, told], [2, 2]);
+});
+
+test('#317: the groups Mine sangbøker and Sanger på nettet have the count by the heading, and Ingen treff without hits', () => {
+  assert.deepEqual(counted({total: 0, rows: [], left: 0, next: 25}), {
+    rows: [],
+    left: 0,
+    next: 25,
+    detail: '(0)',
+    notes: ['Ingen treff'],
+  });
+  assert.deepEqual(counted({total: 8, rows: ['a'], left: 3, next: 25}), {
+    rows: ['a'],
+    left: 3,
+    next: 25,
+    detail: '(8)',
+    notes: [],
+  });
+});
+
+test('#317: a new search starts the sangtekster on 5 too, and an update does not keep them', () => {
+  const query = searchQuery();
+  query.type('road');
+  query.showUpTo('lyrics', 25);
+  assert.equal(query.limit('lyrics'), 25);
+  query.type('roads');
+  assert.equal(query.limit('lyrics'), 5);
+  query.showUpTo('lyrics', 25);
+  query.restore({query: 'roads', shown: 25, shownOnline: 25});
+  assert.equal(query.limit('lyrics'), 5);
 });

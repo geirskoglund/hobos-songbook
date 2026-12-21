@@ -1,0 +1,92 @@
+import {LyricsWait} from '../domain/lyrics.ts';
+import {shownHits} from '../domain/song-search.ts';
+
+// Reglene for treffene fra LRCLIB på søkesiden (#317), uten side og nettleser. Siden er search.ts.
+
+export type LyricsState<Hit> =
+  {status: 'searching'} | {status: 'failed'} | {status: 'done'; hits: Hit[]; more: boolean};
+
+/**
+ * Søket hos LRCLIB. Det sendes bare når brukeren trykker Søk eller Enter, og bare én gang for samme søk, unntatt etter
+ * en feil. `changed` kalles når det som skal vises, er endret.
+ */
+export function lyricsSearch<Hit>(
+  ask: (query: string, left: AbortSignal) => Promise<{hits: Hit[]; more: boolean}>,
+  changed: () => void,
+) {
+  let words = '',
+    state: LyricsState<Hit> | undefined,
+    stop = () => {},
+    /** Tiden LRCLIB har bedt appen vente til. */
+    waitUntil = 0;
+  function clear() {
+    stop();
+    stop = () => {};
+    words = '';
+    state = undefined;
+  }
+  return {
+    state: () => state,
+    /** Ordene i feltet. Andre ord enn i søket fjerner treffene, så de aldri hører til et annet søk. */
+    type(now: readonly string[]) {
+      if (state && now.join(' ') !== words) clear();
+    },
+    /** Brukeren trykker Søk eller Enter. `text` er det som står i feltet. */
+    ask(now: readonly string[], text: string) {
+      if (!now.length || (now.join(' ') === words && state?.status !== 'failed')) return;
+      clear();
+      words = now.join(' ');
+      if (Date.now() < waitUntil) {
+        state = {status: 'failed'};
+        changed();
+        return;
+      }
+      const left = new AbortController();
+      stop = () => left.abort();
+      state = {status: 'searching'};
+      changed();
+      ask(text.trim(), left.signal).then(
+        found => {
+          if (left.signal.aborted) return;
+          state = {status: 'done', ...found};
+          changed();
+        },
+        (error: unknown) => {
+          if (left.signal.aborted) return;
+          if (error instanceof LyricsWait) waitUntil = Date.now() + error.seconds * 1000;
+          state = {status: 'failed'};
+          changed();
+        },
+      );
+    },
+  };
+}
+
+/**
+ * Gruppen Sangtekster på nettet: teksten ved overskriften, radene, Vis flere og tekstene i gruppen. Ingen gruppe før
+ * brukeren har søkt.
+ */
+export function lyricsView(
+  state: LyricsState<{title: string; artist: string; album: string}> | undefined,
+  limit: number,
+) {
+  if (!state) return;
+  const hits = state.status === 'done' ? state.hits : [],
+    {count, left, next} = shownHits(hits.length, limit),
+    rows = hits.slice(0, count).map(({title, artist, album}, index) => ({
+      id: `lyrics-${index}`,
+      title,
+      details: [artist, album].filter(Boolean),
+      source: 'LRCLIB',
+    }));
+  const detail = state.status === 'searching' ? 'Søker…' : state.status === 'failed' ? '' : `(${hits.length})`,
+    notes =
+      state.status === 'failed'
+        ? ['Fikk ikke svar.']
+        : state.status === 'done' && !hits.length
+          ? ['Ingen treff. Her må du skrive hele ord.']
+          : state.status === 'done' && state.more && !left
+            ? ['Det kan finnes flere. Skriv mer av tittelen for å finne dem.']
+            : [];
+  return {detail, rows, left, next, notes};
+}
