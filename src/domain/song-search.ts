@@ -17,7 +17,7 @@ const plain = (text: string) =>
     .trim();
 const spelled = (text: string) => text.replaceAll('æ', 'ae');
 /** Teksten slik den sammenlignes. */
-export const fold = (text: string) => spelled(plain(text));
+const fold = (text: string) => spelled(plain(text));
 
 /**
  * Ordene det søkes etter; ingen før brukeren har skrevet minst to tegn. Et ord på én bokstav har mellomrom foran, for
