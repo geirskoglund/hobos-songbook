@@ -378,11 +378,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
         if (resume.search) await search.restore(resume.search);
         // Filene som var åpne, sang og setliste, åpnes igjen gjennom den felles økten (#180).
         restoredId = await files.restore(resume);
-        if (restoredId === null) {
-          await restoreUpdateView(resume, () => files.activeId() === null);
-          // Søket ble gjort klart før siden var vist, og en feil i lesingen er derfor ikke meldt.
-          search.update();
-        }
+        if (restoredId === null) await restoreUpdateView(resume, () => files.activeId() === null);
       }
     } catch (error) {
       messages.begin('library').error(error instanceof Error ? error.message : 'Kunne ikke åpne sanglageret.');
@@ -401,7 +397,6 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       if (view.page === 'publication' && !cloud.account()) view.page = 'library';
       if (view.page === 'search') await search.refresh();
       await restoreUpdateView(view, () => true);
-      if (view.page === 'search') search.update();
       songPage.editButton.hidden = besideFiles(view.page) || !songPage.activeId();
       focusUpdateView(view);
       if (view.page === 'publication') void publication.open();
@@ -426,7 +421,6 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       await search.refresh();
       preview.close();
       await returnToList('search', view);
-      search.update();
     });
   }
   /** Går ut av den åpne sangen dit den ble åpnet fra: Tilbake, og Slett for en sang slettet i en annen fane (#303). */
@@ -445,7 +439,6 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       await library.refresh();
       if (view?.page === 'search') await search.refresh();
       await returnToList(view?.page === 'search' ? 'search' : 'library', view);
-      search.update();
     });
   }
   // Lytteren har ingen som venter; en feil i back() havner i konsollen som før.

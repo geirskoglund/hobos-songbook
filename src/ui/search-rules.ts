@@ -2,7 +2,7 @@ import {searchError} from './library-rules.ts';
 import type {Messages} from './message-rules.ts';
 import type {UpdateView} from './update-view.ts';
 import {compareSongs} from '../domain/song.ts';
-import {firstHits, searchWords, shownHits} from '../domain/song-search.ts';
+import {firstHits, registerTexts, searchWords, shownHits, type RegisterText} from '../domain/song-search.ts';
 import type {Song} from '../core/song.ts';
 import type {RegisterEntry} from '../domain/song-register.ts';
 
@@ -71,6 +71,40 @@ export function searchQuery() {
       words = searchWords(query);
       limits = {own: shown, online: shownOnline};
     },
+  };
+}
+
+/**
+ * Kalles ved hver endring av layouten, og kjører `run` én gang hver gang siden kommer på skjermen, uansett veien dit.
+ * Det skjer når resten av sideskiftet er gjort.
+ */
+export function pageShown(shown: () => boolean, run: () => void) {
+  let was = false;
+  return () => {
+    const now = shown();
+    if (now && !was) queueMicrotask(run);
+    was = now;
+  };
+}
+
+/** Registeret over sanger på nettet (#315). Det leses én gang; et som ikke kunne leses, prøves igjen neste gang. */
+export function registerReader(load: () => Promise<RegisterEntry[]>, finished: () => void) {
+  let texts: RegisterText[] | undefined, failure: unknown, reading: Promise<void> | undefined;
+  async function read() {
+    failure = undefined;
+    try {
+      texts = registerTexts(await load());
+    } catch (error) {
+      failure = error;
+      reading = undefined;
+    }
+    finished();
+  }
+  return {
+    /** Ferdig når registeret er lest eller ikke kunne leses. */
+    read: () => (reading ??= read()),
+    texts: () => texts,
+    failure: () => failure,
   };
 }
 

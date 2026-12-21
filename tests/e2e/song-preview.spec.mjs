@@ -134,35 +134,43 @@ test('#315: a register that cannot be read gives an error and no group, and the 
 }) => {
   const context = await browser.newContext({serviceWorkers: 'block'}),
     page = await context.newPage();
-  await context.route(/\/register-[^/]+\.js$/, route => route.abort());
+  const registerFile = /\/register-[^/]+\.js$/,
+    cannotRead = 'Kunne ikke lese sangene. Start appen på nytt.';
+  await context.route(registerFile, route => route.abort());
   await seed(page, [song('a', 'Road song')]);
   await goSearch(page);
-  await expect(errorMessages(page)).toHaveText(['Kunne ikke lese sangene. Start appen på nytt.']);
+  await expect(errorMessages(page)).toHaveText([cannotRead]);
   await field(page).fill('road');
   await expect(hits(page)).toHaveCount(1);
   await expect(page.locator('#search-online')).toHaveCount(0);
 
-  // Appen starter rett på søket, som etter en oppdatering.
-  await page.evaluate(() =>
-    history.replaceState(
-      {
-        'hobos-songbook-test:update-view': {
-          version: 1,
-          page: 'search',
-          search: {query: 'road', shown: 5},
-          songId: null,
-          scrollY: 0,
-          chartReleased: false,
-          menu: {open: false, scrollTop: 0, infoOpen: true},
-          focusId: null,
-        },
-      },
-      '',
-    ),
-  );
-  await page.reload();
+  // Appen starter rett på søket, som etter en oppdatering, også med tomt felt og med Innstillinger over.
+  const start = async view => {
+    await page.evaluate(view => history.replaceState({'hobos-songbook-test:update-view': view}, ''), view);
+    await page.reload();
+  };
+  const searching = {
+    version: 1,
+    page: 'search',
+    songId: null,
+    scrollY: 0,
+    chartReleased: false,
+    menu: {open: false, scrollTop: 0, infoOpen: true},
+    focusId: null,
+  };
+  await start({...searching, search: {query: 'road', shown: 5}});
   await expect(hits(page)).toHaveCount(1);
-  await expect(errorMessages(page)).toHaveText(['Kunne ikke lese sangene. Start appen på nytt.']);
+  await expect(errorMessages(page)).toHaveText([cannotRead]);
   await expect(page.locator('#search-online')).toHaveCount(0);
+  await start(searching);
+  await expect(errorMessages(page)).toHaveText([cannotRead]);
+  await start({...searching, page: 'settings', settingsReturn: searching});
+  await expect(page.locator('#settings')).toBeVisible();
+  await expect(errorMessages(page)).toHaveCount(0);
+  // Nå kan registeret leses.
+  await context.unroute(registerFile);
+  await closeSettings(page);
+  await field(page).fill('road');
+  await expect(onlineHits(page)).toHaveCount(5);
   await context.close();
 });

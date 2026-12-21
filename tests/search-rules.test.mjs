@@ -1,6 +1,14 @@
 import {test, beforeEach, afterEach, mock} from 'node:test';
 import assert from 'node:assert/strict';
-import {hitRows, onlineRows, searchFailure, searchQuery, sortHits} from '../src/ui/search-rules.ts';
+import {
+  hitRows,
+  onlineRows,
+  pageShown,
+  registerReader,
+  searchFailure,
+  searchQuery,
+  sortHits,
+} from '../src/ui/search-rules.ts';
 import {messageBoxes} from './message-boxes.mjs';
 import {NewerStorage} from '../src/storage/songs.ts';
 
@@ -216,4 +224,51 @@ test('#315: a register that cannot be read gives the same error, only one when t
   app.tell({cause: undefined, register: undefined});
   mock.timers.tick(5000);
   assert.deepEqual(app.texts(), []);
+});
+
+test('#315: something is done each time the page comes on screen, after the rest of the change, not while it stays there', async () => {
+  let page = 'library';
+  const done = [];
+  const layout = pageShown(
+    () => page === 'search',
+    () => done.push(page),
+  );
+  const go = async next => {
+    page = next;
+    layout();
+    const at = done.length;
+    await Promise.resolve();
+    return done.length - at;
+  };
+  assert.equal(await go('library'), 0);
+  // Fra menyen, en sang, forhåndsvisningen, Innstillinger, eller rett etter oppstart.
+  for (const from of ['library', 'reader', 'preview', 'settings']) {
+    await go(from);
+    assert.equal(await go('search'), 1, from);
+    assert.equal(await go('search'), 0, from);
+  }
+  assert.equal(await go('settings'), 0);
+});
+
+test('#315: the register is read once, and one that cannot be read is tried again the next time', async () => {
+  const answers = [new Error('Lesefeil'), [{title: 'Road', artist: '', source: 'TUG', url: 'address'}]];
+  let asked = 0,
+    told = 0;
+  const register = registerReader(
+    async () => {
+      const answer = answers[asked++];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+    () => told++,
+  );
+  assert.deepEqual([asked, register.texts(), register.failure()], [0, undefined, undefined]);
+  await Promise.all([register.read(), register.read()]);
+  assert.deepEqual([asked, told, register.texts()], [1, 1, undefined]);
+  assert.equal(register.failure().message, 'Lesefeil');
+  await register.read();
+  assert.deepEqual([asked, told, register.failure()], [2, 2, undefined]);
+  assert.equal(register.texts()[0].entry.title, 'Road');
+  await register.read();
+  assert.deepEqual([asked, told], [2, 2]);
 });

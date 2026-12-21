@@ -2,19 +2,22 @@ import {actionButton, textInput} from './controls.ts';
 import {byId, element} from './dom.ts';
 import {currentPage, readingTop} from './layout.ts';
 import {listRow, type RowStatus} from './list-controls.ts';
-import {hitRows, onlineRows, searchFailure, searchQuery, sortHits, type Hit, type HitGroup} from './search-rules.ts';
+import {
+  hitRows,
+  onlineRows,
+  pageShown,
+  registerReader,
+  searchFailure,
+  searchQuery,
+  sortHits,
+  type Hit,
+  type HitGroup,
+} from './search-rules.ts';
 import {shortTurns, shownFrame} from './turns.ts';
 import {listReturn, type UpdateView} from './update-view.ts';
 import {rowStatuses} from '../domain/song-details.ts';
 import {loadSongRegister, type RegisterEntry} from '../domain/song-register.ts';
-import {
-  registerHits,
-  registerTexts,
-  songMatch,
-  songText,
-  type RegisterText,
-  type SongText,
-} from '../domain/song-search.ts';
+import {registerHits, songMatch, songText, type SongText} from '../domain/song-search.ts';
 import type {Song} from '../core/song.ts';
 import type {Messages} from './messages.ts';
 import type {SongLibrary} from './song-library.ts';
@@ -61,25 +64,11 @@ export function searchPage(
     return text;
   }
 
-  /** Registeret, når det er lest. Det leses først når brukeren kommer til søket. */
-  let register: RegisterText[] | undefined, registerFailure: unknown, registerRead: Promise<void> | undefined;
-  /** Ferdig når registeret er lest eller ikke kunne leses. Et som ikke kunne leses, prøves igjen neste gang. */
-  const readRegister = () =>
-    (registerRead ??= loadSongRegister()
-      .then(
-        entries => {
-          register = registerTexts(entries);
-          registerFailure = undefined;
-        },
-        error => {
-          registerFailure = error;
-          registerRead = undefined;
-        },
-      )
-      .then(() => {
-        failure.tell();
-        changed();
-      }));
+  /** Registeret leses først når brukeren kommer til søket. */
+  const register = registerReader(loadSongRegister, () => {
+    failure.tell();
+    changed();
+  });
 
   const query = searchQuery();
   let hits: Hit[] = [],
@@ -124,7 +113,8 @@ export function searchPage(
     }
     if (!query.words.length) return;
     hits = sortHits(found);
-    onlineHits = register && registerHits(query.words, register);
+    const online = register.texts();
+    onlineHits = online && registerHits(query.words, online);
     draw();
   }
 
@@ -206,13 +196,28 @@ export function searchPage(
     reading: library.reading,
     failed: () => Boolean(library.readError()),
     cause: library.readCause,
-    register: () => registerFailure,
+    register: register.failure,
     updateNow: options.updateNow,
   });
   /** Sangene eller merkene på dem er endret; vises søket ikke, søkes det når brukeren kommer dit. */
   function changed() {
     if (currentPage() === 'search') search();
   }
+  function update() {
+    failure.tell();
+    changed();
+  }
+  // Alle veier til søket ender i showPage, som melder ny layout.
+  document.addEventListener(
+    'app-layout',
+    pageShown(
+      () => currentPage() === 'search',
+      () => {
+        void register.read();
+        update();
+      },
+    ),
+  );
   field.addEventListener('input', search);
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -223,16 +228,14 @@ export function searchPage(
   return {
     refresh,
     changed,
-    /** Biblioteket er lest eller kunne ikke leses, eller brukeren er kommet tilbake til søket. */
-    update() {
-      failure.tell();
-      changed();
-    },
+    /** Biblioteket er lest eller kunne ikke leses. */
+    update,
     /** Søk er valgt i menyen: feltet er tomt og klart til å skrive i. */
     start() {
       field.value = '';
       search();
-      void readRegister();
+      // Vises siden allerede, prøves et register som ikke kunne leses, igjen her.
+      void register.read();
       field.focus({preventScroll: true});
     },
     /** Søket slik det beholdes når appen lastes på nytt. */
@@ -240,7 +243,7 @@ export function searchPage(
     async restore(view: NonNullable<UpdateView['search']>) {
       field.value = view.query;
       query.restore(view);
-      await readRegister();
+      await register.read();
       await refresh();
     },
   };
