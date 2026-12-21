@@ -200,6 +200,13 @@ for (const width of [320, 768, 1440]) {
       await shot(page, `innstillinger-skyver-fokus-${width}`);
     });
 
+    test('Hva er nytt', async ({page}) => {
+      await openSettings(page);
+      await page.locator('#open-whats-new').click();
+      await expect(page.locator('#whats-new')).toBeVisible();
+      await shot(page, `hva-er-nytt-hvile-${width}`);
+    });
+
     test('Sangvisning: N01, D07 and D08', async ({page}) => {
       await page.locator('[data-song-id="a"]').click();
       await expect(page.locator('#song-title')).toBeVisible();

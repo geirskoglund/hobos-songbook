@@ -3,6 +3,7 @@ export const pages = [
   'library',
   'reader',
   'settings',
+  'whats-new',
   'setlists',
   'setlist',
   'setlist-entry',
@@ -16,6 +17,7 @@ const pageNames: Record<Page, string> = {
   library: 'Sanger',
   reader: '',
   settings: 'Innstillinger',
+  'whats-new': 'Hva er nytt',
   setlists: 'Setlister',
   setlist: 'Setliste',
   'setlist-entry': '',
@@ -72,7 +74,7 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
         ? 'Tilbake til Setlister'
         : page === 'setlist-entry' || (page === 'reader' && playingSetlist)
           ? 'Tilbake til setlisten'
-          : page === 'settings'
+          : page === 'settings' || page === 'whats-new'
             ? 'Tilbake'
             : '← Mine sanger',
     );
@@ -91,6 +93,7 @@ export function showPage(page: Page, canGoBack = page === 'reader' || page === '
 }
 export function mainDestination(page: Page) {
   if (page === 'setlist' || page === 'setlist-entry' || (page === 'reader' && playingSetlist)) return 'setlists';
+  if (page === 'whats-new') return 'settings';
   return page === 'reader' ? 'library' : page;
 }
 export function overlayWidth(kind: 'grid' | 'value' | 'note') {

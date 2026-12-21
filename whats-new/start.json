@@ -1,0 +1,31 @@
+{
+  "2026-12-20": ["Feltet nederst på Publisering følger bredden på sanglisten i store vinduer"],
+  "2026-12-19": ["Tempopillen pulserer på hvert taktslag"],
+  "2026-12-18": [
+    "Dynamikk vises som en bølgeform med farge etter nivå",
+    "Meldinger vises i en egen boks nederst på skjermen",
+    "Et ikon viser når du er uten nett"
+  ],
+  "2026-12-17": [
+    "Synkroniseringen prøver på nytt når nettet kommer tilbake",
+    "Raske trykk på pluss og minus zoomer ikke lenger siden",
+    "Tekniske forbedringer"
+  ],
+  "2026-12-16": ["Tekniske forbedringer"],
+  "2026-12-15": ["Tekniske forbedringer"],
+  "2026-12-14": [
+    "Synkroniseringen fortsetter av seg selv når den må vente på Dropbox",
+    "En annen enhet fullfører synkroniseringen uten å spørre deg",
+    "Toppfeltet viser ikke lenger «Produksjon»",
+    "Tekniske forbedringer"
+  ],
+  "2026-12-12": [
+    "Skjermen holdes våken mens appen er åpen",
+    "Slett, flytt og kopier sanger fra sanglisten",
+    "Last ned en sang, en sangbok eller alle sangene",
+    "Importerte og publiserte sanger og setlister er merket i listene",
+    "Hør tempoet, og start og stopp det fra tempopillen",
+    "Nytt ikon for appen",
+    "Tekniske forbedringer"
+  ]
+}

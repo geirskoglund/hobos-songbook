@@ -37,7 +37,7 @@ test('update on first visit activates and reloads without requiring an earlier p
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
   await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('.message')).toHaveCount(0);
+  await expect(updateMessage(page)).toHaveCount(0);
   await closeSettings(page);
   await page.reload();
   await expect(page.locator('#library')).toBeVisible();
@@ -280,7 +280,7 @@ test('fresh page already on latest build does not announce its older controller 
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
   await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('.message')).toHaveCount(0);
+  await expect(updateMessage(page)).toHaveCount(0);
   await session.send('Network.setBypassServiceWorker', {bypass: false});
   await page.evaluate(async () => {
     await new Promise(resolve => {
@@ -291,7 +291,7 @@ test('fresh page already on latest build does not announce its older controller 
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
   await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('.message')).toHaveCount(0);
+  await expect(updateMessage(page)).toHaveCount(0);
   await expect(page.locator('.build')).toContainText('ccccccc');
 });
 

@@ -1,5 +1,5 @@
 import type {syncController} from '../sync/controller.ts';
-import type {OpenView, UpdateView} from './update-view.ts';
+import {viewsBehind, type OpenView, type UpdateView} from './update-view.ts';
 
 /**
  * Siden som viser en filtype, sett fra den felles økten. Bare skjermbildet selv (#180 e) ligger hos
@@ -82,18 +82,17 @@ export function openFiles(cloud: Pick<ReturnType<typeof syncController>, 'begin'
         if (opened === true) continue;
         const behind = named.filter(other => other.page !== page && other.page.file(view)).at(-1);
         if (opened === 'unopened' && isTop && behind) {
-          for (const shown of [view, view.settingsReturn])
-            if (shown) {
-              // Siden til filen bak gjør selv om visningen av filen som ikke kunne åpnes.
-              const before = shown.page;
-              page.forget(shown);
-              shown.page = before;
-            }
+          for (const shown of viewsBehind(view)) {
+            // Siden til filen bak gjør selv om visningen av filen som ikke kunne åpnes.
+            const before = shown.page;
+            page.forget(shown);
+            shown.page = before;
+          }
           if ((await behind.page.reopen(behind.id, view, true)) === true) return behind.id;
         }
-        // Visningen Tilbake fra Innstillinger går til, beholder heller ikke filen.
+        // Visningene Tilbake går til fra Innstillinger og Hva er nytt, beholder heller ikke filen.
         for (const other of isTop ? named : [{page, id}])
-          for (const shown of [view, view.settingsReturn]) if (shown) other.page.forget(shown);
+          for (const shown of viewsBehind(view)) other.page.forget(shown);
         if (isTop) return null;
       }
       return top.id;

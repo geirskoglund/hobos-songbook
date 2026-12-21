@@ -68,6 +68,7 @@ localStorage-nøkler, alle med prefikset `<namespace>:`:
 | Nøkkel | Innhold |
 | --- | --- |
 | `display` | Skriftstørrelse, skjema- og dynamikkvisning, tema |
+| `app-versions` | SHA og PR for versjonene enheten har hatt (de siste 100), så «Appen er oppdatert.» ikke gjentas for en versjon brukeren ikke har bedt om |
 | `songbook-filter` | Valgt sangbok; tom streng betyr Alle |
 | `sync-diagnostics-v1` | Inntil 20 lokale synkrapporter |
 
@@ -80,6 +81,7 @@ Dropbox-tilkoblingen, med access- og refresh-token, og ventetiden Dropbox sist b
 - `src/app-updates.ts` ser etter oppdatering ved oppstart, fokus, nettilbakekomst og hvert minutt mens appen er synlig. `updateViaCache: none`.
 - Varsel om ny versjon krever at den ventende workeren melder en annen SHA eller PR enn den som kjører (`src/worker-build.ts`). `waiting` eller `controllerchange` alene er ikke nok.
 - Aktivering krever eksplisitt trykk (`SKIP_WAITING`). Omlasting venter på lagringskøen og stopper ved ulagret arbeid eller lagringsfeil.
+- Loggen «Hva er nytt» legges inn i appen ved bygging (`scripts/whats-new.mjs`), med datoer fra merge-historikken til `master`. Bygget krever derfor hele git-historikken og stopper uten den.
 - `src/ui/update-view.ts` lagrer et engangsøyeblikksbilde av visningen i `history.state`, slik at brukeren kommer tilbake til samme side, sang og lesested. Originaltekst kopieres ikke dit.
 
 ## Privat Dropbox-synk
