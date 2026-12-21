@@ -58,7 +58,7 @@ export function searchPage(
   form.append(field, submit);
   hint.id = 'search-hint';
   hint.textContent =
-    'Mine sangbøker og Sanger på nettet søkes mens du skriver.\nSangtekster på nettet søkes først når du trykker Søk eller Enter.';
+    '«Mine sangbøker» og «Sanger på nettet» søkes mens du skriver.\n«Sangtekster på nettet» søkes først når du trykker Søk eller Enter.';
   hint.setAttribute('role', 'status');
   results.id = 'search-results';
   byId('search').append(form, hint, results);

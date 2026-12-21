@@ -31,7 +31,7 @@ test('#317: Søk asks LRCLIB once, the hits open in the preview, and other words
   });
   await goSearch(page);
   await expect(page.locator('#search-hint')).toHaveText(
-    'Mine sangbøker og Sanger på nettet søkes mens du skriver.\nSangtekster på nettet søkes først når du trykker Søk eller Enter.',
+    '«Mine sangbøker» og «Sanger på nettet» søkes mens du skriver.\n«Sangtekster på nettet» søkes først når du trykker Søk eller Enter.',
   );
   await field(page).fill('road');
   await expect(page.locator('#search-own h2')).toHaveText('Mine sangbøker (0)');
