@@ -155,5 +155,15 @@ export function messageRules(
       open: () => Boolean(topic.shown && !topic.shown.box.leaving),
     };
   }
-  return {begin};
+  /** Fjerner meldingen i saken `name` med en gang, som med krysset, uten å begynne et nytt forsøk. */
+  function closeCase(name: string) {
+    const topic = topics.get(name);
+    if (topic) close(topic);
+  }
+  /** Saken `name` har en melding på skjermen som brukeren ikke har lukket. */
+  const openCase = (name: string) => {
+    const shown = topics.get(name)?.shown;
+    return Boolean(shown && !shown.box.leaving);
+  };
+  return {begin, close: closeCase, open: openCase};
 }

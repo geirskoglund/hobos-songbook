@@ -41,7 +41,7 @@ Meldinger om info og feil vises i meldingsboksen (M01 i [DESIGN](DESIGN.md#målr
 - **[B]** Informasjon og feil står også når brukeren bytter side.
 - **[B]** Feil og veiledning under redigering av sang forsvinner av seg selv når brukeren velger et verktøy, gjør en endring som går bra, eller går ut av redigeringen.
 - **[B]** Meldingen om ny versjon kommer etter lukking først tilbake når det finnes en enda nyere versjon, eller når appen startes på nytt og versjonen fortsatt ikke er tatt i bruk.
-- **[B]** Meldingen «Appen er oppdatert.» vises alltid når brukeren har trykket Oppdater og fått versjonen. Ellers vises den én gang per ny versjon på hver enhet, men ikke første gang noen bruker appen og ikke når appen går tilbake til en versjon enheten har hatt. Den står til brukeren lukker den eller åpner «Hva er nytt».
+- **[B]** Meldingen «Appen er oppdatert.» vises alltid når brukeren har trykket Oppdater og fått versjonen. Ellers vises den én gang per ny versjon på hver enhet, men ikke første gang noen bruker appen og ikke når appen går tilbake til en versjon enheten har hatt. Den står til brukeren lukker den eller åpner «Hva er nytt», eller til «En ny versjon av appen er tilgjengelig.» vises, så de to aldri står samtidig.
 - **[B]** Flere meldinger kan stå samtidig, uten grense. Hver av dem kan leses for seg, og de med kryss kan lukkes for seg.
 - **[B]** En melding som kommer mens en dialog er åpen, ligger under dialogen og følger de samme reglene. Feil som gjelder selve dialogen, vises i dialogen.
 - **[B]** En melding har høyst én knapp i tillegg til krysset. Valg mellom to versjoner tas i en dialog.

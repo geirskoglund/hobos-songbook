@@ -1,6 +1,7 @@
 import {workerBuild} from './worker-build.ts';
 import type {AppEnvironment} from './environment.ts';
 import type {Messages} from './ui/messages.ts';
+import {updateCase, updatedCase} from './ui/app-update-messages.ts';
 
 /** Det oppdateringen trenger fra nettleseren og siden. Gis inn, så reglene kan prøves uten nettleser. */
 export interface UpdateParts {
@@ -68,7 +69,7 @@ export function appUpdates({
    */
   let quiet = false;
   const updateButton = {label: 'Oppdater', run: () => void applyUpdate(true)};
-  const beginMessage = () => (message = messages.begin('update'));
+  const beginMessage = () => (message = messages.begin(updateCase));
   function failed(text: string) {
     applying = false;
     button.disabled = false;
@@ -149,7 +150,11 @@ export function appUpdates({
     const version = `${info.sha} ${info.pr}`;
     if (version !== told && !quiet) {
       told = version;
-      if (!choosing) beginMessage().info('En ny versjon av appen er tilgjengelig.', updateButton);
+      if (!choosing) {
+        // Den nyeste meldingen gjelder: «Appen er oppdatert.» forsvinner (#325).
+        messages.close(updatedCase);
+        beginMessage().info('En ny versjon av appen er tilgjengelig.', updateButton);
+      }
     }
     button.textContent = 'Oppdater appen';
     if (quiet) void takeUpdate();
