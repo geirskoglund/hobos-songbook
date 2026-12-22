@@ -76,6 +76,7 @@ test('#317: Søk asks LRCLIB once, the hits open in the preview, and other words
   await expect(group(page).locator('.hits-none')).toHaveText(pressSearch);
   answer = () => ({status: 500, body: ''});
   await field(page).press('Enter');
+  await expect.poll(() => asked.length).toBe(2);
   release();
   await expect(group(page).locator('.hits-none')).toHaveText('Fikk ikke svar.');
   await expect(group(page).locator('h2')).toHaveText('Sangtekster på nettet');
