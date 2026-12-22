@@ -482,3 +482,76 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/*
+ * L07: the alphabet strip along the right edge of the song list in Sanger (#318). It stands where the rows
+ * end, 12px into the page margin; the list and Legg til sang give way so H04 and H01 are not under it.
+ * --strip-right is used only by fixed elements, where % resolves against the viewport.
+ */
+#library {
+  --strip-right: calc(var(--frame-offset) + var(--content-gutter) - 12px + var(--safe-right));
+}
+#library[data-strip] .song-list {
+  margin-right: calc(20px + var(--safe-right));
+}
+#library[data-strip] .floating-action {
+  right: calc(var(--strip-right) + 44px);
+}
+.alphabet-strip {
+  position: fixed;
+  z-index: var(--layer-chart);
+  top: calc(var(--header-height) + 6px);
+  right: var(--strip-right);
+  bottom: calc(6px + var(--safe-bottom));
+  width: 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-radius: 16px;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: pointer;
+}
+.alphabet-strip.dragging {
+  background: color-mix(in srgb, var(--raised) 70%, transparent);
+}
+.alphabet-strip > span {
+  flex: 0 1 26px;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text);
+  font: 600 13px/1 var(--font-ui);
+}
+.alphabet-strip > .dimmed {
+  color: var(--muted);
+}
+.alphabet-strip > .current {
+  color: var(--accent);
+  font-size: 16px;
+}
+/* The letter beside the finger while the strip is touched. */
+.alphabet-bubble {
+  position: fixed;
+  z-index: var(--layer-tools);
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--raised);
+  box-shadow: 0 6px 18px var(--shade-9);
+  font: 600 34px/1 var(--font-ui);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+/* On touch screens the page scrollbar in Sanger is hidden, so the finger takes the strip instead. */
+@media (pointer: coarse) {
+  :root[data-page='library'] {
+    scrollbar-width: none;
+  }
+  :root[data-page='library']::-webkit-scrollbar {
+    display: none;
+  }
+}

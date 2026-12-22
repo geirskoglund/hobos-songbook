@@ -62,12 +62,15 @@ for (const width of [390, 1024, 1440, 1920])
       expect(menu['#main-menu'].right).toBeCloseTo(frame.right, 0);
       await page.getByRole('button', {name: destination, exact: true}).click();
       await closeMenu(page);
-      // H01 stands 24 px inside the frame's right edge on the list pages.
+      // H01 stands 24 px inside the frame's right edge on the list pages; in Sanger with songs it stands 12 px
+      // before the alphabet strip, so it is not under it (#318).
       const listPage = ['Sanger', 'Setlister', 'Sangbøker'].includes(destination);
       if (listPage) await expect(page.locator('.floating-action').filter({visible: true})).toBeVisible();
-      const shell = await extents(page, ['.topbar', '.floating-action']);
+      const shell = await extents(page, ['.topbar', '.floating-action', '.alphabet-strip']);
       expectSpan(shell['.topbar'], frame);
-      if (listPage) expect(frame.right - shell['.floating-action'].right).toBeCloseTo(24, 0);
+      if (destination === 'Sanger')
+        expect(shell['.alphabet-strip'].left - shell['.floating-action'].right).toBeCloseTo(12, 0);
+      else if (listPage) expect(frame.right - shell['.floating-action'].right).toBeCloseTo(24, 0);
     }
 
     await openMenu(page);

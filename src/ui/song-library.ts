@@ -1,4 +1,5 @@
 import {byId} from './dom.ts';
+import {alphabetStrip} from './alphabet-strip.ts';
 import {listReturn, type UpdateView} from './update-view.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
 import {rowStatuses, songDetails} from '../domain/song-details.ts';
@@ -98,6 +99,7 @@ export function startSongLibrary(
   add.setAttribute('aria-haspopup', 'menu');
   add.setAttribute('aria-expanded', 'false');
   byId('library').append(add);
+  const strip = alphabetStrip(byId('library'), id => document.getElementById(`song-row-${id}`)?.closest('li') ?? null);
 
   function selectFilter(id: string | null, book?: Songbook) {
     selectedBook = id;
@@ -174,6 +176,7 @@ export function startSongLibrary(
     if (readError) {
       drawing++;
       list.replaceChildren();
+      strip.update([]);
       status.textContent = readError;
       status.classList.add('empty-library');
       return;
@@ -203,6 +206,7 @@ export function startSongLibrary(
         ? `Ingen sanger i ${bookName}. Velg en annen sangbok, eller bruk Legg til sang for å opprette eller importere en sang.`
         : 'Ingen sanger ennå. Bruk Legg til sang for å opprette eller importere din første sang.';
     status.classList.toggle('empty-library', !visible.length);
+    strip.update(visible);
     filled = fill(visible, ++drawing);
   }
   async function fill(visible: readonly Song[], turn: number) {
