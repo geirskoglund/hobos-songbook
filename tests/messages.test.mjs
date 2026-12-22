@@ -227,3 +227,17 @@ test('a status left by the old attempt stands its two seconds while the new one 
   tick(1);
   assert.deepEqual(texts(), []);
 });
+
+test('a message can be closed and looked for by its case, without a new attempt', () => {
+  start();
+  assert.equal(messages.open('sak'), false);
+  messages.close('sak');
+  const attempt = say('info', 'sak');
+  assert.equal(messages.open('sak'), true);
+  messages.close('sak');
+  assert.deepEqual(texts(), []);
+  assert.equal(messages.open('sak'), false);
+  // Forsøket er det samme, så det kan vise en ny melding.
+  attempt.info('Igjen.');
+  assert.deepEqual(texts(), ['Igjen.']);
+});

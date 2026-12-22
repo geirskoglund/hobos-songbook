@@ -1,6 +1,7 @@
 import {test, beforeEach, afterEach, mock} from 'node:test';
 import assert from 'node:assert/strict';
 import {appUpdates} from '../src/app-update-flow.ts';
+import {showUpdated} from '../src/ui/app-update-messages.ts';
 import {messageRules} from '../src/ui/message-rules.ts';
 
 // #294: meldingen om en ny versjon av appen og Oppdater, med falske service workers, falske meldingsbokser og en
@@ -121,6 +122,7 @@ async function start({beforeReload = () => {}, active = env.sha, state = 'activa
   await updates.check();
   await run();
   return {
+    messages,
     shown,
     seen,
     follows: () => workers.controller === registration.active,
@@ -452,4 +454,34 @@ test('a worker of another version that is being taken into use as the page opens
   assert.deepEqual(app.texts(), ['En ny versjon av appen er tilgjengelig.']);
   await app.press();
   assert.equal(app.reloads.length, 1);
+});
+
+// #325: «Appen er oppdatert.» og meldingen om en ny versjon står aldri samtidig.
+test('a new version removes «Appen er oppdatert.»', async () => {
+  const app = await start();
+  const notice = showUpdated(app.messages, {label: 'Hva er nytt', run: () => {}});
+  assert.deepEqual(app.texts(), ['Appen er oppdatert.']);
+  assert.equal(app.shown[0].button.label, 'Hva er nytt');
+  await app.checkAgain();
+  assert.deepEqual(app.texts(), ['Appen er oppdatert.']);
+  await app.publish('c'.repeat(40));
+  assert.deepEqual(app.texts(), ['En ny versjon av appen er tilgjengelig.']);
+  // Å åpne «Hva er nytt» senere lukker ikke meldingen om den nye versjonen.
+  notice.close();
+  assert.deepEqual(app.texts(), ['En ny versjon av appen er tilgjengelig.']);
+});
+
+test('«Appen er oppdatert.» is not shown while a new version is announced', async () => {
+  const app = await start();
+  await app.publish('c'.repeat(40));
+  showUpdated(app.messages, {label: 'Hva er nytt', run: () => {}});
+  assert.deepEqual(app.texts(), ['En ny versjon av appen er tilgjengelig.']);
+});
+
+test('«Appen er oppdatert.» is shown when no newer version is announced, also after that message was closed', async () => {
+  const app = await start();
+  await app.publish('c'.repeat(40));
+  app.shown[0].close();
+  showUpdated(app.messages, {label: 'Hva er nytt', run: () => {}});
+  assert.deepEqual(app.texts(), ['Appen er oppdatert.']);
 });

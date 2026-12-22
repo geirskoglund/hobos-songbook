@@ -33,6 +33,7 @@ import {searchPage} from './search.ts';
 import {setlistEntryPage} from './setlist-entry.ts';
 import {setlistSwipe, slideSetlist} from './setlist-swipe.ts';
 import type {SetlistItem} from '../domain/setlist.ts';
+import {showUpdated} from './app-update-messages.ts';
 
 /**
  * Starter appen: setter sammen sidene og synkroniseringen, eier navigasjonen mellom sidene
@@ -339,8 +340,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
   }
   byId('open-whats-new').addEventListener('click', openWhatsNew);
   function tellUpdated() {
-    updateNotice = messages.begin('updated');
-    updateNotice.info('Appen er oppdatert.', {label: 'Hva er nytt', run: openWhatsNew});
+    updateNotice = showUpdated(messages, {label: 'Hva er nytt', run: openWhatsNew});
   }
   /**
    * #299, #300: laster appen på nytt fra en feil som gjelder en sang eller setliste, uten å spørre om
