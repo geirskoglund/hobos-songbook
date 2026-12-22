@@ -142,7 +142,7 @@ export function searchPage(
         query.limit('own'),
         {
           book: id => books.get(id),
-          details: library.details,
+          details: library.searchDetails,
           statuses: song => rowStatuses(song, options.published(song.id)),
         },
         query.imported,

@@ -359,16 +359,21 @@ test('L01 is one row with optional menu and status icons, measured as the song l
           text = row.querySelector('.row-text');
         return {
           right: row.parentElement.getBoundingClientRect().right,
+          top: box.top,
+          rowRight: box.right,
           menuLeft: menu?.left,
           menuRight: menu?.right,
           menuHeight: menu?.height,
           rowHeight: box.height - 1,
           groupRight: group?.getBoundingClientRect().right,
-          groupLeft: group?.getBoundingClientRect().left,
           label: group?.getAttribute('aria-label'),
           rowLabel: row.firstElementChild.getAttribute('aria-label'),
           icons: icons.map(icon => ({x: icon.x, y: icon.y, w: icon.width})),
-          titleRight: title.right,
+          titleTop: title.top,
+          textRight: text.getBoundingClientRect().right,
+          // A tap on the first icon goes to what is under it.
+          under:
+            icons[0] && document.elementFromPoint(icons[0].x + 7, icons[0].y + 7)?.closest('button, li')?.className,
           textOverflow: text.scrollWidth > text.clientWidth,
         };
       }),
@@ -378,10 +383,15 @@ test('L01 is one row with optional menu and status icons, measured as the song l
     expect(menuOnly.menuRight).toBeCloseTo(menuOnly.right, 0);
     expect(menuOnly.menuHeight).toBeCloseTo(menuOnly.rowHeight, 0);
     expect(menuOnly.menuHeight).toBeGreaterThanOrEqual(44);
-    // Status icons stand in the menu's place without one, and directly before it with one.
-    expect(statusOnly.groupRight).toBeCloseTo(statusOnly.right, 0);
-    expect(inert.groupRight).toBeCloseTo(inert.right, 0);
-    expect(both.groupRight).toBeCloseTo(both.menuLeft, 0);
+    // #332: status icons stand in the top right corner, with or without a menu, and take no room from the text.
+    for (const row of [statusOnly, both, long, inert]) {
+      expect(row.groupRight).toBeCloseTo(row.rowRight - 16, 0);
+      expect(row.icons[0].y).toBeCloseTo(row.top + 6, 0);
+      expect(row.icons[0].y + 14).toBeLessThanOrEqual(row.titleTop + 0.5);
+      expect(row.textRight).toBeCloseTo(row.menuLeft ?? row.right, 0);
+    }
+    expect(both.under).toBe('row-menu');
+    expect(statusOnly.under).toBe('row-choice');
     expect(long.label).toBe('Privat, Publisert, Importert, Slettet, Slettet hos kilden');
     for (const [row, count] of [
       [statusOnly, 2],
@@ -390,16 +400,16 @@ test('L01 is one row with optional menu and status icons, measured as the song l
     ]) {
       expect(row.icons).toHaveLength(count);
       for (const [i, icon] of row.icons.entries()) {
-        expect(icon.w).toBe(24);
+        expect(icon.w).toBe(14);
         expect(icon.y).toBeCloseTo(row.icons[0].y, 0);
-        if (i) expect(icon.x).toBeGreaterThan(row.icons[i - 1].x + 24);
+        // The next one stands to the left, 5 px away.
+        if (i) expect(icon.x).toBeCloseTo(row.icons[i - 1].x - 19, 0);
       }
-      expect(row.titleRight).toBeLessThanOrEqual(row.groupLeft);
     }
     expect(both.label).toBe('Privat, Publisert');
     expect(both.rowLabel).toBe('Med begge, D, Privat, Publisert');
     expect(inert.rowLabel).toBeNull();
-    // Long text wraps inside the row, before the icons and the menu.
+    // Long text wraps inside the row, before the menu.
     expect(long.textOverflow).toBe(false);
     expect(long.rowHeight).toBeGreaterThan(plain.height);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

@@ -20,7 +20,7 @@ export function songHead({id, original, title}: SongText): SongHead {
   return head;
 }
 
-/** Tempo slik det vises på sangraden og i pillen. */
+/** Tempo slik det vises på raden i Søk og i pillen. */
 export function tempoText(tempo: number): string {
   return `${tempo} BPM`;
 }
@@ -39,6 +39,14 @@ export function shownTempo(
   return typeof own === 'number' && Number.isInteger(own) && own > 0 && own <= maxTempo ? own : song;
 }
 
+/** Tempoet sangen spilles av i fra raden, det samme som i sangvisningen; 0 uten tempo (#332). */
+export function songTempo(
+  song: Pick<Song, 'id' | 'original' | 'title' | 'origin'>,
+  personal: Pick<SongPersonal, 'tempo'> | undefined,
+): number {
+  return shownTempo(songHead(song).tempo, personal, importedSong(song)) ?? 0;
+}
+
 /** Eget tempo kan bare settes i en importert sang uten tempo (#223). */
 export function personalTempoAllowed(song: number | null, imported: boolean): boolean {
   return imported && !song;
@@ -46,11 +54,11 @@ export function personalTempoAllowed(song: number | null, imported: boolean): bo
 
 /**
  * Sangradens undertekst, i samme rekkefølge som pillene: faktisk toneart, personlig capo med
- * grepstoneart, alternativ stemming, takt og tempo. Capo 0, standard stemming og manglende tempo vises ikke.
+ * grepstoneart, alternativ stemming og takt. Capo 0 og standard stemming vises ikke.
  */
 export function songDetails(
   song: Pick<Song, 'id' | 'original' | 'title' | 'origin'>,
-  personal: Pick<SongPersonal, 'capo' | 'tuning' | 'tempo'> | undefined,
+  personal: Pick<SongPersonal, 'capo' | 'tuning'> | undefined,
 ): string[] {
   const parsed = songHead(song);
   const details = parsed.key ? [parsed.key] : [];
@@ -60,9 +68,16 @@ export function songDetails(
   }
   if (personal?.tuning) details.push(`Stemming: ${personal.tuning}`);
   details.push(parsed.time);
-  const tempo = shownTempo(parsed.tempo, personal, importedSong(song));
-  if (tempo) details.push(tempoText(tempo));
   return details;
+}
+
+/** Underteksten på raden i Søk: som i Sanger, med tempoet sist når det er satt. */
+export function searchDetails(
+  song: Pick<Song, 'id' | 'original' | 'title' | 'origin'>,
+  personal: Pick<SongPersonal, 'capo' | 'tuning' | 'tempo'> | undefined,
+): string[] {
+  const tempo = songTempo(song, personal);
+  return [...songDetails(song, personal), ...(tempo ? [tempoText(tempo)] : [])];
 }
 
 /**

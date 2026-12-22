@@ -58,14 +58,20 @@ async function seed(page) {
 const withTempo = ['Am', 'Capo 2: Gm', 'Stemming: Drop D', '3/4', '120 BPM'];
 /** #326: i Sanger med Alle valgt står sangboknavnet først. */
 const inSanger = details => ['Standard', ...details];
+/** #332: radene i Sanger og i setlister viser tempoet i avspilleren, ikke i underteksten. */
+const rowTempo = row => row.locator('.row-tempo');
 
-test('#213: tempo is shown last on song rows, setlist rows and pills; a song without tempo shows nothing', async ({
+test('#213, #332: song rows and setlist rows show the tempo in the player, and the pills show it last; a song without tempo shows nothing', async ({
   page,
 }) => {
   await seed(page);
   const library = page.locator('#song-list .list-row');
-  await expect(library.filter({hasText: 'Rask'}).locator('.row-metadata span')).toHaveText(inSanger(withTempo));
+  await expect(library.filter({hasText: 'Rask'}).locator('.row-metadata span')).toHaveText(
+    inSanger(withTempo.slice(0, -1)),
+  );
+  await expect(rowTempo(library.filter({hasText: 'Rask'}))).toHaveText('120');
   await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(inSanger(['G', '4/4']));
+  await expect(rowTempo(library.filter({hasText: 'Rolig'}))).toHaveCount(0);
 
   // A setlist row shows the same as the row in Sanger.
   await openMenu(page);
@@ -82,8 +88,15 @@ test('#213: tempo is shown last on song rows, setlist rows and pills; a song wit
   await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
   await expect(dialog).toHaveCount(0);
   const rows = page.locator('#setlist-items .list-row');
-  await expect(rows.nth(0).locator('.row-metadata span')).toHaveText(withTempo);
+  await expect(rows.nth(0).locator('.row-metadata span')).toHaveText(withTempo.slice(0, -1));
   await expect(rows.nth(1).locator('.row-metadata span')).toHaveText(['G', '4/4']);
+  // Rediger has the row menu; Visning has the player with its middle in the same place.
+  await expect(rowTempo(rows)).toHaveCount(0);
+  const middle = box => box.x + box.width / 2,
+    menu = await rows.nth(0).locator('.row-menu').boundingBox();
+  await page.getByRole('button', {name: 'Visning', exact: true}).click();
+  await expect(rowTempo(rows)).toHaveText(['120']);
+  expect(middle(await rowTempo(rows).boundingBox())).toBeCloseTo(middle(menu), 0);
 
   // The pills in the song view follow the same order, in Visning and Rediger.
   await page.goto(url);
@@ -157,9 +170,7 @@ test('#214: Tempo in Filinnhold: tap a tempo, adjust with plus, see it on the so
   const pills = page.locator('.song-metadata > *');
   await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', '121 BPM']);
   await page.locator('#back').click();
-  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(
-    inSanger(['G', '4/4', '121 BPM']),
-  );
+  await expect(rowTempo(library.filter({hasText: 'Rolig'}))).toHaveText('121');
 
   // A long press on the value removes the tempo at once.
   await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
@@ -175,6 +186,7 @@ test('#214: Tempo in Filinnhold: tap a tempo, adjust with plus, see it on the so
   await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', 'Uten tempo']);
   await page.locator('#back').click();
   await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(inSanger(['G', '4/4']));
+  await expect(rowTempo(library.filter({hasText: 'Rolig'}))).toHaveCount(0);
 });
 
 test('#214 7: leaving the song or Rediger during a measurement saves it like closing the control, without asking', async ({
@@ -366,7 +378,8 @@ test('#223 4: a personal tempo on an imported song without tempo is shown on the
   await expect(pills).toHaveText(['D', '4/4', '100 BPM']);
   await expect(pills.last()).toHaveClass(/(^| )song-key( |$)/);
   await page.locator('#back').click();
-  await expect(row).toHaveText(inSanger(['D', '4/4', '100 BPM']));
+  await expect(row).toHaveText(inSanger(['D', '4/4']));
+  await expect(rowTempo(library.filter({hasText: 'Delt'}))).toHaveText('100');
 
   // «Uten tempo» removes the personal tempo, and the song has no tempo again.
   await library.filter({hasText: 'Delt'}).locator('.row-choice').click();
@@ -383,6 +396,7 @@ test('#223 4: a personal tempo on an imported song without tempo is shown on the
   await expect(pills).toHaveText(['D', 'Uten capo', 'Standard stemming', '4/4', 'Uten tempo']);
   await page.locator('#back').click();
   await expect(row).toHaveText(inSanger(['D', '4/4']));
+  await expect(rowTempo(library.filter({hasText: 'Delt'}))).toHaveCount(0);
   expect(await file()).toBe(imported.original);
 });
 
@@ -408,11 +422,9 @@ test('#223 2, 3: Tempo in Egentilpasning is disabled in own songs and in importe
   const library = page.locator('#song-list .list-row'),
     pills = page.locator('.song-metadata > *'),
     personalTempo = page.locator('#edit-panel-personal').getByRole('button', {name: 'Tempo', exact: true});
-  await expect(library.filter({hasText: 'Delt'}).locator('.row-metadata span')).toHaveText(
-    inSanger(['D', '4/4', '120 BPM']),
-  );
-  await expect(library.filter({hasText: 'Rask'}).locator('.row-metadata span')).toHaveText(inSanger(withTempo));
-  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(inSanger(['G', '4/4']));
+  await expect(rowTempo(library.filter({hasText: 'Delt'}))).toHaveText('120');
+  await expect(rowTempo(library.filter({hasText: 'Rask'}))).toHaveText('120');
+  await expect(rowTempo(library.filter({hasText: 'Rolig'}))).toHaveCount(0);
 
   for (const [title, shown] of [
     ['Delt', ['D', '4/4', '120 BPM']],
@@ -439,8 +451,8 @@ test('#223 2, 3: Tempo in Egentilpasning is disabled in own songs and in importe
 test('#216, #224: the tempo pill plays the tempo and toggles to stop; only a button with a tempo', async ({page}) => {
   await seed(page);
   const library = page.locator('#song-list .list-row');
-  const play = page.getByRole('button', {name: /^Spill av tempo, \d+ BPM$/}),
-    stop = page.getByRole('button', {name: /^Stopp tempo, \d+ BPM$/});
+  const play = page.locator('#reader').getByRole('button', {name: /^Spill av tempo, \d+ BPM$/}),
+    stop = page.locator('#reader').getByRole('button', {name: /^Stopp tempo, \d+ BPM$/});
 
   // Without tempo there is no button, in Visning or Rediger.
   await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
@@ -524,6 +536,27 @@ test('#216, #224: the tempo pill plays the tempo and toggles to stop; only a but
   await expect(page.locator('[data-element-selected]')).toHaveCount(1);
 });
 
+test('#332: play on a row in Sanger starts the tempo without opening the song, and play on another row stops the first', async ({
+  page,
+}) => {
+  songs.push(song('sein', 'Sein', '{title: Sein}\n{key: C}\n{tempo: 60}\n[C]Ord\n'));
+  try {
+    await seed(page);
+  } finally {
+    songs.pop();
+  }
+  const player = title => rowTempo(page.locator('#song-list .list-row').filter({hasText: title}));
+  await player('Rask').click();
+  await expect(player('Rask')).toHaveAccessibleName('Stopp tempo, 120 BPM');
+  await expect(page.locator('#library')).toBeVisible();
+  await expect(page.locator('#reader')).toBeHidden();
+  await player('Sein').click();
+  await expect(player('Sein')).toHaveAccessibleName('Stopp tempo, 60 BPM');
+  await expect(player('Rask')).toHaveAccessibleName('Spill av tempo, 120 BPM');
+  await player('Sein').click();
+  await expect(player('Sein')).toHaveAccessibleName('Spill av tempo, 60 BPM');
+});
+
 test('#307: the tempo text pulses while the tempo plays, also with reduced motion, and is at rest after stop', async ({
   page,
 }) => {
@@ -565,8 +598,8 @@ test('#216 5: playback stops when the song is left, Innstillinger opens or the a
 }) => {
   await seed(page);
   const library = page.locator('#song-list .list-row');
-  const play = page.getByRole('button', {name: /^Spill av tempo, \d+ BPM$/}),
-    stop = page.getByRole('button', {name: /^Stopp tempo, \d+ BPM$/});
+  const play = page.locator('#reader').getByRole('button', {name: /^Spill av tempo, \d+ BPM$/}),
+    stop = page.locator('#reader').getByRole('button', {name: /^Stopp tempo, \d+ BPM$/});
   await library.filter({hasText: 'Rask'}).locator('.row-choice').click();
 
   // Innstillinger.
@@ -599,14 +632,16 @@ test('#216 6: changing the tempo during playback stops it', async ({page}) => {
   await seed(page);
   await page.locator('#song-list .list-row').filter({hasText: 'Rask'}).locator('.row-choice').click();
   await editSong(page);
-  await page.getByRole('button', {name: 'Spill av tempo, 120 BPM', exact: true}).click();
-  await expect(page.getByRole('button', {name: 'Stopp tempo, 120 BPM', exact: true})).toBeVisible();
+  await page.locator('#reader').getByRole('button', {name: 'Spill av tempo, 120 BPM', exact: true}).click();
+  await expect(page.locator('#reader').getByRole('button', {name: 'Stopp tempo, 120 BPM', exact: true})).toBeVisible();
   await tool(page, 'Tempo');
   const dialog = page.getByRole('dialog', {name: 'Tempo', exact: true});
   await dialog.getByRole('button', {name: 'Øk tempo', exact: true}).click();
   await page.keyboard.press('Escape');
   await expect(page.locator('.song-metadata > :last-child')).toHaveText('121 BPM');
-  await expect(page.getByRole('button', {name: 'Spill av tempo, 121 BPM', exact: true})).toBeVisible();
+  await expect(
+    page.locator('#reader').getByRole('button', {name: 'Spill av tempo, 121 BPM', exact: true}),
+  ).toBeVisible();
 });
 
 test('#216 14: fast taps on Trykk takten do not let the phone zoom', async ({page}) => {
@@ -650,8 +685,8 @@ async function recordAudio(page) {
 test('#227 1: after the app has been in the background, play uses a sound connection that runs', async ({page}) => {
   await recordAudio(page);
   await seed(page);
-  const play = page.getByRole('button', {name: 'Spill av tempo, 120 BPM', exact: true}),
-    stop = page.getByRole('button', {name: 'Stopp tempo, 120 BPM', exact: true});
+  const play = page.locator('#reader').getByRole('button', {name: 'Spill av tempo, 120 BPM', exact: true}),
+    stop = page.locator('#reader').getByRole('button', {name: 'Stopp tempo, 120 BPM', exact: true});
   await page.locator('#song-list .list-row').filter({hasText: 'Rask'}).locator('.row-choice').click();
   await play.click();
   await expect(stop).toBeVisible();
@@ -674,8 +709,8 @@ test('#227 1: after the app has been in the background, play uses a sound connec
 test('#227 2: play returns after the 16 clicks also when the sound connection stands still', async ({page}) => {
   await recordAudio(page);
   await seed(page);
-  const play = page.getByRole('button', {name: 'Spill av tempo, 120 BPM', exact: true}),
-    stop = page.getByRole('button', {name: 'Stopp tempo, 120 BPM', exact: true});
+  const play = page.locator('#reader').getByRole('button', {name: 'Spill av tempo, 120 BPM', exact: true}),
+    stop = page.locator('#reader').getByRole('button', {name: 'Stopp tempo, 120 BPM', exact: true});
   await page.locator('#song-list .list-row').filter({hasText: 'Rask'}).locator('.row-choice').click();
   await play.click();
   await stop.click();

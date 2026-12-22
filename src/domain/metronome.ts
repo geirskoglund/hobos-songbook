@@ -59,7 +59,9 @@ export function createMetronome(options: {
   }
   return {
     playing: () => Boolean(current),
-    /** Spiller av klikk i `bpm` for sangen `owner`. */
+    /** Den som spiller, eller som siste slag toner ut for. */
+    owner: () => (current ?? beats)?.owner,
+    /** Spiller av klikk i `bpm` for `owner`. */
     start(owner: string, bpm: number) {
       stop();
       const gap = 60000 / bpm,
@@ -112,7 +114,7 @@ export function createMetronome(options: {
       }
       return left * left * (3 - 2 * left);
     },
-    /** Sangvisningen viser `owner` med tempoet `bpm`: avspilling av en annen sang eller et annet tempo stopper. */
+    /** Siden viser `owner` med tempoet `bpm`: avspilling av en annen sang eller et annet tempo stopper. */
     shown(owner: string | null, bpm: number) {
       const run = current ?? beats;
       if (run && (run.owner !== owner || run.bpm !== bpm)) stop();

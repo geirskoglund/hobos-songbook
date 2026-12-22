@@ -4,7 +4,7 @@ import {currentPage, setFromSearch, showPage} from './layout.ts';
 import {openRawEditor} from './original-editor.ts';
 import {createSongEditor} from './song-editor.ts';
 import {renderSongView, type SongView} from './song-view.ts';
-import {createTempoPlayer} from './tempo-player.ts';
+import type {TempoPlayer} from './tempo-player.ts';
 import {confirmLeave} from './leave-dialog.ts';
 import {createDraftSaver, retried} from './draft-saver.ts';
 import {songKind} from './song-draft.ts';
@@ -35,6 +35,7 @@ export function startSongPage(
   files: OpenFiles,
   nav: ReturnType<typeof navigation>,
   messages: Messages,
+  tempoPlayer: TempoPlayer,
   /** Laster appen på nytt; `unsaved` er siden som har en endring som ikke kan lagres (#300). */
   restart: (unsaved?: string) => Promise<void>,
   /** #303: brukeren lar sangen være slettet i en annen fane, og går dit sangen ble åpnet fra. */
@@ -61,10 +62,6 @@ export function startSongPage(
     visualPersonal = '',
     chartReleasedState = false;
   const chorusWrites = new Set<Promise<unknown>>();
-  const tempoPlayer = createTempoPlayer();
-  document.addEventListener('app-layout', () => {
-    if (currentPage() !== 'reader') tempoPlayer.stop();
-  });
   let sessionEdited = false,
     creating = false,
     leaving = false,
@@ -284,7 +281,8 @@ export function startSongPage(
    */
   function paintSong(shown: Song, personal: SongPersonal, previous?: SongView) {
     const parsed = parseChordPro(shown.original, shown.title);
-    tempoPlayer.shown(shown.id, shownTempo(parsed.tempo, personal, importedSong(shown)) ?? 0);
+    const tempo = shownTempo(parsed.tempo, personal, importedSong(shown)) ?? 0;
+    tempoPlayer.shown('reader', id => (id === shown.id ? tempo : 0));
     disposeView();
     editor?.unmount();
     if (!previous) editor?.element.remove();
@@ -298,7 +296,7 @@ export function startSongPage(
         personal,
         current: personalState,
         toolbar: editing ? editor.element : undefined,
-        tempoButton: bpm => tempoPlayer.button(shown.id, bpm),
+        tempoButton: bpm => tempoPlayer.pill(shown.id, bpm),
         chartReleased: chartReleasedState,
         chartChanged: released => (chartReleasedState = released),
         saveChorus: (occurrence, expanded) => saveChorus(shown, occurrence, expanded),
@@ -332,7 +330,7 @@ export function startSongPage(
     opening++;
     await Promise.all(chorusWrites);
     sessionEdited = false;
-    tempoPlayer.stop();
+    tempoPlayer.shown('reader', () => 0);
     cancelAnimationFrame(renderFrame);
     cancelAnimationFrame(repaintFrame);
     renderFrame = repaintFrame = 0;

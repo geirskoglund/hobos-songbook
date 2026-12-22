@@ -35,6 +35,8 @@ import {createDraftSaver} from './draft-saver.ts';
 import {setlistDraft, setlistKind, type SetlistDraft} from './setlist-draft.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {Messages} from './messages.ts';
+import type {TempoPlayer} from './tempo-player.ts';
+import {setlistTempo} from './tempo-rules.ts';
 
 /**
  * Setlistens detaljside med Visning og Rediger (#119 F01–F05). Endringer lagres med en gang, og
@@ -47,6 +49,9 @@ export function setlistPage(
     songs: () => readonly Song[];
     /** #119 F08: samme undertekst som sangraden i Sanger. */
     details: (song: Song) => string[];
+    /** Tempoet som spilles av fra sangraden, som i Sanger; 0 uten tempo. */
+    tempo: (song: Song) => number;
+    tempoPlayer: TempoPlayer;
     books: () => readonly Songbook[];
     /** #119 F25: radtrykk i Visning åpner elementet. */
     open: (item: SetlistItem) => void;
@@ -124,12 +129,18 @@ export function setlistPage(
     const contents = rowContents(setlist);
     drawn = shownContent(setlist, contents);
     waiting = false;
+    const tempos = new Map(setlist.items.map((item, index) => [item.id, contents[index].tempo]));
+    options.tempoPlayer.shown('setlist', id => tempos.get(id) ?? 0);
     const count = setlist.items.length;
     list.replaceChildren(
       ...setlist.items.map((item, index) => {
         const content = contents[index];
         if (!editing) {
-          const {row, main} = listRow({...content, choose: () => options.open(item)});
+          const {row, main} = listRow({
+            ...content,
+            choose: () => options.open(item),
+            player: content.tempo ? options.tempoPlayer.row('setlist', item.id, content.tempo) : undefined,
+          });
           row.dataset.itemId = item.id;
           main.id = `setlist-row-${item.id}`;
           if (item.id === marked) {
@@ -195,13 +206,14 @@ export function setlistPage(
   }
   /** F08/F09: sangrader har undertekst; pauser og påminnelser har ikon foran teksten. */
   function rowContent(item: SetlistItem, songs: ReadonlyMap<string, Song>) {
-    if (item.type === 'pause') return {title: noteTitle(item), details: [], note: 'pause'};
-    if (item.type === 'reminder') return {title: noteTitle(item), details: [], note: 'paaminnelse'};
+    if (item.type === 'pause') return {title: noteTitle(item), details: [], note: 'pause', tempo: 0};
+    if (item.type === 'reminder') return {title: noteTitle(item), details: [], note: 'paaminnelse', tempo: 0};
     const song = songs.get(item.songId);
     return {
       title: song?.title ?? item.title,
       // F23: en sang som mangler i biblioteket, viser tittelen og den sist kjente tonearten.
       details: song ? options.details(song) : item.key ? [item.key] : [],
+      tempo: setlistTempo(item, song, editing, options.tempo),
     };
   }
   /** F18/F19: nye pauser og påminnelser legges nederst. */
