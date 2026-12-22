@@ -13,6 +13,7 @@ test('all destinations use one header and a toggled accessible right panel', asy
       ['Synkronisering', 'sync'],
       ['Sangbøker', 'songbooks'],
       ['Filer', 'files'],
+      ['Søk', 'search'],
       ['Innstillinger', 'settings'],
       ['Sanger', 'library'],
     ]) {
@@ -35,7 +36,7 @@ test('all destinations use one header and a toggled accessible right panel', asy
           };
         }),
       );
-      expect(columns).toHaveLength(6);
+      expect(columns).toHaveLength(7);
       for (const column of columns) {
         expect(column.icon).toBeCloseTo(24, 0);
         expect(column.label).toBeCloseTo(68, 0);

@@ -13,7 +13,7 @@ Statisk HTML, CSS og TypeScript bygget med Vite. Ingen backend, skydatabase, Dro
 | `src/core/` | Typer, feil og små felles konstanter og fabrikker: sangdata, lokal journal, Dropbox-kontrakt, faste stier og lagringsnøkler, feilkoder, filgrenser | Importerer ingen andre lag |
 | `src/domain/` | Regler for sang, ChordPro-tolkning, personlig lag, sangbok, setliste | Ingen DOM, lagring eller Dropbox |
 | `src/storage/` | IndexedDB og localStorage per kanal, unntatt synkens egne poster, som `src/sync/` eier | Ingen nettkall |
-| `src/adapters/` | Dropbox: OAuth/PKCE, HTTP, ratebegrensning | Ingen domenelogikk |
+| `src/adapters/` | Dropbox: OAuth/PKCE, HTTP, ratebegrensning. Henting av sangfiler fra GitHub | Ingen domenelogikk |
 | `src/sync/` | Synk-motor, synktilstand og journalens økter i IndexedDB, Dropbox-plan, diagnostikk | Ingen DOM |
 | `src/ui/` | Ren DOM uten rammeverk | Eier visning, ikke lagringsbetydning |
 | `scripts/`, `.github/workflows/` | Bygg og publisering | Se [TESTING](TESTING.md) |
@@ -53,6 +53,15 @@ Produksjon og test er to fullt adskilte PWA-er på samme origin (`geirskoglund.g
 - Navnene hindrer kollisjon, men skript på samme origin er ikke sikkerhetsisolert fra hverandre. Data kopieres aldri automatisk mellom kanalene.
 - Ingen root-worker for `/hobos-songbook/`.
 
+## Vern i nettleseren
+
+Bygget legger en Content Security Policy i `index.html` (`scripts/content-security.mjs`), siden GitHub Pages ikke kan sende egne headere.
+
+- Alt som ikke er tillatt der, stanses av nettleseren. En ny adresse, eller et skript, en stil eller en fil på en ny måte, krever en endring der.
+- En arbeidstråd med egen filadresse følger ikke vernet. Arbeidstråder startes derfor fra kode som ligger i appen (`?worker&inline`). En slik følger service workeren bare når siden gjør det; `src/app-update-flow.ts` ber derfor service workeren ta over en side som er åpnet utenom den.
+- Service workeren er heller ikke omfattet. Den kjører bare appens egne filer og henter ingenting utenfra.
+- Utviklingsserveren har ikke vernet. E2E-testene kjører mot bygget og feiler ved ethvert brudd.
+
 ## Lokal lagring
 
 IndexedDB har skjemaversjon 5 med lagrene `songs`, `personal`, `songbooks`, `setlists` og `sync`.
@@ -77,6 +86,8 @@ Dropbox-tilkoblingen, med access- og refresh-token, og ventetiden Dropbox sist b
 ## Offline og oppdatering
 
 - Workbox genererer én `sw.js` per kanal med alt appskallet i precache, også fonter og ikoner. Ingen runtime-cache av Dropbox eller eksterne tjenester. Bred `cleanupOutdatedCaches` er av.
+- Søket hos LRCLIB (`src/adapters/lyrics.ts`) går bare på nettet, uten cache, og svaret holdes bare i minnet.
+- Registeret over sangfiler ([SONG_REGISTER](SONG_REGISTER.md)) følger med i precache som en egen fil. Det leses først når søket trenger det (`src/domain/song-register.ts`), aldri ved oppstart, og legges aldri på Dropbox.
 - Appen lover offline først når workeren er ferdig installert. Manglende workerstøtte gir ingen falsk klarstatus.
 - `src/app-updates.ts` ser etter oppdatering ved oppstart, fokus, nettilbakekomst og hvert minutt mens appen er synlig. `updateViaCache: none`.
 - Varsel om ny versjon krever at den ventende workeren melder en annen SHA eller PR enn den som kjører (`src/worker-build.ts`). `waiting` eller `controllerchange` alene er ikke nok.

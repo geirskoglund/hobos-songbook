@@ -200,6 +200,24 @@ for (const width of [320, 768, 1440]) {
       await shot(page, `innstillinger-skyver-fokus-${width}`);
     });
 
+    test('Søk', async ({page}) => {
+      await openMenu(page);
+      await button(page, 'Søk').click();
+      await expect(page.locator('#search-hint')).toBeVisible();
+      await shot(page, `sok-tomt-${width}`);
+      await page.locator('#search-field').fill('vinter');
+      await expect(page.locator('#search-own .row-choice')).toHaveCount(1);
+      await expect(page.locator('#search-online')).toBeVisible();
+      await shot(page, `sok-treff-${width}`);
+      await page.route('https://raw.githubusercontent.com/**', route =>
+        route.fulfill({body: '{title: Prøvesang}\n{key: G}\n{tempo: 96}\n\n[G]Snøen faller [C]stille\n'}),
+      );
+      await page.locator('#search-field').fill('road');
+      await page.locator('#search-online .row-choice').first().click();
+      await expect(page.locator('#song-title')).toHaveText('Prøvesang');
+      await shot(page, `forhandsvisning-${width}`);
+    });
+
     test('Hva er nytt', async ({page}) => {
       await openSettings(page);
       await page.locator('#open-whats-new').click();

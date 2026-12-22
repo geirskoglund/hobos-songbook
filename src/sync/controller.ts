@@ -2,7 +2,14 @@ import {dropboxAdapter, type SharingConsent} from '../adapters/dropbox.ts';
 import type {SavedConnection} from '../adapters/dropbox-saved.ts';
 import type {songStorage} from '../storage/songs.ts';
 import {PausedSync} from './session.ts';
-import {engineThread, type EngineRequest, type EngineResults, type EngineWork} from './engine-thread.ts';
+import EngineWorkerCode from './engine-worker.ts?worker&inline';
+import {
+  engineThread,
+  type EngineWorker,
+  type EngineRequest,
+  type EngineResults,
+  type EngineWork,
+} from './engine-thread.ts';
 import {syncStorage} from './store.ts';
 import type {ApiEvent} from '../core/sync-model.ts';
 import {offeredConflict, type Conflict, type Resolution, type SyncState} from './state.ts';
@@ -77,12 +84,18 @@ export function syncController(
       if (events.length > 30) events.shift();
     }
   }
-  /** The worker the sync engine runs in (#282, #283). */
-  const thread = engineThread({
-    request: (event, ended) => requested(event, ended - performance.timeOrigin),
-    saved: name => saved.told(name),
-    busy: hooks.busy,
-  });
+  /**
+   * The worker the sync engine runs in (#282, #283). Its code is part of the app's own script: only a worker
+   * started that way, and not from an address, is bound by the page's Content Security Policy (#314).
+   */
+  const thread = engineThread(
+    {
+      request: (event, ended) => requested(event, ended - performance.timeOrigin),
+      saved: name => saved.told(name),
+      busy: hooks.busy,
+    },
+    () => new EngineWorkerCode() as EngineWorker,
+  );
   async function inThread<Request extends EngineRequest>(
     request: Request,
     callbacks: Parameters<typeof thread.run>[1],

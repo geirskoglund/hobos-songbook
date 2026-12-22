@@ -91,6 +91,7 @@ test('#208 1–5, 7: offline and without Dropbox, Filer under Sangbøker downloa
     'Synkronisering',
     'Sangbøker',
     'Filer',
+    'Søk',
     'Innstillinger',
   ]);
   await expect(page.locator('[data-destination=files] .icon path').first()).toHaveAttribute(
@@ -149,6 +150,7 @@ test('#208 1, 7: with Dropbox connected, Filer stands right under Publisering, a
     'Sangbøker',
     'Publisering',
     'Filer',
+    'Søk',
     'Innstillinger',
   ]);
   await page.keyboard.press('Escape');

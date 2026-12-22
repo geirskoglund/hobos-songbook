@@ -8,13 +8,23 @@ import type {Messages} from './message-rules.ts';
 /** Pausene før biblioteket leses på nytt når lesingen mislykkes. */
 const retryPauses = [200, 300, 500];
 
+/** Hvorfor biblioteket ikke kan leses. */
+const newer = (cause: unknown) => cause instanceof NewerStorage,
+  otherTab = (cause: unknown) => cause instanceof SyncFailure && cause.info.action === 'close-tabs';
+
 /** Teksten på listens plass når biblioteket ikke kan leses. */
 export function unreadable(cause: unknown) {
-  if (cause instanceof NewerStorage)
+  if (newer(cause))
     return 'Sangene er lagret av en nyere versjon av appen. De er trygge, men kan ikke åpnes i denne versjonen.';
-  return cause instanceof SyncFailure && cause.info.action === 'close-tabs'
+  return otherTab(cause)
     ? 'Kunne ikke åpne sanglageret. Hvis du lukker de andre app-fanene, prøver jeg igjen.'
     : 'Kunne ikke åpne sanglageret. Lukk appen helt og åpne den igjen.';
+}
+
+/** Feilen i meldingsboksen på søkesiden når biblioteket ikke kan leses, med teksten på knappen om den har en (#313). */
+export function searchError(cause: unknown): {text: string; button?: string} {
+  if (newer(cause)) return {text: 'Dette krever den nyeste versjonen av appen', button: 'Oppdater nå'};
+  return {text: otherTab(cause) ? 'Lukk de andre fanene med appen.' : 'Kunne ikke lese sangene. Start appen på nytt.'};
 }
 
 /**

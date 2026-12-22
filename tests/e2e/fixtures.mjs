@@ -1,4 +1,4 @@
-import {test as base} from '@playwright/test';
+import {test as base, expect} from '@playwright/test';
 import {e2eOrigin} from '../../scripts/e2e-ports.mjs';
 
 export * from '@playwright/test';
@@ -36,21 +36,74 @@ function waitForSongStorage() {
   indexedDB.open.waitsForSongStorage = true;
 }
 
+/** What the browser has stopped because of the app's Content Security Policy (#314), in the running test. */
+const breaches = [],
+  watched = new WeakSet();
+/**
+ * The browser reports a breach in the sync worker only to the worker itself. The worker's code is the only script
+ * the app makes an address for, so the listener that passes it on is put first in it.
+ */
+function reportFromWorker() {
+  const listen = `self.addEventListener('securitypolicyviolation', event =>
+    console.error('Content Security Policy, ' + event.effectiveDirective + ': ' + event.blockedURI));\n`;
+  const create = URL.createObjectURL.bind(URL);
+  URL.createObjectURL = blob =>
+    create(/javascript/.test(blob.type) ? new Blob([listen, blob], {type: blob.type}) : blob);
+}
+async function watchPolicy(context) {
+  if (watched.has(context)) return;
+  watched.add(context);
+  // Testene spør aldri den ekte LRCLIB (#317). Uten noe annet svar finnes det ingen sangtekster; en test kan svare selv.
+  await context.route('https://lrclib.net/**', route =>
+    route.fulfill({contentType: 'application/json', headers: {'Access-Control-Allow-Origin': '*'}, body: '[]'}),
+  );
+  await context.addInitScript(reportFromWorker);
+  context.on('console', message => {
+    if (/Content Security Policy/i.test(message.text())) breaches.push(message.text());
+  });
+}
+
 /** Points each worker at its own test server, so app version state is never shared. */
 export const test = base.extend({
   baseURL: async ({}, use, testInfo) => {
     await use(e2eOrigin(testInfo.parallelIndex));
   },
+  /** A test that breaks the policy on purpose, sets this. In all others the app must keep within it. */
+  provokesPolicy: [false, {option: true}],
+  keepsPolicy: [
+    async ({provokesPolicy}, use) => {
+      breaches.length = 0;
+      await use(breaches);
+      expect(provokesPolicy ? [] : breaches, 'Brudd på appens Content Security Policy').toEqual([]);
+    },
+    {auto: true},
+  ],
   context: async ({context}, use) => {
+    await watchPolicy(context);
     await context.addInitScript(waitForSongStorage);
     await use(context);
   },
+  /** A browser a test starts itself, with a profile on disk, must keep within the policy too. */
+  playwright: [
+    async ({playwright, browserName}, use) => {
+      const type = playwright[browserName],
+        launch = type.launchPersistentContext.bind(type);
+      type.launchPersistentContext = async (...options) => {
+        const context = await launch(...options);
+        await watchPolicy(context);
+        return context;
+      };
+      await use(playwright);
+    },
+    {scope: 'worker'},
+  ],
   /** Contexts a test makes itself, as for a phone with touch, wait for the song storage too. */
   browser: [
     async ({browser}, use) => {
       const newContext = browser.newContext.bind(browser);
       browser.newContext = async (...options) => {
         const context = await newContext(...options);
+        await watchPolicy(context);
         await context.addInitScript(waitForSongStorage);
         return context;
       };

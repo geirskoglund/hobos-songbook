@@ -130,7 +130,7 @@ export function validGrid(text: string): boolean {
 export function sharedGridText(original: string): string {
   return [
     ...original.matchAll(
-      /^[ \t]*\{(?:start_of_grid|sog)(?:[ \t]*[: ][ \t]*.*?)?\}[ \t]*(?:\r\n|\r|\n)[\s\S]*?^[ \t]*\{(?:end_of_grid|eog)\}[ \t]*/gim,
+      /^[ \t]*\{(?:start_of_grid|sog)(?:\t*[: ].*?)?\}[ \t]*(?:\r\n|\r|\n)[\s\S]*?^[ \t]*\{(?:end_of_grid|eog)\}[ \t]*/gim,
     ),
   ]
     .map(match => match[0])

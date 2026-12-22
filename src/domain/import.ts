@@ -15,8 +15,11 @@ export const setlistFilename = (name: string) => `${safeFilename(name).trim() ||
 function classifyImport(candidate: ImportCandidate, existing: Song[]): 'new' | 'possible-copy' {
   return existing.some(song => sameImportFilename(song.origin.filename, candidate.filename)) ? 'possible-copy' : 'new';
 }
+/** Feilen når importen stopper: sin egen tekst når årsaken er kjent. */
+export const importFailure = (error: unknown) =>
+  error instanceof Error ? error.message : 'Filen kunne ikke leses eller lagres. Prøv igjen.';
 /** Den største filen importen leser (#190). */
-const maxImportBytes = 10_000_000;
+export const maxImportBytes = 10_000_000;
 /** En fil fra filvalget. Innholdet leses først når størrelsen er kontrollert. */
 interface ImportFile {
   name: string;

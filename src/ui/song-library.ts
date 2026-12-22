@@ -3,7 +3,7 @@ import {listReturn, type UpdateView} from './update-view.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
 import {rowStatuses, songDetails} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
-import {importedSong} from '../domain/song.ts';
+import {compareSongs, importedSong} from '../domain/song.ts';
 import {songDownload} from '../domain/download.ts';
 import {downloadFile} from './download.ts';
 import {shortTurns} from './turns.ts';
@@ -68,6 +68,8 @@ export function startSongLibrary(
     listPersonal = new Map<string, Pick<SongPersonal, 'songId' | 'capo' | 'tuning' | 'tempo'>>();
   /** Hvorfor biblioteket ikke kunne leses. Står til det er lest (#295). */
   let readError: string | undefined;
+  /** Årsaken til at det ikke kunne leses. */
+  let readCause: unknown;
   /** En lesing av biblioteket pågår. */
   let reading = false;
   let selectedBook: string | null = null,
@@ -159,9 +161,7 @@ export function startSongLibrary(
   }
   /** Sangene i valgt sangbok, i listens rekkefølge. */
   const listedSongs = (songs: Song[]) =>
-    songs
-      .sort((a, b) => a.title.localeCompare(b.title, 'nb') || a.origin.importedAt.localeCompare(b.origin.importedAt))
-      .filter(song => selectedBook === null || song.songbookId === selectedBook);
+    songs.sort(compareSongs).filter(song => selectedBook === null || song.songbookId === selectedBook);
   /** Nummeret på siste tegning; en eldre som ikke er ferdig, gir seg. */
   let drawing = 0,
     filled: Promise<void> = Promise.resolve();
@@ -374,6 +374,7 @@ export function startSongLibrary(
       if (generation !== readGeneration) return latestRead;
       ready = false;
       readError = unreadable(error);
+      readCause = error;
       filter.disabled = add.disabled = true;
       draw();
       options.changed({});
@@ -452,11 +453,13 @@ export function startSongLibrary(
     songs: () => files.songs as readonly Song[],
     localBooks: () => songbooks as readonly Songbook[],
     chooseNew,
+    chooseBook,
     saveInBook,
     /** Setlistene slik de sist ble lest; ingen når lesingen mislyktes eller ikke er gjort. */
     setlists: () => (ready ? (files.setlists as readonly Setlist[]) : undefined),
     /** Hvorfor biblioteket ikke kan leses, til det er lest. */
     readError: () => readError,
+    readCause: () => readCause,
     /** En lesing av biblioteket pågår. */
     reading: () => reading,
     /**

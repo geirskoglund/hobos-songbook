@@ -197,3 +197,11 @@ export async function outlastJob(page, done) {
   }
   throw Error('The app still waits for the Dropbox job.');
 }
+
+/** Run in the page: adds the test's own style. The app's Content Security Policy stops a style element (#314). */
+export function addStyle(css) {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  document.adoptedStyleSheets.push(sheet);
+  return sheet;
+}

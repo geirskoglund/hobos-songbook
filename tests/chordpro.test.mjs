@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {parseChordPro, parseLine, isChord} from '../src/domain/chordpro.ts';
-import {createSong, decodeSong} from '../src/domain/song.ts';
+import {directive, parseChordPro, parseLine, isChord} from '../src/domain/chordpro.ts';
+import {createSong, decodeSong, withTitle} from '../src/domain/song.ts';
 
 test('imports keep exact original and unique identity independently of metadata', () => {
   const original = '\uFEFF{t: Blå sang}\r\n{key: D}\r\n\r\n[x] æøå [D/F#]ord\n{x_dyn: 3}\n';
@@ -191,4 +191,48 @@ test('no tempo tag is shown in the song text, whether it gives a tempo or not', 
   );
   const original = '{tempo: rask}\n{tempo: 140}\nOrd';
   assert.equal(parseChordPro(original, 'T').tempo, null);
+});
+
+/** Taggen slik den ble lest med ett regulært uttrykk, som kunne bruke minutter på én lang linje (#315). */
+const asBefore = line => {
+  const found = line.trim().match(/^\{([a-z_]+)(?:(?:\s*:\s*|\s+)(.*?))?\s*\}$/i);
+  return found ? {name: found[1].toLowerCase(), value: found[2] ?? ''} : undefined;
+};
+test('#315: tags, titles and chords are read exactly as before, whatever the line has', () => {
+  const pieces = [
+    '{',
+    '}',
+    ':',
+    ' ',
+    '\t',
+    '\u00a0',
+    '\u2028',
+    '\uFEFF',
+    't',
+    'title',
+    'Title',
+    'C_x',
+    'é',
+    '1',
+    '[',
+    ']',
+    '[C]',
+  ];
+  let seed = 7;
+  const next = count => (seed = (seed * 48271) % 2147483647) % count;
+  let tags = 0;
+  for (let i = 0; i < 60_000; i++) {
+    const inner = Array.from({length: next(7)}, () => pieces[next(pieces.length)]).join(''),
+      line = i % 2 ? inner : `{${pieces[8 + next(4)]}${inner}}`,
+      tag = asBefore(line);
+    if (tag) tags++;
+    assert.deepEqual(directive(line), tag, JSON.stringify(line));
+    const hasTitle = /^\{(?:title|t)(?:(?:\s*:\s*|\s+).*?)?\s*\}$/i.test(line.trim());
+    assert.equal(withTitle(`x\n${line}`, 'a.cho').startsWith('{title: a}'), !hasTitle, JSON.stringify(line));
+    const text = parseLine(line)
+      .map(segment => (segment.chord ? `[${segment.chord}]` : '') + segment.text)
+      .join('');
+    assert.equal(text, line);
+  }
+  assert.ok(tags > 10_000);
 });

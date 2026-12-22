@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {
+  addStyle,
   importAndOpenSong,
   savedSongs,
   openSettings,
@@ -44,6 +45,34 @@ test('update on first visit activates and reloads without requiring an earlier p
   await expect(page.locator('#reader')).toBeHidden();
 });
 
+// #314: siden kan åpnes uten at appens offline-del følger den, som når nettleseren er bedt om å hente alt på nytt.
+test('a new version waits for Oppdater, and Oppdater works, also when the page was opened past the offline part', async ({
+  page,
+  context,
+  request,
+}) => {
+  await page.goto(url);
+  await ready(page);
+  const devtools = await context.newCDPSession(page);
+  const loaded = page.waitForEvent('load');
+  await devtools.send('Page.reload', {ignoreCache: true});
+  await loaded;
+  await ready(page);
+  await request.post('/__test__/update?channel=test');
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+  await expect(updateMessage(page)).toBeVisible();
+  // The browser would take a new version into use by itself after a second.
+  await page.waitForTimeout(1500);
+  expect(
+    await page.evaluate(async () => {
+      const {waiting} = await navigator.serviceWorker.getRegistration();
+      return waiting?.state;
+    }),
+  ).toBe('installed');
+  await updateButton(page).click();
+  await expect(page.locator('.build')).toContainText('ccccccc');
+});
+
 test('long reading session gets an automatic visible notice; update still needs an explicit choice', async ({
   page,
   request,
@@ -59,7 +88,7 @@ test('long reading session gets an automatic visible notice; update still needs 
   );
   const before = await savedSongs(page);
 
-  await page.addStyleTag({content: '.song-line {line-height:1.8; min-height:1.8em}'});
+  await page.evaluate(addStyle, '.song-line {line-height:1.8; min-height:1.8em}');
   await page.evaluate(() => scrollTo(0, 1000));
   const navigations = [];
   page.on('framenavigated', frame => {

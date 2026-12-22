@@ -21,6 +21,20 @@ interface SourceEdit {
   end: number;
   text: string;
 }
+/**
+ * Der verdien i taggen begynner og slutter på linjen. Leses i steg: ett uttrykk for hele taggen tar lang tid på en
+ * lang linje (#316).
+ */
+function tagOn(text: string) {
+  const start = /^\s*\{([a-z_]+)/i.exec(text),
+    end = text.trimEnd().length - 1;
+  if (!start || text[end] !== '}') return;
+  const rest = text.slice(start[0].length),
+    after = rest.trimStart(),
+    value = after.startsWith(':') ? after.slice(1).trimStart() : after,
+    from = text.length - value.length;
+  return /[\u2028\u2029]/.test(text.slice(from, end)) ? undefined : {name: start[1].toLowerCase(), from, end};
+}
 /** Offsets refer to the untouched source, including BOM and original line endings. */
 export function sourceLines(source: string): SourceLine[] {
   const bom = source.startsWith('\uFEFF') ? 1 : 0;
@@ -29,7 +43,7 @@ export function sourceLines(source: string): SourceLine[] {
     if (!m[0] && lines.length) continue;
     const start = bom + m.index!,
       text = m[1],
-      tag = text.match(/^(\s*\{([a-z_]+)(?:\s*:\s*|\s+)?)(.*?)(\}\s*)$/i);
+      tag = tagOn(text);
     lines.push({
       index: lines.length,
       start,
@@ -38,10 +52,10 @@ export function sourceLines(source: string): SourceLine[] {
       ending: m[2],
       directive: tag
         ? {
-            name: tag[2].toLowerCase(),
-            value: tag[3],
-            start: start + tag[1].length,
-            end: start + tag[1].length + tag[3].length,
+            name: tag.name,
+            value: text.slice(tag.from, tag.end),
+            start: start + tag.from,
+            end: start + tag.end,
           }
         : undefined,
     });
@@ -182,7 +196,9 @@ export function setTempo(song: Song, tempo: number): Song {
 }
 export function sourceChords(line: SourceLine) {
   let removed = 0;
-  return [...line.text.matchAll(/\[([^\]\r\n]*)\]/g)].flatMap(m => {
+  // Etter siste `]` er det ingen akkorder, som i parseLine.
+  const text = line.text.slice(0, line.text.lastIndexOf(']') + 1);
+  return [...text.matchAll(/\[([^\]\r\n]*)\]/g)].flatMap(m => {
     if (!isChord(m[1])) return [];
     const result = {
       start: line.start + m.index!,

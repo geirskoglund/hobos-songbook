@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures.mjs';
 import {
+  addStyle,
   openMenu,
   editSong,
   rawEditor,
@@ -218,7 +219,7 @@ test('#214: the tempo value sits inside the middle cell, centred between minus a
 }, testInfo) => {
   await seed(page);
   const library = page.locator('#song-list .list-row'),
-    widen = await page.addStyleTag({content: '/* */'});
+    widen = await page.evaluateHandle(addStyle, '');
   // letter-spacing stands in for wider device fonts: 3px makes «Uten tempo» wider than the old fixed cell, 14px forces two lines.
   for (const [spacing, fontSize] of [
     [3, 22],
@@ -226,8 +227,8 @@ test('#214: the tempo value sits inside the middle cell, centred between minus a
     [14, 36],
   ]) {
     await setDisplay(page, {fontSize});
-    await widen.evaluate((node, spacing) => {
-      node.textContent = `.tempo-control [role=spinbutton] { letter-spacing: ${spacing}px; }`;
+    await widen.evaluate((sheet, spacing) => {
+      sheet.replaceSync(`.tempo-control [role=spinbutton] { letter-spacing: ${spacing}px; }`);
     }, spacing);
     const positions = [];
     for (const [title, shown, name] of [

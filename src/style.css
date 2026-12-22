@@ -217,12 +217,14 @@ button[data-syncing] > .icon,
     animation: none;
   }
 }
-#song-content {
+#song-content,
+#preview-content {
   font-size: var(--song-size);
   line-height: 1.2;
   min-width: 0;
 }
-#song-content h1 {
+#song-content h1,
+#preview-content h1 {
   font-size: clamp(28px, 1.15em, 32px);
   margin-bottom: 0.15em;
 }
@@ -428,7 +430,10 @@ code {
 }
 
 #song-content h1:focus,
-#library-title:focus {
+#preview-content h1:focus,
+#library-title:focus,
+#search-title:focus,
+#preview-title:focus {
   outline: none;
 }
 
@@ -1607,7 +1612,7 @@ body.original-open {
   border-top: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
   margin-top: 8px;
 }
-#main-menu [data-destination='settings'] {
+#main-menu [data-destination='search'] {
   margin-top: auto;
   border-top: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
 }
@@ -1857,6 +1862,67 @@ main > section {
   flex-wrap: wrap;
   gap: 12px;
 }
+#search-form {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+#search-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 18px;
+  padding: 12px 14px;
+  background: var(--panel);
+}
+#search-form button {
+  flex: none;
+  justify-content: center;
+}
+/* Den andre setningen står på egen linje, og linjene er venstrestilt i den midtstilte boksen (#317). */
+#search-hint {
+  white-space: pre-line;
+  text-align: left;
+}
+#search .song-list {
+  padding-bottom: 0;
+}
+#search-results {
+  padding-bottom: calc(48px + var(--safe-bottom));
+}
+#search .hits-heading {
+  margin: 36px 0 0;
+  font: 600 20px/1.5 var(--font-ui);
+  color: var(--accent);
+}
+.hits-heading span {
+  font-weight: 400;
+  color: var(--muted);
+}
+.hits-none {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font: 400 15px/1.5 var(--font-ui);
+}
+.hits-more {
+  margin-top: 14px;
+}
+.row-source {
+  flex: none;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* Tittelen skal ikke gå inn i miljømerket på de smaleste skjermene. */
+@media (max-width: 340px) {
+  :root[data-page='preview'] #page-title {
+    font-size: 16px;
+  }
+}
+#preview {
+  padding-bottom: calc(var(--preview-origin-height, 48px) + var(--space-4));
+}
 #whats-new {
   max-width: 720px;
   padding: 8px var(--content-gutter) 48px;
@@ -2064,7 +2130,8 @@ main > section {
   font-size: 13px;
   white-space: nowrap;
 }
-.publication-actions {
+.publication-actions,
+.preview-origin {
   position: fixed;
   z-index: var(--layer-tools);
   bottom: 0;
@@ -2080,11 +2147,17 @@ main > section {
   border-top: 1px solid var(--border);
   background: var(--header);
 }
-.publication-actions p {
+.publication-actions p,
+.preview-origin p {
   margin: 0;
   color: var(--muted);
   font-size: 15px;
 }
-.publication-actions button {
+.preview-origin p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.publication-actions button,
+.preview-origin button {
   flex: none;
 }

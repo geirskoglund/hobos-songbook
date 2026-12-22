@@ -22,7 +22,7 @@ export interface UpdateParts {
 
 /**
  * Ser etter, melder og tar i bruk en ny versjon av appen (#294). Gir `check`, som appen kaller når brukeren
- * kommer tilbake til den.
+ * kommer tilbake til den, og `updateNow`, for en knapp i en annen melding (#313).
  */
 export function appUpdates({
   env,
@@ -42,7 +42,8 @@ export function appUpdates({
     offline.textContent = 'Klart for bruk uten nett';
     offline.dataset.ready = 'true';
   };
-  const initialController = workers.controller;
+  /** Workeren som fulgte siden fra start. Den er aldri en ny versjon, også når siden er nyere enn den. */
+  let initialController = workers.controller;
   let registration: ServiceWorkerRegistration | undefined;
   let checking = false,
     applying = false,
@@ -61,13 +62,19 @@ export function appUpdates({
   let told: string | undefined;
   /** Brukeren har trykket Oppdater, og versjonen vurderes på nytt. Da meldes den ikke, den tas i bruk. */
   let choosing = false;
+  /**
+   * Brukeren har trykket Oppdater nå i en annen melding (#313): en ny versjon tas i bruk så snart den er klar.
+   * Meldingen med knappen står, så verken fremdrift eller feil får en egen.
+   */
+  let quiet = false;
   const updateButton = {label: 'Oppdater', run: () => void applyUpdate(true)};
   const beginMessage = () => (message = messages.begin('update'));
   function failed(text: string) {
     applying = false;
     button.disabled = false;
     status.textContent = text;
-    message?.error(text, updateButton);
+    if (!quiet) message?.error(text, updateButton);
+    quiet = false;
   }
   const reload = async () => {
     if (reloading) return;
@@ -92,6 +99,10 @@ export function appUpdates({
     reloadAvailable = false;
     button.textContent = 'Se etter oppdatering';
   }
+  /** Fantes det ingen ny versjon, og ingen lastes ned, gjelder ikke Oppdater nå en som kommer senere. */
+  function noneFound() {
+    if (!checking && !registration?.installing) quiet = false;
+  }
   async function inspect() {
     if (registration?.active?.state === 'activated') ready();
     const installing = registration?.installing;
@@ -100,6 +111,7 @@ export function appUpdates({
       installing.addEventListener('statechange', () => {
         if (installing.state === 'installed' || installing.state === 'activated') void inspect();
         else if (installing.state === 'redundant' && !registration?.waiting) {
+          quiet = false;
           status.textContent = 'Oppdateringen kunne ikke lastes ned. Prøv igjen når nettet er tilgjengelig.';
         }
       });
@@ -122,10 +134,12 @@ export function appUpdates({
     if (!info) builds.delete(candidate); // A timeout is not proof of any version; retry later.
     if (epoch !== inspection || applying || candidate !== (registration?.waiting ?? workers.controller)) return 'stale';
     if (!info) {
+      noneFound();
       clearNotice();
       return 'unknown';
     }
     if (info.sha === env.sha && info.pr === env.pr) {
+      noneFound();
       clearNotice();
       return 'same';
     }
@@ -133,11 +147,12 @@ export function appUpdates({
     reloadAvailable = registration?.waiting !== candidate;
     status.textContent = 'En ny versjon er klar.';
     const version = `${info.sha} ${info.pr}`;
-    if (version !== told) {
+    if (version !== told && !quiet) {
       told = version;
       if (!choosing) beginMessage().info('En ny versjon av appen er tilgjengelig.', updateButton);
     }
     button.textContent = 'Oppdater appen';
+    if (quiet) void takeUpdate();
     return 'different';
   }
   workers.addEventListener('controllerchange', () => {
@@ -158,6 +173,7 @@ export function appUpdates({
       return;
     }
     checking = true;
+    let result: Awaited<ReturnType<typeof inspect>> = 'none';
     if (manual) {
       button.disabled = true;
       status.textContent = 'Ser etter oppdatering…';
@@ -167,6 +183,14 @@ export function appUpdates({
         const existing = await workers.getRegistration(env.base);
         if (existing && new URL(existing.scope).pathname === env.base) {
           registration = existing;
+          // Åpnes siden utenom workeren, som ved tvungen omlasting, må workeren ta den over (#314). Ellers har den
+          // ingen sider, og nettleseren tar i bruk en ny versjon uten at brukeren har trykket Oppdater.
+          const {active} = registration;
+          if (active && !workers.controller) {
+            // En worker som er i ferd med å tas i bruk, overtar siden selv, og kan være en ny versjon.
+            if (active.state === 'activated') initialController = active;
+            active.postMessage({type: 'CLAIM'});
+          }
           registration.addEventListener('updatefound', () => {
             void inspect();
           });
@@ -182,7 +206,7 @@ export function appUpdates({
           });
         } else await registration.update();
       } else if (!registration) offline.textContent = 'Åpne appen på nett for å gjøre den klar for bruk uten nett.';
-      const result = await inspect();
+      result = await inspect();
       if ((manual || manualRequested) && !announced && result !== 'stale') {
         status.textContent =
           result === 'unknown'
@@ -200,12 +224,17 @@ export function appUpdates({
     } finally {
       checking = false;
       manualRequested = false;
+      // `stale`: en nyere vurdering pågår, og svarer selv.
+      if (!announced && result !== 'stale') noneFound();
+      // Trykket kom mens appen alt så etter, og versjonen var vurdert.
+      else if (quiet && announced && !applying && !reloading) void inspect();
       if (!applying) button.disabled = false;
     }
   }
   /** `chosen`: brukeren har trykket Oppdater på en melding, også om versjonen ikke lenger er bekreftet. */
   async function applyUpdate(chosen = Boolean(announced)) {
     if (applying || reloading) return;
+    quiet = false;
     if (!chosen) {
       await check(true);
       return;
@@ -220,9 +249,14 @@ export function appUpdates({
       else message?.end();
       return;
     }
+    await takeUpdate();
+  }
+  /** Tar i bruk versjonen som er meldt. */
+  async function takeUpdate() {
+    if (!announced) return;
     reloadFocusId = focusId();
     if (reloadAvailable && workers.controller === announced) {
-      message?.status('Tar i bruk den nye versjonen…');
+      if (!quiet) message?.status('Tar i bruk den nye versjonen…');
       await reload();
       return;
     }
@@ -235,7 +269,7 @@ export function appUpdates({
     applying = true;
     button.disabled = true;
     status.textContent = 'Tar i bruk den nye versjonen…';
-    message?.status(status.textContent);
+    if (!quiet) message?.status(status.textContent);
     try {
       activationTarget.postMessage({type: 'SKIP_WAITING'});
       activationTimer = setTimeout(() => {
@@ -252,5 +286,10 @@ export function appUpdates({
   button.addEventListener('click', () => {
     void applyUpdate();
   });
-  return {check};
+  function updateNow() {
+    if (applying || reloading) return;
+    quiet = true;
+    void check();
+  }
+  return {check, updateNow};
 }
