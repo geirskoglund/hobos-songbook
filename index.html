@@ -59,24 +59,22 @@
         </section>
         <section id="settings" aria-labelledby="settings-heading" hidden>
           <h1 id="settings-heading" class="sr-only" tabindex="-1">Innstillinger</h1>
-          <h2 id="display-heading">Visning</h2>
-          <fieldset id="display-controls" class="display-settings" aria-labelledby="display-heading">
-            <legend class="sr-only">Visning</legend>
-            <p id="settings-status" class="hint" role="status"></p>
-          </fieldset>
-          <h2 id="app-info-heading">App og offline</h2>
-          <section class="app-info" aria-labelledby="app-info-heading">
-            <p id="offline-status" role="status">Gjør klart for bruk uten nett…</p>
-            <p class="hint">
-              Lagrede sanger kan leses uten nett når appen er klar. Nettleserdata er ikke en sikkerhetskopi.
-            </p>
+          <h2 id="app-info-heading">App</h2>
+          <fieldset id="app-controls" class="display-settings" aria-labelledby="app-info-heading">
+            <legend class="sr-only">App</legend>
             <div class="app-info-actions">
               <button id="update" type="button">Se etter oppdatering</button>
               <button id="open-whats-new" type="button">Hva er nytt</button>
             </div>
-            <p id="update-status" class="hint" role="status"></p>
-            <p class="hint">Legg sangboken på hjemskjermen eller installer den fra nettleseren der dette støttes.</p>
-          </section>
+          </fieldset>
+          <h2 id="display-heading">Sangvisning</h2>
+          <fieldset id="display-controls" class="display-settings" aria-labelledby="display-heading">
+            <legend class="sr-only">Sangvisning</legend>
+          </fieldset>
+          <h2 id="list-heading">Listevisning</h2>
+          <fieldset id="list-controls" class="display-settings" aria-labelledby="list-heading">
+            <legend class="sr-only">Listevisning</legend>
+          </fieldset>
 
           <footer>
             <span id="connection"></span

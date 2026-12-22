@@ -40,6 +40,12 @@ test('song row metadata follows the pills: key, capo, tuning, time, and tempo in
   assert.deepEqual(searchDetails(song('{key: G}\n{tempo: 96}'), undefined), ['G', '4/4', '96 BPM']);
 });
 
+test('capo without a key gives no invented grip key, and nothing known but the time shows only the time', () => {
+  assert.deepEqual(songDetails(song('Tekst'), {capo: 2}), ['Capo 2', '4/4']);
+  assert.deepEqual(songDetails(song('Tekst'), undefined), ['4/4']);
+  assert.deepEqual(songDetails(song('{key: Am}'), {capo: 3}), ['Am', 'Capo 3: F#m', '4/4']);
+});
+
 test('#326: with Alle chosen in Sanger, the songbook name comes first, without a label', () => {
   const vise = song('{key: G}\n{time: 4/4}');
   assert.deepEqual(songRowDetails(songDetails(vise, undefined), null, 'Viser'), ['Viser', 'G', '4/4']);

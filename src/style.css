@@ -134,7 +134,6 @@ input::file-selector-button {
   color: var(--text);
   margin-right: 10px;
 }
-#settings-status:empty,
 #library-status:empty,
 #setlists-status:empty,
 #setlist-status:empty,
@@ -396,17 +395,10 @@ html[data-setlist-step='previous']::view-transition-new(root) {
   width: min(100%, 190px);
   accent-color: var(--accent);
 }
-#settings-status {
-  flex-basis: 100%;
-  margin: 0;
-}
 .app-info summary {
   cursor: pointer;
   min-height: var(--touch-target);
   padding: 10px 0;
-}
-#offline-status {
-  color: var(--comment);
 }
 code {
   font: inherit;
@@ -1657,6 +1649,27 @@ body.menu-open {
   justify-content: space-between;
   border-top: 1px solid color-mix(in srgb, var(--border) 35%, transparent);
 }
+/* Listevisning (#333): navnet og én kolonne for hver liste. Kolonnen er like bred som bryteren med margen den
+   har i de andre gruppene, så bryterne står rett under hverandre. */
+.display-settings .list-choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 65px 65px;
+  gap: 0 12px;
+  cursor: default;
+}
+.list-choices label {
+  display: grid;
+  align-self: stretch;
+  place-items: center end;
+  cursor: pointer;
+}
+.list-choices-head {
+  min-height: 36px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
 .check-option input {
   width: 58px;
   height: 32px;
@@ -1853,14 +1866,11 @@ main > section {
 .app-info .hint {
   font-size: 15px;
 }
-.app-info #offline-status {
-  font-size: 17px;
-  color: var(--text);
-}
 .app-info-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+  padding: 12px 0 24px;
 }
 #search-form {
   display: flex;

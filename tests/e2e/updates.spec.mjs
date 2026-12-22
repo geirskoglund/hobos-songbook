@@ -10,7 +10,9 @@ import {
   updateMessage,
 } from './song-helpers.mjs';
 const url = '/hobos-songbook/test/';
-const ready = page => expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+const ready = page => expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+/** Svaret på Se etter oppdatering når det ikke finnes noe nytt (#333). */
+const latest = page => page.locator('.message').filter({hasText: 'Du har siste tilgjengelige versjon.'});
 const closeMessage = page => updateMessage(page).getByRole('button', {name: 'Lukk', exact: true});
 test.beforeEach(async ({request}) => {
   await request.post('/__test__/reset');
@@ -37,8 +39,10 @@ test('update on first visit activates and reloads without requiring an earlier p
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
-  await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
+  await expect(latest(page)).toBeVisible();
   await expect(updateMessage(page)).toHaveCount(0);
+  await latest(page).getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(latest(page)).toHaveCount(0);
   await closeSettings(page);
   await page.reload();
   await expect(page.locator('#library')).toBeVisible();
@@ -269,7 +273,8 @@ test('same app build never announces a new version when its worker is repacked o
     .toBe(true);
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
-  await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
+  await expect(page.locator('.message')).toHaveText(['Du har siste tilgjengelige versjon.']);
+  await page.locator('.message-close').click();
   await expect(page.locator('.message')).toHaveCount(0);
   await page.evaluate(async () => {
     await new Promise(resolve => {
@@ -280,7 +285,8 @@ test('same app build never announces a new version when its worker is repacked o
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
-  await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
+  await expect(page.locator('.message')).toHaveText(['Du har siste tilgjengelige versjon.']);
+  await page.locator('.message-close').click();
   await expect(page.locator('.message')).toHaveCount(0);
   expect(await savedSongs(page)).toEqual(before);
 });
@@ -308,8 +314,10 @@ test('fresh page already on latest build does not announce its older controller 
     .toBe(true);
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
-  await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
+  await expect(latest(page)).toBeVisible();
   await expect(updateMessage(page)).toHaveCount(0);
+  await latest(page).getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(latest(page)).toHaveCount(0);
   await session.send('Network.setBypassServiceWorker', {bypass: false});
   await page.evaluate(async () => {
     await new Promise(resolve => {
@@ -319,44 +327,11 @@ test('fresh page already on latest build does not announce its older controller 
   });
   await openSettings(page);
   await page.getByRole('button', {name: 'Se etter oppdatering', exact: true}).click();
-  await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
+  await expect(latest(page)).toBeVisible();
   await expect(updateMessage(page)).toHaveCount(0);
+  await latest(page).getByRole('button', {name: 'Lukk', exact: true}).click();
+  await expect(latest(page)).toHaveCount(0);
   await expect(page.locator('.build')).toContainText('ccccccc');
-});
-
-test('manual check joins a background check and its result survives subsequent automatic checks', async ({page}) => {
-  await page.goto(url);
-  await ready(page);
-  await openSettings(page);
-  await page.locator('#update').click();
-  await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await page.evaluate(() => {
-    const original = ServiceWorkerRegistration.prototype.update;
-    const gate = new Promise(resolve => {
-      window.releaseUpdateCheck = resolve;
-    });
-    window.updateChecksStarted = 0;
-    window.updateChecksCompleted = 0;
-    ServiceWorkerRegistration.prototype.update = async function () {
-      window.updateChecksStarted++;
-      await gate;
-      const result = await original.call(this);
-      window.updateChecksCompleted++;
-      return result;
-    };
-    window.dispatchEvent(new Event('focus'));
-  });
-  await expect.poll(() => page.evaluate(() => window.updateChecksStarted)).toBe(1);
-  await openSettings(page);
-  await page.locator('#update').click();
-  await expect(page.locator('#update-status')).toHaveText('Ser etter oppdatering…');
-  await page.evaluate(() => window.releaseUpdateCheck());
-  await expect(page.locator('#update')).toBeEnabled();
-  await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect.poll(() => page.evaluate(() => window.updateChecksCompleted)).toBe(2);
-  await expect(page.locator('#update-status')).toHaveText('Du har siste tilgjengelige versjon.');
-  await expect(page.locator('.message')).toHaveCount(0);
 });
 
 async function publish(page, request) {

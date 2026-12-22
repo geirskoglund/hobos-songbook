@@ -7,6 +7,7 @@ import {
   original,
   setDisplay,
   errorMessages,
+  openSettings,
   unreadable,
 } from './song-helpers.mjs';
 test.beforeEach(async ({request}) => {
@@ -158,9 +159,10 @@ test('invalid files, transaction abort, unavailable database and unavailable pre
     };
   });
   await page.reload();
-  await expect(page.locator('#settings-status')).toContainText('kunne ikke hentes');
+  await openSettings(page);
+  await expect(errorMessages(page).filter({hasText: 'Visning'})).toContainText('kunne ikke hentes');
   await setDisplay(page, {fontSize: 27});
-  await expect(page.locator('#settings-status')).toContainText('kunne ikke lagres');
+  await expect(errorMessages(page).filter({hasText: 'Visning'})).toContainText('kunne ikke lagres');
   await expect(page.locator('#song-list .row-choice')).toHaveCount(2);
   await page.addInitScript(() => {
     indexedDB.open = () => {
@@ -201,7 +203,7 @@ test('closing the browser and reopening the same persistent profile offline pres
     context = await launch();
     let page = context.pages()[0];
     await page.goto('/hobos-songbook/test/');
-    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+    await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await importAndOpenSong(page);
     await page.getByRole('button', {name: 'Refreng', exact: true}).nth(1).click();
@@ -218,7 +220,7 @@ test('closing the browser and reopening the same persistent profile offline pres
     page = context.pages()[0];
     await page.goto('/hobos-songbook/test/');
     await expect(page.locator('#connection')).toHaveText('Uten nett');
-    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+    await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
     await page.getByRole('button', {name: /^Samme tittel/}).click();
     await expect(page.getByRole('button', {name: 'Refreng', exact: true}).nth(1)).toHaveAttribute(
       'aria-expanded',

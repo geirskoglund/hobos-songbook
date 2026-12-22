@@ -299,7 +299,7 @@ test('settings stay in an accessible menu and persist offline without occupying 
   context,
 }) => {
   await page.goto(base);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await importAndOpenSong(page, 'prøve.cho', await readFile('examples/akkordskjema-og-dynamikk.cho', 'utf8'));
   await expect(page.locator('#main-menu')).not.toBeVisible();
   await expect(page.locator('.display-settings:visible')).toHaveCount(0);

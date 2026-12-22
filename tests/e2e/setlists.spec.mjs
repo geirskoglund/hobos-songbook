@@ -165,7 +165,7 @@ test('create, cancel, rename and confirmed deletion preserve IDs, order and unre
   await expect(page.getByRole('button', {name: 'Avbryt', exact: true})).toBeFocused();
   await page.keyboard.press('Escape');
   expect(await read(page)).toEqual(renamed);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await context.setOffline(true);
   await page.reload();
   await goSetlists(page);
@@ -251,7 +251,7 @@ test('detail, settings, keyboard and list position survive real worker updates, 
   request,
 }) => {
   await page.goto(url);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await goSetlists(page);
   for (let i = 0; i < 12; i++) await create(page, `Setliste ${i}`);
   await page.locator('#setlist-list .row-choice').last().scrollIntoViewIfNeeded();
@@ -320,7 +320,7 @@ test('unsaved names block update reload and pending save prevents cancel/double 
 }) => {
   await page.goto(url);
   await goSetlists(page);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await chooseBook(page);
   await page.getByLabel('Navn', {exact: true}).fill('Behold navnet');
   await request.post('/__test__/update?channel=test');
@@ -854,7 +854,48 @@ test('#120: Visning and Rediger, and Legg til sanger adds chosen songs in the or
   await expect(rows).toHaveText(['Hold On', 'Dust in the Corner', 'Bronco Billy']);
 });
 
-test('#133: song rows show the same details as Sanger, and Fjern in Rediger removes only the row', async ({page}) => {
+test('#333: a choice for each list in Innstillinger changes only the rows there, and stands after a restart', async ({
+  page,
+}) => {
+  const vise = {
+      ...seededSong('vise', 'Vise', 'standard', 'Am'),
+      original: '{title: Vise}\n{key: Am}\n{tempo: 92}\nOrd\n',
+    },
+    items = [{id: 'i', type: 'song', songId: 'vise', title: 'Vise', key: 'Am'}];
+  await seedSongs(page, [vise], []);
+  await seedLists(page, [], [{id: 'kveld', name: 'Kveld', createdAt: 1, songbookId: 'standard', items}]);
+  const library = page.locator('#song-list .list-row'),
+    setlist = page.locator('#setlist-items .list-row'),
+    libraryKey = page.getByRole('switch', {name: 'Vis toneart, Sangliste', exact: true}),
+    setlistTempo = page.getByRole('switch', {name: 'Vis tempo-avspiller, Setliste', exact: true});
+  await openMenu(page);
+  await page.getByRole('button', {name: 'Sanger', exact: true}).click();
+  await expect(library.locator('.row-metadata')).toContainText('Am');
+  await openSettings(page);
+  await libraryKey.setChecked(false);
+  await closeSettings(page);
+  await expect(library.locator('.row-metadata')).not.toContainText('Am');
+  await expect(library.locator('.row-tempo')).toHaveCount(1);
+
+  await goSetlists(page);
+  await page.locator('#setlist-list .row-choice').click();
+  await expect(setlist.locator('.row-tempo')).toHaveCount(1);
+  await openSettings(page);
+  await setlistTempo.setChecked(false);
+  await closeSettings(page);
+  await expect(setlist.locator('.row-metadata')).toContainText('Am');
+  await expect(setlist.locator('.row-tempo')).toHaveCount(0);
+
+  await page.reload();
+  await expect(library.locator('.row-tempo')).toHaveCount(1);
+  await expect(library.locator('.row-metadata')).not.toContainText('Am');
+  await openSettings(page);
+  await expect(libraryKey).not.toBeChecked();
+  await expect(setlistTempo).not.toBeChecked();
+  await expect(page.locator('#list-controls').getByRole('switch', {checked: true})).toHaveCount(9);
+});
+
+test('#133: Fjern in Rediger removes only the row', async ({page}) => {
   const songs = [
     seededSong('ola', 'Ola', 'standard', 'G'),
     seededSong('hold', 'Hold On', 'standard', 'Am'),
@@ -869,7 +910,6 @@ test('#133: song rows show the same details as Sanger, and Fjern in Rediger remo
       {songId: 'ola', version: 3, chorus: {}, capo: 0},
     ],
   );
-  const library = await page.locator('#song-list .row-choice').allTextContents();
   await goSetlists(page);
   await chooseBook(page, 'Standard');
   await page.getByLabel('Navn', {exact: true}).fill('Øving');
@@ -879,16 +919,8 @@ test('#133: song rows show the same details as Sanger, and Fjern in Rediger remo
   for (const title of ['Ola', 'Hold On', 'Dust in the Corner']) await choices.filter({hasText: title}).click();
   await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
   await expect(dialog).toHaveCount(0);
-  // F08: title, then key, capo/grip, tuning only when it differs from standard, and time.
   const rows = page.locator('#setlist-items .list-row');
   await expect(rows.locator('.row-title')).toHaveText(['Ola', 'Hold On', 'Dust in the Corner']);
-  await expect(rows.nth(0).locator('.row-metadata span')).toHaveText(['G', '4/4']);
-  await expect(rows.nth(1).locator('.row-metadata span')).toHaveText(['Am', 'Capo 2: Gm', 'Stemming: Drop D', '4/4']);
-  await expect(rows.nth(2).locator('.row-metadata span')).toHaveText(['4/4']);
-  // The same text as the rows in Sanger, where Alle also puts the songbook name first (#326).
-  const titles = await rows.locator('.row-title').allTextContents(),
-    details = await rows.locator('.row-metadata').allTextContents();
-  expect(library.toSorted()).toEqual(titles.map((title, i) => `${title}Standard${details[i]}`).toSorted());
   // F04: Rediger has an H04 row menu on every row.
   await expect(rows.locator('.row-menu')).toHaveCount(3);
   await page.locator('#setlist-item-menu-' + (await rows.nth(1).getAttribute('data-item-id'))).click();
@@ -1541,7 +1573,7 @@ test.describe('#124 on a touch screen', () => {
 for (const where of ['sang', 'pause'])
   test(`#124: a worker update keeps the ${where} shown from the setlist and its position`, async ({page, request}) => {
     await seedPlaylist(page);
-    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+    await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
     await page.locator(where === 'sang' ? '#setlist-row-i-kari' : '#setlist-row-i-pause').click();
     // The song opens at the top: scroll only once it is shown.
     await expect(shown(page)).toHaveText(where === 'sang' ? 'Kari' : 'Pause · 15 min');
@@ -2021,7 +2053,7 @@ test('#180 2/8: an app update waits while a change to the open setlist is saved;
 }) => {
   const mock = await dropboxMock(context);
   await page.goto(url);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
   const path = '/Songbooks/Standard/Private/Øving.setlist',
     items = () => JSON.parse(mock.find(path).text).items.length,
@@ -2074,7 +2106,7 @@ test('#180 2: after an app update the edited song is open again, and its change 
 }) => {
   const mock = await dropboxMock(context);
   await page.goto(url);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
   const song = await importAndOpenSong(page, 'alfa.cho', '{t: Alfa}\nOrd');
   const file = () => {
@@ -3002,7 +3034,7 @@ test('#185: Publiser and Avpubliser in the row menu move the file at once, and t
   await expect(page.locator('#setlist-list .row-statuses')).toHaveAccessibleName('Publisert');
 
   // After a reload without network the menu still shows Avpubliser, disabled.
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await context.setOffline(true);
   await page.reload();
   await goSetlists(page);

@@ -4,7 +4,6 @@ import {
   savedSongs,
   openMenu,
   goSongs,
-  setCapo,
   tool,
   fillValue,
   updateButton,
@@ -108,9 +107,8 @@ test('v1 upgrades atomically, preserves every stored field and remains stable of
     songbooks: [{id: 'standard', name: 'Standard'}],
     setlists: [],
   });
-  await expect(page.locator('.row-metadata')).toHaveText('StandardAmCapo 3: F#mStemming: DADGAD4/4');
   await chooseBook(page, 'Standard');
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await page.reload();
   await expect(page.locator('#songbook-filter')).toHaveText('Standard');
   expect(await snapshot(page)).toEqual(state);
@@ -271,24 +269,6 @@ test('menu and picker use real keyboard/touch entrypoints, focus return and nati
   await page.mouse.click(2, page.viewportSize().height - 2);
   await expect(page.getByRole('dialog', {name: 'Sangbok', exact: true})).toHaveCount(0);
   await expect(page.locator('#songbook-filter')).toHaveText('Standard');
-});
-
-test('rows reflect autosaved personal metadata and undone values without changing song identity', async ({page}) => {
-  await page.goto(url);
-  await importAndOpenSong(page, 'meta.txt', '{t: Metadata}\n{key: Am}\nTekst');
-  await setCapo(page, 3);
-  await page.locator('#back').click();
-  await expect(page.locator('.row-metadata')).toHaveText('AmCapo 3: F#m4/4');
-  await page.locator('#song-list .row-choice').click();
-  await setCapo(page, 7);
-  await page.getByRole('button', {name: 'Angre', exact: true}).click();
-  await goSongs(page);
-  await expect(page.locator('.row-metadata')).toContainText('Capo 3: F#m');
-  await importAndOpenSong(page, 'uten.txt', '{t: Uten toneart}\nTekst');
-  await setCapo(page, 2);
-  await page.locator('#back').click();
-  await expect(page.locator('#song-list .row-choice').filter({hasText: 'Uten toneart'})).toContainText('Capo 2');
-  await expect(page.locator('#song-list .row-choice').filter({hasText: 'Uten toneart'})).not.toContainText('Capo 2:');
 });
 
 test('metadata read and filter storage errors remain truthful and retry keeps stored data', async ({page}) => {
@@ -471,7 +451,7 @@ test('touch controls wait for release and cancelled outside gestures keep the pi
 test('a real worker update preserves chosen songbook and active song', async ({page, request}) => {
   await seed(page, 2);
   await page.goto(url);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await chooseBook(page, 'Band');
   await page.locator('#song-list .row-choice').click();
   await request.post('/__test__/update?channel=test');

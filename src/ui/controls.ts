@@ -148,13 +148,18 @@ export function switchControl(id: string, label: string, change: (checked: boole
   element.htmlFor = id;
   const text = document.createElement('span');
   text.textContent = label;
+  const input = switchInput(id, change);
+  element.append(text, input);
+  return {element, input};
+}
+/** Selve bryteren (D05). Stilen kommer fra `.check-option` rundt den. */
+export function switchInput(id: string, change: (checked: boolean) => void) {
   const input = document.createElement('input');
   input.id = id;
   input.type = 'checkbox';
   input.setAttribute('role', 'switch');
   input.addEventListener('change', () => change(input.checked));
-  element.append(text, input);
-  return {element, input};
+  return input;
 }
 export function rangeControl(options: {
   id: string;

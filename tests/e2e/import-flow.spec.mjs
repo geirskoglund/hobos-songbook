@@ -404,7 +404,7 @@ test.describe('#193 PDF', () => {
     context,
   }) => {
     await page.goto(url);
-    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+    await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
     expect((await page.locator('#song-file').getAttribute('accept')).split(',')).toContain('.pdf');
     const pdfReader = () =>
       page.evaluate(() =>

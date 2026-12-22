@@ -175,7 +175,7 @@ test('a raw draft blocks real worker reload and saved source/person fields reope
   request,
   context,
 }) => {
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await importAndOpenSong(page, 'offline.txt', '{t: Offline}\nOrd');
   await setCapo(page, 2);
   const field = await rawEditor(page);
@@ -216,7 +216,7 @@ test('an unsubmitted small value protects a real worker update without silently 
   page,
   request,
 }) => {
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await importAndOpenSong(page, 'felt.cho', '{t: Felt}\n{key: C}\n[C]Ord');
   await tool(page, 'Toneart');
   await page.getByRole('textbox', {name: 'Toneart', exact: true}).fill('D');

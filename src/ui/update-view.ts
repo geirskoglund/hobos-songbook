@@ -33,19 +33,22 @@ export function viewsBehind(view: UpdateView): UpdateView[] {
   return [view, ...(view.settingsReturn ? viewsBehind(view.settingsReturn) : [])];
 }
 /** Det raden viser. */
-const itemId = ({dataset}: HTMLElement) => dataset.songId ?? dataset.setlistId ?? dataset.songbookId ?? dataset.address;
+const itemId = ({dataset}: HTMLElement) =>
+  dataset.songId ?? dataset.setlistId ?? dataset.songbookId ?? dataset.address ?? dataset.itemId;
 const stateKey = (namespace: string) => `${namespace}:update-view`;
 const rows = (songId: string | null, page?: Page) => [
   ...document.querySelectorAll<HTMLElement>(
     page === 'setlists'
       ? '#setlist-list .row-choice'
-      : page === 'search'
-        ? '#search-results .row-choice'
-        : page === 'songbooks'
-          ? '#songbook-list .row-choice'
-          : songId || page === 'preview'
-            ? '#song-body .song-line, #song-body .comment, #song-body .unknown, #song-body .chorus > h2'
-            : '#song-list .row-choice',
+      : page === 'setlist'
+        ? '#setlist-items .list-row'
+        : page === 'search'
+          ? '#search-results .row-choice'
+          : page === 'songbooks'
+            ? '#songbook-list .row-choice'
+            : songId || page === 'preview'
+              ? '#song-body .song-line, #song-body .comment, #song-body .unknown, #song-body .chorus > h2'
+              : '#song-list .row-choice',
   ),
 ];
 /** Filene som er åpne og sidene som viser dem, slik visningen lagres (#180). */
@@ -76,7 +79,10 @@ export function captureView(focusId: string | null, open: OpenView = {}, setting
     ...open,
     songId,
   };
-  if (scrollY > 0 && ['library', 'reader', 'setlists', 'songbooks', 'search', 'preview'].includes(currentPage())) {
+  if (
+    scrollY > 0 &&
+    ['library', 'reader', 'setlists', 'setlist', 'songbooks', 'search', 'preview'].includes(currentPage())
+  ) {
     const content = rows(songId, currentPage()),
       top = readingTop(),
       index = content.findIndex(row => {

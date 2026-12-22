@@ -8,8 +8,8 @@ export interface UpdateParts {
   env: AppEnvironment;
   workers: Pick<ServiceWorkerContainer, 'controller' | 'getRegistration' | 'register' | 'addEventListener'>;
   workerURL: string;
-  offline: Pick<HTMLElement, 'textContent' | 'dataset'>;
-  status: Pick<HTMLElement, 'textContent'>;
+  /** Siden, som merkes med `data-ready` når appen er klar for bruk uten nett. */
+  page: Pick<HTMLElement, 'dataset'>;
   button: Pick<HTMLButtonElement, 'textContent' | 'disabled' | 'addEventListener'>;
   messages: Messages;
   beforeReload: (focusId: string | null) => void | Promise<void>;
@@ -29,8 +29,7 @@ export function appUpdates({
   env,
   workers,
   workerURL,
-  offline,
-  status,
+  page,
   button,
   messages,
   beforeReload,
@@ -40,16 +39,14 @@ export function appUpdates({
   build: buildOf = workerBuild,
 }: UpdateParts) {
   const ready = () => {
-    offline.textContent = 'Klart for bruk uten nett';
-    offline.dataset.ready = 'true';
+    page.dataset.ready = 'true';
   };
   /** Workeren som fulgte siden fra start. Den er aldri en ny versjon, også når siden er nyere enn den. */
   let initialController = workers.controller;
   let registration: ServiceWorkerRegistration | undefined;
   let checking = false,
     applying = false,
-    reloadAvailable = false,
-    manualRequested = false;
+    reloadAvailable = false;
   let announced: ServiceWorker | null = null,
     activationTarget: ServiceWorker | null = null;
   let inspection = 0;
@@ -69,11 +66,47 @@ export function appUpdates({
    */
   let quiet = false;
   const updateButton = {label: 'Oppdater', run: () => void applyUpdate(true)};
-  const beginMessage = () => (message = messages.begin(updateCase));
+  /**
+   * Trykket på Se etter oppdatering som ikke har fått svar ennå (#333). `downloading`: svaret venter på at en ny
+   * versjon lastes ned. Bare et trykk får svar; automatiske sjekker sier ikke fra.
+   */
+  let asked: {message: ReturnType<Messages['begin']>; downloading: boolean} | undefined;
+  const beginMessage = () => {
+    asked = undefined;
+    return (message = messages.begin(updateCase));
+  };
+  function ask() {
+    button.disabled = true;
+    asked = {message: beginMessage(), downloading: false};
+    asked.message.status('Ser etter oppdatering…');
+  }
+  /** Trykket venter på nedlastingen, og den pågår. */
+  const downloading = () => Boolean(asked?.downloading && registration?.installing);
+  function refuse(text: string) {
+    asked?.message.error(text);
+    asked = undefined;
+  }
+  /** Svarer på trykket når det ikke fantes en ny versjon. En ny versjon meldes av `inspect`. */
+  function answer(result: Awaited<ReturnType<typeof inspect>>) {
+    if (!asked || announced || result === 'stale' || downloading()) return;
+    if (result === 'unknown') refuse('Kunne ikke bekrefte versjonen. Prøv igjen.');
+    else if (!online()) refuse('Koble til nett for å se etter oppdateringer.');
+    else if (registration?.installing) {
+      asked.downloading = true;
+      asked.message.status('Laster ned oppdateringen…');
+    } else {
+      asked.message.info('Du har siste tilgjengelige versjon.');
+      asked = undefined;
+    }
+  }
+  /** Vurderer versjonene utenom en sjekk, som når en nedlasting er ferdig. Under en sjekk svarer sjekken. */
+  async function look() {
+    const result = await inspect();
+    if (!checking) answer(result);
+  }
   function failed(text: string) {
     applying = false;
     button.disabled = false;
-    status.textContent = text;
     if (!quiet) message?.error(text, updateButton);
     quiet = false;
   }
@@ -91,7 +124,6 @@ export function appUpdates({
   const matches = (worker: ServiceWorker | null) => worker?.scriptURL === workerURL;
   function clearNotice() {
     if (announced) {
-      status.textContent = '';
       // Brukeren lukket den ikke selv, så samme versjon kan meldes igjen.
       if (message?.open()) told = undefined;
       message?.end();
@@ -109,11 +141,15 @@ export function appUpdates({
     const installing = registration?.installing;
     if (installing && !watched.has(installing)) {
       watched.add(installing);
+      let downloaded = false;
       installing.addEventListener('statechange', () => {
-        if (installing.state === 'installed' || installing.state === 'activated') void inspect();
-        else if (installing.state === 'redundant' && !registration?.waiting) {
+        if (installing.state === 'installed' || installing.state === 'activated') {
+          downloaded = true;
+          void look();
+        } else if (installing.state === 'redundant' && !registration?.waiting) {
           quiet = false;
-          status.textContent = 'Oppdateringen kunne ikke lastes ned. Prøv igjen når nettet er tilgjengelig.';
+          // En versjon som var lastet ned, er byttet ut med en nyere.
+          if (!downloaded) refuse('Oppdateringen kunne ikke lastes ned. Prøv igjen når nettet er tilgjengelig.');
         }
       });
     }
@@ -146,9 +182,8 @@ export function appUpdates({
     }
     announced = candidate;
     reloadAvailable = registration?.waiting !== candidate;
-    status.textContent = 'En ny versjon er klar.';
     const version = `${info.sha} ${info.pr}`;
-    if (version !== told && !quiet) {
+    if ((version !== told || asked) && !quiet) {
       told = version;
       if (!choosing) {
         // Den nyeste meldingen gjelder: «Appen er oppdatert.» forsvinner (#325).
@@ -165,24 +200,17 @@ export function appUpdates({
     if (applying && workers.controller === activationTarget) {
       clearTimeout(activationTimer);
       void reload(); // reload() viser selv feilen, og lytteren har ingen som venter.
-    } else void inspect();
+    } else void look();
   });
   async function check(manual = false) {
     if (applying) return;
     if (checking) {
-      if (manual) {
-        manualRequested = true;
-        button.disabled = true;
-        status.textContent = 'Ser etter oppdatering…';
-      }
+      if (manual) ask();
       return;
     }
     checking = true;
     let result: Awaited<ReturnType<typeof inspect>> = 'none';
-    if (manual) {
-      button.disabled = true;
-      status.textContent = 'Ser etter oppdatering…';
-    }
+    if (manual) ask();
     try {
       if (!registration) {
         const existing = await workers.getRegistration(env.base);
@@ -197,9 +225,9 @@ export function appUpdates({
             active.postMessage({type: 'CLAIM'});
           }
           registration.addEventListener('updatefound', () => {
-            void inspect();
+            void look();
           });
-          void inspect();
+          void look();
         }
       }
       if (online()) {
@@ -207,33 +235,23 @@ export function appUpdates({
           registration = await workers.register(workerURL, {scope: env.base, updateViaCache: 'none'});
           if (new URL(registration.scope).pathname !== env.base) throw new Error('Feil worker-scope.');
           registration.addEventListener('updatefound', () => {
-            void inspect();
+            void look();
           });
         } else await registration.update();
-      } else if (!registration) offline.textContent = 'Åpne appen på nett for å gjøre den klar for bruk uten nett.';
-      result = await inspect();
-      if ((manual || manualRequested) && !announced && result !== 'stale') {
-        status.textContent =
-          result === 'unknown'
-            ? 'Kunne ikke bekrefte versjonen. Prøv igjen.'
-            : !online()
-              ? 'Koble til nett for å se etter oppdateringer.'
-              : registration?.installing
-                ? 'Laster ned oppdateringen…'
-                : 'Du har siste tilgjengelige versjon.';
       }
+      result = await inspect();
+      answer(result);
     } catch {
-      if (!registration) offline.textContent = 'Offline-oppsettet kunne ikke fullføres. Prøv igjen mens du er på nett.';
-      if (manual || manualRequested)
-        status.textContent = 'Kunne ikke hente oppdateringen. Prøv igjen når nettet er tilgjengelig.';
+      if (!downloading()) refuse('Kunne ikke hente oppdateringen. Prøv igjen når nettet er tilgjengelig.');
     } finally {
       checking = false;
-      manualRequested = false;
       // `stale`: en nyere vurdering pågår, og svarer selv.
       if (!announced && result !== 'stale') noneFound();
       // Trykket kom mens appen alt så etter, og versjonen var vurdert.
       else if (quiet && announced && !applying && !reloading) void inspect();
       if (!applying) button.disabled = false;
+      // Trykket fikk ikke svar, fordi en nyere vurdering tok over eller nedlastingen ble ferdig under sjekken.
+      if (asked && !downloading()) void look();
     }
   }
   /** `chosen`: brukeren har trykket Oppdater på en melding, også om versjonen ikke lenger er bekreftet. */
@@ -267,14 +285,13 @@ export function appUpdates({
     }
     if (registration?.waiting !== announced) {
       told = undefined; // Versjonen ble byttet ut mens den ble vurdert. Den nye meldes på nytt.
-      await check(true);
+      await check(!quiet);
       return;
     }
     activationTarget = announced;
     applying = true;
     button.disabled = true;
-    status.textContent = 'Tar i bruk den nye versjonen…';
-    if (!quiet) message?.status(status.textContent);
+    if (!quiet) message?.status('Tar i bruk den nye versjonen…');
     try {
       activationTarget.postMessage({type: 'SKIP_WAITING'});
       activationTimer = setTimeout(() => {
@@ -294,6 +311,8 @@ export function appUpdates({
   function updateNow() {
     if (applying || reloading) return;
     quiet = true;
+    // Oppdater nå tar over for et trykk på Se etter oppdatering som venter på svar.
+    if (asked) beginMessage().end();
     void check();
   }
   return {check, updateNow};

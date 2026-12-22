@@ -103,7 +103,7 @@ Før en testutgave meldes klar: kontroller at Pages-kjøringen er grønn, og at 
 
 Automatiske tester kjører i Chromium mot en Dropbox-simulator. Følgende må prøves på testadressen, på fysisk iPad/Safari og Android/Chrome, både i nettleser og som installert PWA, når en endring berører det:
 
-1. **Offline:** Vent på «Klart for bruk uten nett», lukk appen helt, slå på flymodus og åpne igjen. Sanger og innstillinger skal være der.
+1. **Offline:** Åpne appen på nett og la den stå åpen i omtrent et halvt minutt. Lukk den helt, slå på flymodus og åpne igjen. Sanger og innstillinger skal være der.
 2. **Oppdatering:** La appen stå åpen mens en ny testutgave publiseres. Meldingen «En ny versjon av appen er tilgjengelig.» skal komme, og «Oppdater» skal vise ny commit med samme skjerm og lesested. Slett aldri nettleserdata for å få en oppdatering.
 3. **Berøring og tastatur:** Long press, dra akkorder og notater, skjermtastatur under Råtekst og taggknapper, safe-area, orientering og 320 px bredde. Nedtrekk øverst i en sang skal ikke laste siden på nytt på Android.
 4. **Dropbox, med egne prøvedata:** Koble til, synkroniser begge veier mellom to enheter, prøv konflikt, offline og avbrudd. Frakobling skal beholde lokale data.

@@ -76,7 +76,7 @@ localStorage-nøkler, alle med prefikset `<namespace>:`:
 
 | Nøkkel | Innhold |
 | --- | --- |
-| `display` | Skriftstørrelse, skjema- og dynamikkvisning, tema |
+| `display` | Valgene i Innstillinger, også hva sangradene viser i Sanger og i setlister, og tema |
 | `app-versions` | SHA og PR for versjonene enheten har hatt (de siste 100), så «Appen er oppdatert.» ikke gjentas for en versjon brukeren ikke har bedt om |
 | `songbook-filter` | Valgt sangbok; tom streng betyr Alle |
 | `sync-diagnostics-v1` | Inntil 20 lokale synkrapporter |
@@ -88,7 +88,7 @@ Dropbox-tilkoblingen, med access- og refresh-token, og ventetiden Dropbox sist b
 - Workbox genererer én `sw.js` per kanal med alt appskallet i precache, også fonter og ikoner. Ingen runtime-cache av Dropbox eller eksterne tjenester. Bred `cleanupOutdatedCaches` er av.
 - Søket hos LRCLIB (`src/adapters/lyrics.ts`) går bare på nettet, uten cache, og svaret holdes bare i minnet.
 - Registeret over sangfiler ([SONG_REGISTER](SONG_REGISTER.md)) følger med i precache som en egen fil. Det leses først når søket trenger det (`src/domain/song-register.ts`), aldri ved oppstart, og legges aldri på Dropbox.
-- Appen lover offline først når workeren er ferdig installert. Manglende workerstøtte gir ingen falsk klarstatus.
+- `<html>` får `data-ready` først når workeren er ferdig installert og appen kan brukes uten nett. Merket vises ikke; E2E-testene venter på det.
 - `src/app-updates.ts` ser etter oppdatering ved oppstart, fokus, nettilbakekomst og hvert minutt mens appen er synlig. `updateViaCache: none`.
 - Varsel om ny versjon krever at den ventende workeren melder en annen SHA eller PR enn den som kjører (`src/worker-build.ts`). `waiting` eller `controllerchange` alene er ikke nok.
 - Aktivering krever eksplisitt trykk (`SKIP_WAITING`). Omlasting venter på lagringskøen og stopper ved ulagret arbeid eller lagringsfeil.

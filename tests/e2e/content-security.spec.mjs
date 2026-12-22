@@ -15,7 +15,7 @@ const unknown = [
   'https://gist.githubusercontent.com/prove',
   'http://lrclib.net/api/search',
 ];
-const ready = page => expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+const ready = page => expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
 /** Alle adresser utenfor appen svarer, så bare vernet kan stanse dem. */
 const openInternet = context =>
   context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route =>

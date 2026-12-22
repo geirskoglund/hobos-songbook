@@ -158,9 +158,9 @@ test('uten støtte gjør skjermvåkenheten ingenting og kaster ingen feil', () =
 });
 
 test('uten støtte er bryteren deaktivert og av, og det lagrede valget endres ikke', () => {
-  assert.deepEqual(keepAwakeSwitch(false, true), {checked: false, disabled: true, unsupported: true});
-  assert.deepEqual(keepAwakeSwitch(true, true), {checked: true, disabled: false, unsupported: false});
-  assert.deepEqual(keepAwakeSwitch(true, false), {checked: false, disabled: false, unsupported: false});
+  assert.deepEqual(keepAwakeSwitch(false, true), {checked: false, disabled: true});
+  assert.deepEqual(keepAwakeSwitch(true, true), {checked: true, disabled: false});
+  assert.deepEqual(keepAwakeSwitch(true, false), {checked: false, disabled: false});
   assert.equal(savedKeepAwake(false, false, true), true);
   assert.equal(savedKeepAwake(false, false, false), false);
   assert.equal(savedKeepAwake(true, false, true), false);

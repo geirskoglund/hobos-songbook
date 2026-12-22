@@ -161,7 +161,7 @@ test('a local error can be copied after an offline restart without Dropbox', asy
   await stubClipboard(page);
   const mock = await dropboxMock(context);
   await page.goto(url);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect.poll(() => Boolean(mock.find('/.app/library.json'))).toBe(true);
   await syncPage(page);
   await fail(page, mock);

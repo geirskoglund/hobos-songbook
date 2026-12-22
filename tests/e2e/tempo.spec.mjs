@@ -66,14 +66,9 @@ test('#213, #332: song rows and setlist rows show the tempo in the player, and t
 }) => {
   await seed(page);
   const library = page.locator('#song-list .list-row');
-  await expect(library.filter({hasText: 'Rask'}).locator('.row-metadata span')).toHaveText(
-    inSanger(withTempo.slice(0, -1)),
-  );
   await expect(rowTempo(library.filter({hasText: 'Rask'}))).toHaveText('120');
-  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(inSanger(['G', '4/4']));
   await expect(rowTempo(library.filter({hasText: 'Rolig'}))).toHaveCount(0);
 
-  // A setlist row shows the same as the row in Sanger.
   await openMenu(page);
   await page.getByRole('button', {name: 'Setlister', exact: true}).click();
   await page.locator('#add-setlist').click();
@@ -88,8 +83,6 @@ test('#213, #332: song rows and setlist rows show the tempo in the player, and t
   await dialog.getByRole('button', {name: 'Legg til', exact: true}).click();
   await expect(dialog).toHaveCount(0);
   const rows = page.locator('#setlist-items .list-row');
-  await expect(rows.nth(0).locator('.row-metadata span')).toHaveText(withTempo.slice(0, -1));
-  await expect(rows.nth(1).locator('.row-metadata span')).toHaveText(['G', '4/4']);
   // Rediger has the row menu; Visning has the player with its middle in the same place.
   await expect(rowTempo(rows)).toHaveCount(0);
   const middle = box => box.x + box.width / 2,

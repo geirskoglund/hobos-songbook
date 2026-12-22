@@ -189,8 +189,6 @@ for (const width of [320, 768, 1440]) {
     test('Innstillinger: D05 and D06', async ({page}) => {
       await openSettings(page);
       await expect(page.locator('#show-grids')).toBeVisible();
-      // Wait for the service worker, so the offline status shows its final text.
-      await expect(page.locator('#offline-status')).toHaveText('Klart for bruk uten nett', {timeout: 30000});
       await shot(page, `innstillinger-hvile-${width}`);
       await page.locator('#show-dynamics').setChecked(false);
       await expect(page.locator('#show-dynamics')).not.toBeChecked();

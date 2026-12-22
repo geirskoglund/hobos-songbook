@@ -47,6 +47,30 @@ export function songTempo(
   return shownTempo(songHead(song).tempo, personal, importedSong(song)) ?? 0;
 }
 
+/** Opplysningene brukeren har valgt å se på sangradene i en liste (#333). */
+export interface RowChoices {
+  key: boolean;
+  capo: boolean;
+  tuning: boolean;
+  time: boolean;
+  /** Avspilleren for tempoet. */
+  tempo: boolean;
+}
+/** Sanger kan også vise sangboken når Alle er valgt. */
+export interface LibraryChoices extends RowChoices {
+  book: boolean;
+}
+export const allShown: RowChoices = {key: true, capo: true, tuning: true, time: true, tempo: true};
+
+/** Tempoet i avspilleren på raden; 0, og ingen avspiller, uten tempo eller når avspilleren er valgt bort. */
+export function rowTempo(
+  song: Parameters<typeof songTempo>[0],
+  personal: Parameters<typeof songTempo>[1],
+  shown: RowChoices,
+): number {
+  return shown.tempo ? songTempo(song, personal) : 0;
+}
+
 /** Eget tempo kan bare settes i en importert sang uten tempo (#223). */
 export function personalTempoAllowed(song: number | null, imported: boolean): boolean {
   return imported && !song;
@@ -54,21 +78,28 @@ export function personalTempoAllowed(song: number | null, imported: boolean): bo
 
 /**
  * Sangradens undertekst, i samme rekkefølge som pillene: faktisk toneart, personlig capo med
- * grepstoneart, alternativ stemming og takt. Capo 0 og standard stemming vises ikke.
+ * grepstoneart, alternativ stemming og takt. Capo 0 og standard stemming vises ikke, og heller ikke det
+ * brukeren har valgt bort i listen (`shown`).
  */
 export function songDetails(
   song: Pick<Song, 'id' | 'original' | 'title' | 'origin'>,
   personal: Pick<SongPersonal, 'capo' | 'tuning'> | undefined,
+  shown: RowChoices = allShown,
 ): string[] {
   const parsed = songHead(song);
-  const details = parsed.key ? [parsed.key] : [];
-  if (personal?.capo) {
+  const details = parsed.key && shown.key ? [parsed.key] : [];
+  if (personal?.capo && shown.capo) {
     const key = gripKey(parsed.key, personal.capo);
     details.push(`Capo ${personal.capo}${key ? `: ${key}` : ''}`);
   }
-  if (personal?.tuning) details.push(`Stemming: ${personal.tuning}`);
-  details.push(parsed.time);
+  if (personal?.tuning && shown.tuning) details.push(`Stemming: ${personal.tuning}`);
+  if (shown.time) details.push(parsed.time);
   return details;
+}
+
+/** Underteksten på en sang som mangler i en setliste: den sist kjente tonearten. */
+export function lastKnownDetails(key: string | null, shown: RowChoices): string[] {
+  return key && shown.key ? [key] : [];
 }
 
 /** Underteksten på raden i Søk: som i Sanger, med tempoet sist når det er satt. */
