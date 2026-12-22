@@ -56,14 +56,16 @@ async function seed(page) {
 }
 
 const withTempo = ['Am', 'Capo 2: Gm', 'Stemming: Drop D', '3/4', '120 BPM'];
+/** #326: i Sanger med Alle valgt står sangboknavnet først. */
+const inSanger = details => ['Standard', ...details];
 
 test('#213: tempo is shown last on song rows, setlist rows and pills; a song without tempo shows nothing', async ({
   page,
 }) => {
   await seed(page);
   const library = page.locator('#song-list .list-row');
-  await expect(library.filter({hasText: 'Rask'}).locator('.row-metadata span')).toHaveText(withTempo);
-  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4']);
+  await expect(library.filter({hasText: 'Rask'}).locator('.row-metadata span')).toHaveText(inSanger(withTempo));
+  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(inSanger(['G', '4/4']));
 
   // A setlist row shows the same as the row in Sanger.
   await openMenu(page);
@@ -155,7 +157,9 @@ test('#214: Tempo in Filinnhold: tap a tempo, adjust with plus, see it on the so
   const pills = page.locator('.song-metadata > *');
   await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', '121 BPM']);
   await page.locator('#back').click();
-  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4', '121 BPM']);
+  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(
+    inSanger(['G', '4/4', '121 BPM']),
+  );
 
   // A long press on the value removes the tempo at once.
   await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
@@ -170,7 +174,7 @@ test('#214: Tempo in Filinnhold: tap a tempo, adjust with plus, see it on the so
   await page.keyboard.press('Escape');
   await expect(pills).toHaveText(['G', 'Uten capo', 'Standard stemming', '4/4', 'Uten tempo']);
   await page.locator('#back').click();
-  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4']);
+  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(inSanger(['G', '4/4']));
 });
 
 test('#214 7: leaving the song or Rediger during a measurement saves it like closing the control, without asking', async ({
@@ -326,7 +330,7 @@ test('#223 4: a personal tempo on an imported song without tempo is shown on the
     pills = page.locator('.song-metadata > *');
   const tempo = async () => (await savedPersonal(page)).find(item => item.songId === 'delt')?.tempo;
   const file = async () => (await savedSongs(page)).find(item => item.id === 'delt').original;
-  await expect(row).toHaveText(['D', '4/4']);
+  await expect(row).toHaveText(inSanger(['D', '4/4']));
 
   // Egentilpasning has Tempo after Stemming; the control shows only the personal tempo.
   await library.filter({hasText: 'Delt'}).locator('.row-choice').click();
@@ -362,7 +366,7 @@ test('#223 4: a personal tempo on an imported song without tempo is shown on the
   await expect(pills).toHaveText(['D', '4/4', '100 BPM']);
   await expect(pills.last()).toHaveClass(/(^| )song-key( |$)/);
   await page.locator('#back').click();
-  await expect(row).toHaveText(['D', '4/4', '100 BPM']);
+  await expect(row).toHaveText(inSanger(['D', '4/4', '100 BPM']));
 
   // «Uten tempo» removes the personal tempo, and the song has no tempo again.
   await library.filter({hasText: 'Delt'}).locator('.row-choice').click();
@@ -378,7 +382,7 @@ test('#223 4: a personal tempo on an imported song without tempo is shown on the
   await page.keyboard.press('Escape');
   await expect(pills).toHaveText(['D', 'Uten capo', 'Standard stemming', '4/4', 'Uten tempo']);
   await page.locator('#back').click();
-  await expect(row).toHaveText(['D', '4/4']);
+  await expect(row).toHaveText(inSanger(['D', '4/4']));
   expect(await file()).toBe(imported.original);
 });
 
@@ -404,9 +408,11 @@ test('#223 2, 3: Tempo in Egentilpasning is disabled in own songs and in importe
   const library = page.locator('#song-list .list-row'),
     pills = page.locator('.song-metadata > *'),
     personalTempo = page.locator('#edit-panel-personal').getByRole('button', {name: 'Tempo', exact: true});
-  await expect(library.filter({hasText: 'Delt'}).locator('.row-metadata span')).toHaveText(['D', '4/4', '120 BPM']);
-  await expect(library.filter({hasText: 'Rask'}).locator('.row-metadata span')).toHaveText(withTempo);
-  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(['G', '4/4']);
+  await expect(library.filter({hasText: 'Delt'}).locator('.row-metadata span')).toHaveText(
+    inSanger(['D', '4/4', '120 BPM']),
+  );
+  await expect(library.filter({hasText: 'Rask'}).locator('.row-metadata span')).toHaveText(inSanger(withTempo));
+  await expect(library.filter({hasText: 'Rolig'}).locator('.row-metadata span')).toHaveText(inSanger(['G', '4/4']));
 
   for (const [title, shown] of [
     ['Delt', ['D', '4/4', '120 BPM']],

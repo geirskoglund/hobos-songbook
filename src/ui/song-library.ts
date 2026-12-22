@@ -2,7 +2,7 @@ import {byId} from './dom.ts';
 import {alphabetStrip} from './alphabet-strip.ts';
 import {listReturn, type UpdateView} from './update-view.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
-import {rowStatuses, songDetails} from '../domain/song-details.ts';
+import {rowStatuses, songDetails, songRowDetails} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import {compareSongs, importedSong} from '../domain/song.ts';
 import {songDownload} from '../domain/download.ts';
@@ -128,7 +128,8 @@ export function startSongLibrary(
   const drawn = new Map<string, {song: Song; shown: string; row: HTMLLIElement; main: HTMLButtonElement}>();
   /** Raden til sangen. Den tegnes bare på nytt når det den viser, er endret (#282). */
   function rowOf(song: Song, personal: Parameters<typeof songDetails>[1]) {
-    const details = songDetails(song, personal),
+    const book = songbooks.find(known => known.id === song.songbookId)?.name,
+      details = songRowDetails(songDetails(song, personal), selectedBook, book),
       statuses = rowStatuses(song, options.published(song.id)),
       shown = JSON.stringify([song.title, details, statuses]),
       known = drawn.get(song.id);

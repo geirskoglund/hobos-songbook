@@ -885,8 +885,10 @@ test('#133: song rows show the same details as Sanger, and Fjern in Rediger remo
   await expect(rows.nth(0).locator('.row-metadata span')).toHaveText(['G', '4/4']);
   await expect(rows.nth(1).locator('.row-metadata span')).toHaveText(['Am', 'Capo 2: Gm', 'Stemming: Drop D', '4/4']);
   await expect(rows.nth(2).locator('.row-metadata span')).toHaveText(['4/4']);
-  // The same text as the rows in Sanger.
-  expect(library.toSorted()).toEqual((await rows.locator('.row-text').allTextContents()).toSorted());
+  // The same text as the rows in Sanger, where Alle also puts the songbook name first (#326).
+  const titles = await rows.locator('.row-title').allTextContents(),
+    details = await rows.locator('.row-metadata').allTextContents();
+  expect(library.toSorted()).toEqual(titles.map((title, i) => `${title}Standard${details[i]}`).toSorted());
   // F04: Rediger has an H04 row menu on every row.
   await expect(rows.locator('.row-menu')).toHaveCount(3);
   await page.locator('#setlist-item-menu-' + (await rows.nth(1).getAttribute('data-item-id'))).click();

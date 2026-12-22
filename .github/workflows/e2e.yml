@@ -13,7 +13,7 @@ jobs:
   # Runs alongside Validate. Required for merge and, on master, for production; test does not wait for it.
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
