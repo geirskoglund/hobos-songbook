@@ -108,7 +108,7 @@ test('v1 upgrades atomically, preserves every stored field and remains stable of
     songbooks: [{id: 'standard', name: 'Standard'}],
     setlists: [],
   });
-  await expect(page.locator('.row-metadata')).toHaveText('AmCapo 3: F#mStemming: DADGAD4/4');
+  await expect(page.locator('.row-metadata')).toHaveText('StandardAmCapo 3: F#mStemming: DADGAD4/4');
   await chooseBook(page, 'Standard');
   await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
   await page.reload();
