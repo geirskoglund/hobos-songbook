@@ -6,6 +6,7 @@ import {
   shownTempo,
   songDetails,
   songHead,
+  songRowDetails,
   tempoText,
 } from '../src/domain/song-details.ts';
 
@@ -27,6 +28,24 @@ test('song row metadata follows the pills: key, capo, tuning, time, tempo', () =
     '120 BPM',
   ]);
   assert.deepEqual(songDetails(song('{key: G}\n{tempo: 96}'), undefined), ['G', '4/4', '96 BPM']);
+});
+
+test('#326: with Alle chosen in Sanger, the songbook name comes first, without a label', () => {
+  const vise = song('{key: G}\n{time: 4/4}');
+  assert.deepEqual(songRowDetails(songDetails(vise, undefined), null, 'Viser'), ['Viser', 'G', '4/4']);
+  assert.deepEqual(songRowDetails(songDetails(imported('{key: G}'), undefined), null, 'Viser'), ['Viser', 'G', '4/4']);
+});
+
+test('#326: with a songbook chosen in Sanger, the row shows no songbook name', () => {
+  assert.deepEqual(songRowDetails(songDetails(song('{key: G}'), undefined), 'viser', 'Viser'), ['G', '4/4']);
+});
+
+test('#326: with Alle chosen and nothing else to show, the row shows only the songbook name', () => {
+  assert.deepEqual(songRowDetails([], null, 'Viser'), ['Viser']);
+});
+
+test('#326: a songbook without a known name adds nothing to the row', () => {
+  assert.deepEqual(songRowDetails(['G', '4/4'], null, undefined), ['G', '4/4']);
 });
 
 test('song row metadata shows nothing for tempo without a valid tempo', () => {

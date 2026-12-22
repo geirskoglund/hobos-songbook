@@ -66,6 +66,14 @@ export function songDetails(
 }
 
 /**
+ * #326: Underteksten på sangraden i Sanger. Med Alle valgt (`selectedBook` er null) står sangboknavnet
+ * først, uten ledetekst; med en sangbok valgt vises det ikke.
+ */
+export function songRowDetails(details: string[], selectedBook: string | null, book: string | undefined): string[] {
+  return selectedBook === null && book ? [book, ...details] : details;
+}
+
+/**
  * #196: statusikonet på raden i Sanger og Setlister. Importert innhold er alltid merket. Eget innhold
  * er merket publisert når det ligger i Shared; `published` er bare sann med Dropbox-tilkobling.
  */
