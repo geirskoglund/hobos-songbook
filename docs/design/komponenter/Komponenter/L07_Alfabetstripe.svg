@@ -1,0 +1,43 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="600" viewBox="0 0 220 600" role="img">
+  <title>L07 Alfabetstripe: vanlige, dempede og uthevet bokstav, med den store bokstaven ved fingeren</title>
+  <defs>
+    <filter id="skygge" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#000000" flood-opacity="0.6"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="220" height="600" fill="#272421"/>
+  <rect x="150" y="30" width="32" height="540" rx="16" fill="#403831" fill-opacity="0.7"/>
+  <text x="166" y="39" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">#</text>
+  <text x="166" y="57" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">A</text>
+  <text x="166" y="75" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">B</text>
+  <text x="166" y="93" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">C</text>
+  <text x="166" y="111" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">D</text>
+  <text x="166" y="129" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">E</text>
+  <text x="166" y="147" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">F</text>
+  <text x="166" y="165" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">G</text>
+  <text x="166" y="183" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">H</text>
+  <text x="166" y="201" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">I</text>
+  <text x="166" y="219" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">J</text>
+  <text x="166" y="237" fill="#E2C097" font-size="16" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">K</text>
+  <text x="166" y="255" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">L</text>
+  <text x="166" y="273" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">M</text>
+  <text x="166" y="291" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">N</text>
+  <text x="166" y="309" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">O</text>
+  <text x="166" y="327" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">P</text>
+  <text x="166" y="345" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">Q</text>
+  <text x="166" y="363" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">R</text>
+  <text x="166" y="381" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">S</text>
+  <text x="166" y="399" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">T</text>
+  <text x="166" y="417" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">U</text>
+  <text x="166" y="435" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">V</text>
+  <text x="166" y="453" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">W</text>
+  <text x="166" y="471" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">X</text>
+  <text x="166" y="489" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">Y</text>
+  <text x="166" y="507" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">Z</text>
+  <text x="166" y="525" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">Æ</text>
+  <text x="166" y="543" fill="#C7BAA9" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">Ø</text>
+  <text x="166" y="561" fill="#F4EDE3" font-size="13" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">Å</text>
+  <circle cx="98.5" cy="237" r="36" filter="url(#skygge)" fill="#403831" stroke="#8F7B69" stroke-width="1"/>
+  <text x="98" y="237" fill="#F4EDE3" font-size="34" font-weight="600" font-family="Inter,Arial,sans-serif" text-anchor="middle" dominant-baseline="central">K</text>
+</svg>
