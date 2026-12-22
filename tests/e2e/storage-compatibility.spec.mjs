@@ -128,7 +128,7 @@ test('the previously published v4 database upgrades without downgrade, replaceme
   await expect(page.locator('#songbook-list .row-choice')).toHaveText(['Min bok1 sang']);
   await page.locator('#songbook-my-book').click();
   await expect(page.locator('#songbook-filter')).toHaveText('Min bok');
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await page.reload();
   await expect(page.locator('#songbook-filter')).toHaveText('Min bok');
   expect(await snapshot(page)).toEqual(before);

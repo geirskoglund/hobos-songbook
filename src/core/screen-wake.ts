@@ -60,7 +60,7 @@ export function screenWake(api: ScreenWakeApi | undefined) {
 
 /** Bryteren «Hold skjermen våken»: deaktivert og av når enheten mangler støtte. */
 export function keepAwakeSwitch(supported: boolean, stored: boolean) {
-  return {checked: supported && stored, disabled: !supported, unsupported: !supported};
+  return {checked: supported && stored, disabled: !supported};
 }
 
 /** Uten støtte beholdes det lagrede valget, så det gjelder som før på andre enheter. */

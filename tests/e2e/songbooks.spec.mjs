@@ -674,7 +674,7 @@ for (const width of [320, 768, 1440])
   test(`shared list and D10 fit ${width}px with long names, keyboard and offline CRUD`, async ({page, context}) => {
     await page.setViewportSize({width, height: 700});
     await page.goto(url);
-    await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+    await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
     await context.setOffline(true);
     await goBooks(page);
     const name = 'Langt navn æøå '.repeat(9).trim();
@@ -716,7 +716,7 @@ test('worker update restores book-list position, menu and Settings return and pr
 }) => {
   await page.setViewportSize({width: 390, height: 600});
   await page.goto(url);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await goBooks(page);
   for (let i = 0; i < 9; i++) await createBook(page, `Bok ${i}`);
   await page.locator('#songbook-list .row-choice').nth(7).scrollIntoViewIfNeeded();
@@ -760,7 +760,7 @@ test('#295: an update from Sangbøker comes back there when a setlist has an old
 }) => {
   await page.setViewportSize({width: 390, height: 600});
   await seed(page);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await goBooks(page);
   for (let i = 0; i < 9; i++) await createBook(page, `Bok ${i}`);
   const row = page.locator('#songbook-list .row-choice').nth(7);

@@ -165,7 +165,7 @@ test('#208 1, 7: with Dropbox connected, Filer stands right under Publisering, a
 
 test('#208 8: an app update keeps Filer as the active page', async ({page, request}) => {
   await page.goto(url);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await goFiles(page);
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());

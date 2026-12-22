@@ -31,10 +31,10 @@ test('#315: the register is read first in Søk, also offline, and a song that ca
     if (/\/register-[^/]+\.js$/.test(request.url())) read.push(request.url());
   });
   await seed(page, [song('a', 'Road song')]);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await context.setOffline(true);
   await page.reload();
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   expect(read).toEqual([]);
 
   await goSearch(page);
@@ -112,7 +112,7 @@ test('#315: a song from the net is shown as in the app, and Tilbake, Innstilling
   // En oppdatering går til søket, og Søk i menyen gir et tomt felt.
   await hit.click();
   await expect(title(page)).toHaveText('Prøvesang');
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
   await updateButton(page).click();
@@ -144,7 +144,7 @@ test("#316: Importer makes the shown song the user's own, also offline, and Tilb
     page,
     Array.from({length: 6}, (_, i) => song(`s${i}`, `Road ${i}`)),
   );
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await goSearch(page);
   await field(page).fill('road');
   await page.locator('#search-more-online').click();

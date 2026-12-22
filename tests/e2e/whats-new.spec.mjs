@@ -4,7 +4,7 @@ import {importAndOpenSong, openSettings, openMenu, editSong, tool, fillValue, up
 // #319: loggen «Hva er nytt» og meldingen etter en oppdatering. Innholdet i loggen her er fast og står i
 // scripts/prepare-e2e.mjs; reglene for datoer og rekkefølge prøves i tests/whats-new.test.mjs.
 const url = '/hobos-songbook/test/';
-const ready = page => expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+const ready = page => expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
 const updated = page => page.locator('.message').filter({hasText: 'Appen er oppdatert.'});
 const openLog = page => page.locator('#settings').getByRole('button', {name: 'Hva er nytt', exact: true});
 const back = page => page.locator('#back');

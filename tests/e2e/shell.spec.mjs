@@ -2,7 +2,7 @@ import {test, expect} from './fixtures.mjs';
 import {importAndOpenSong, savedSongs, original, openSettings, setDisplay, openMenu} from './song-helpers.mjs';
 
 const base = '/hobos-songbook/';
-const ready = page => expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+const ready = page => expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
 async function metadata(page) {
   return page.evaluate(async () => (await fetch('./build-info.json')).json());
 }
@@ -200,13 +200,16 @@ test('both real workers reopen offline; PR changes and updates preserve both dat
   );
 });
 
-test('failed worker registration gives a truthful status and leaves the shell readable', async ({browser}) => {
+test('failed worker registration leaves the shell readable, without a message or a false ready mark', async ({
+  browser,
+}) => {
   const context = await browser.newContext({serviceWorkers: 'block'}),
     page = await context.newPage();
   await page.goto(base + 'test/');
   await expect(page.locator('#library-title')).toBeVisible();
-  await expect(page.locator('#offline-status')).toContainText('kunne ikke fullføres');
-  await expect(page.locator('#offline-status')).not.toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('#add-song')).toBeEnabled();
+  await expect(page.locator('.message')).toHaveCount(0);
+  await expect(page.locator('html')).not.toHaveAttribute('data-ready', 'true');
   await context.close();
 });
 

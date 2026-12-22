@@ -95,7 +95,7 @@ test('#313: Vis flere, and Tilbake from a song to the same search at the hit, wi
   await expect(hits(page)).toHaveCount(25);
   await hit.click();
   await expect(page.locator('#song-title')).toBeVisible();
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await request.post('/__test__/update?channel=test');
   await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
   await updateButton(page).click();
@@ -194,7 +194,7 @@ test('#313: songs saved by a newer version give Oppdater nå, which updates the 
       }),
   );
   await page.goto('/hobos-songbook/test/');
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await goSearch(page);
   await request.post('/__test__/update?channel=test');
   await errorMessages(page).getByRole('button', {name: 'Oppdater nå', exact: true}).click();

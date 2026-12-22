@@ -35,6 +35,7 @@ export function startSetlists(
     songs: () => readonly Song[];
     /** Undertekst på sangraden, som i Sanger. */
     details: (song: Song) => string[];
+    missingDetails: (key: string | null) => string[];
     /** Tempoet som spilles av fra sangraden, som i Sanger. */
     tempo: (song: Song) => number;
     tempoPlayer: TempoPlayer;
@@ -105,6 +106,7 @@ export function startSetlists(
   const detail = setlistPage(storage, options.library, {
     songs: options.songs,
     details: options.details,
+    missingDetails: options.missingDetails,
     tempo: options.tempo,
     tempoPlayer: options.tempoPlayer,
     books: options.localBooks,
@@ -385,6 +387,8 @@ export function startSetlists(
     modeButton: detail.modeButton,
     draw,
     shown,
+    /** #333: brukeren har endret hva sangradene viser. */
+    rowsChanged: showOpen,
     songsChanged,
     /** Elementet som vises fra setlisten, også om det er fjernet fra setlisten i mellomtiden. */
     playing: () => (playing ? (playlist().find(item => item.id === playing) ?? null) : undefined),

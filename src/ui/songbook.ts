@@ -34,6 +34,7 @@ import {searchPage} from './search.ts';
 import {setlistEntryPage} from './setlist-entry.ts';
 import {setlistSwipe, slideSetlist} from './setlist-swipe.ts';
 import type {SetlistItem} from '../domain/setlist.ts';
+import {lastKnownDetails} from '../domain/song-details.ts';
 import {showUpdated} from './app-update-messages.ts';
 
 /**
@@ -44,6 +45,10 @@ import {showUpdated} from './app-update-messages.ts';
 export function startSongbook(saved: SavedConnection, messages: Messages, updated: boolean, updateNow: () => void) {
   const storage = songStorage(__APP_ENV__.namespace);
   const tempoPlayer = createTempoPlayer();
+  const display = startDisplaySettings(messages, () => {
+    library.rowsChanged();
+    setlists.rowsChanged();
+  });
   const library = startSongLibrary(storage, messages, {
     cachedPublication: () => cloud.cachedPublication(),
     accepted: snapshot => {
@@ -65,6 +70,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     },
     open: (song, from) => void songPage.open(song, from),
     tempoPlayer,
+    rows: display.rows,
     importing: () => importer.importing(),
     blocked: () => songPage.blocked(),
     add: action => void importer.choose(action),
@@ -89,8 +95,9 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     selected: library.selected,
     select: library.select,
     songs: library.songs,
-    details: library.details,
-    tempo: library.tempo,
+    details: library.setlistDetails,
+    missingDetails: key => lastKnownDetails(key, display.rows().setlist),
+    tempo: library.setlistTempo,
     tempoPlayer,
     localBooks: library.localBooks,
     bookName: id => bookManager.bookName(id),
@@ -333,7 +340,6 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     );
     if (left && page === 'publication') void publication.open();
   }
-  startDisplaySettings();
   drawWhatsNew();
   let updateNotice: ReturnType<Messages['begin']> | undefined;
   /** #319: loggen åpnes fra Innstillinger og fra meldingen etter en oppdatering, som da er lest. */
@@ -413,6 +419,8 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       settingsReturn = view.settingsReturn;
       if (view.page === 'publication' && !cloud.account()) view.page = 'library';
       if (view.page === 'search') await search.refresh();
+      // Er det endret hva radene viser, får de rett høyde før listen vises der den sto (#333).
+      if (view.page === 'library') await library.drawn();
       await restoreUpdateView(view, () => true);
       songPage.editButton.hidden = besideFiles(view.page) || !songPage.activeId();
       focusUpdateView(view);

@@ -47,9 +47,11 @@ export function setlistPage(
   library: Pick<SongLibrary, 'saved' | 'saveInBook'>,
   options: {
     songs: () => readonly Song[];
-    /** #119 F08: samme undertekst som sangraden i Sanger. */
+    /** #119 F08: underteksten på sangraden. */
     details: (song: Song) => string[];
-    /** Tempoet som spilles av fra sangraden, som i Sanger; 0 uten tempo. */
+    /** #119 F23: underteksten på en sang som mangler i biblioteket, med den sist kjente tonearten. */
+    missingDetails: (key: string | null) => string[];
+    /** Tempoet som spilles av fra sangraden; 0 uten avspiller. */
     tempo: (song: Song) => number;
     tempoPlayer: TempoPlayer;
     books: () => readonly Songbook[];
@@ -212,7 +214,7 @@ export function setlistPage(
     return {
       title: song?.title ?? item.title,
       // F23: en sang som mangler i biblioteket, viser tittelen og den sist kjente tonearten.
-      details: song ? options.details(song) : item.key ? [item.key] : [],
+      details: song ? options.details(song) : options.missingDetails(item.key),
       tempo: setlistTempo(item, song, editing, options.tempo),
     };
   }

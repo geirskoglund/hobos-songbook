@@ -106,7 +106,7 @@ test('one measured header boundary follows a real layout change', async ({page})
 });
 test('font files are precached and load after a new offline page', async ({page, context}) => {
   await page.goto(url);
-  await expect(page.locator('#offline-status')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await importAndOpenSong(page, 'font.txt', '{t: Norske tegn}\nÆrlig øving på åser');
   await page.evaluate(() => document.fonts.ready);
   expect(

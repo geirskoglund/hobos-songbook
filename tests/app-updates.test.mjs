@@ -103,19 +103,18 @@ async function start({beforeReload = () => {}, active = env.sha, state = 'activa
   registration.active = Object.assign(worker(active), {state});
   if (controlled) workers.controller = registration.active;
   const button = Object.assign(new EventTarget(), {textContent: 'Se etter oppdatering', disabled: false}),
-    status = {textContent: ''},
-    offline = {textContent: '', dataset: {}};
+    page = {dataset: {}};
+  let online = true;
   const updates = appUpdates({
     env,
     workers,
     workerURL,
-    offline,
-    status,
+    page,
     button,
     messages,
     beforeReload,
     reload: () => reloads.push(Date.now()),
-    online: () => true,
+    online: () => online,
     focusId: () => null,
     build: candidate => candidate.answer,
   });
@@ -132,8 +131,12 @@ async function start({beforeReload = () => {}, active = env.sha, state = 'activa
       await run();
     },
     reloads,
-    status,
+    page,
+    registration,
     button,
+    /** Meldingene som står, med type. */
+    boxes: () => shown.map(({kind, text}) => `${kind}: ${text}`),
+    goOffline: () => (online = false),
     texts: () => shown.map(box => box.text),
     /** En ny versjon er lastet ned og venter. */
     async publish(sha, options) {
@@ -193,14 +196,13 @@ async function start({beforeReload = () => {}, active = env.sha, state = 'activa
   };
 }
 
-test('a new version gives a message with Oppdater, and the app text in Innstillinger is unchanged', async () => {
+test('a new version gives a message with Oppdater, and the button in Innstillinger takes it in use', async () => {
   const app = await start();
   assert.deepEqual(app.texts(), []);
   await app.publish('c'.repeat(40));
   assert.deepEqual(app.texts(), ['En ny versjon av appen er tilgjengelig.']);
   assert.equal(app.shown[0].kind, 'info');
   assert.equal(app.shown[0].button.label, 'Oppdater');
-  assert.equal(app.status.textContent, 'En ny versjon er klar.');
   assert.equal(app.button.textContent, 'Oppdater appen');
   assert.equal(app.button.disabled, false);
 });
@@ -256,7 +258,6 @@ test('Oppdater shows what happens in the same box, and a version that is not tak
   assert.equal(app.shown[0], box);
   assert.equal(box.kind, 'error');
   assert.equal(box.button.label, 'Oppdater');
-  assert.equal(app.status.textContent, 'Oppdateringen er ikke tatt i bruk ennå. Prøv igjen.');
   assert.equal(app.button.disabled, false);
   // Et nytt søk etter oppdatering bytter ikke ut feilen med meldingen om samme versjon.
   await app.checkAgain();
@@ -484,4 +485,164 @@ test('«Appen er oppdatert.» is shown when no newer version is announced, also 
   app.shown[0].close();
   showUpdated(app.messages, {label: 'Hva er nytt', run: () => {}});
   assert.deepEqual(app.texts(), ['Appen er oppdatert.']);
+});
+
+// #333: svarene på Se etter oppdatering står i meldingsboksen.
+const latest = 'info: Du har siste tilgjengelige versjon.',
+  looking = 'status: Ser etter oppdatering…',
+  loading = 'status: Laster ned oppdateringen…',
+  news = 'info: En ny versjon av appen er tilgjengelig.',
+  notLoaded = 'error: Oppdateringen kunne ikke lastes ned. Prøv igjen når nettet er tilgjengelig.';
+
+/** Et søk etter oppdatering som er ferdig når testen kaller `give`. */
+function slowCheck(app) {
+  const answer = held();
+  app.registration.update = () => answer.answer;
+  return answer;
+}
+
+test('#333: the page is marked ready without text once the offline part is in use, and no message is shown', async () => {
+  const app = await start();
+  assert.equal(app.page.dataset.ready, 'true');
+  assert.deepEqual(app.seen, []);
+  assert.equal((await start({state: 'activating'})).page.dataset.ready, undefined);
+});
+
+test('#333: a press that finds nothing new is answered at once as info, and automatic checks leave the answer', async () => {
+  const app = await start();
+  await app.pressSettings();
+  assert.deepEqual(app.boxes(), [latest]);
+  assert.equal(app.button.disabled, false);
+  await app.checkAgain();
+  await run(3000);
+  assert.deepEqual(app.boxes(), [latest]);
+});
+
+test('#333: a press joins a check that is under way, and shows it as status until the answer', async () => {
+  const app = await start(),
+    slow = slowCheck(app);
+  const automatic = app.checkAgain();
+  await run(600);
+  assert.deepEqual(app.boxes(), []);
+  await app.pressSettings();
+  assert.equal(app.button.disabled, true);
+  await run(600);
+  assert.deepEqual(app.boxes(), [looking]);
+  slow.give();
+  await automatic;
+  await run(2000);
+  assert.deepEqual(app.boxes(), [latest]);
+  assert.equal(app.button.disabled, false);
+});
+
+test('#333: a press without network, one that fails and one with an unknown version are answered as errors', async () => {
+  const offline = await start();
+  offline.goOffline();
+  await offline.pressSettings();
+  assert.deepEqual(offline.boxes(), ['error: Koble til nett for å se etter oppdateringer.']);
+
+  const failing = await start();
+  failing.registration.update = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  await failing.pressSettings();
+  assert.deepEqual(failing.boxes(), ['error: Kunne ikke hente oppdateringen. Prøv igjen når nettet er tilgjengelig.']);
+
+  const unknown = await start();
+  unknown.found('c'.repeat(40), {answer: Promise.resolve(null)});
+  await unknown.pressSettings();
+  assert.deepEqual(unknown.boxes(), ['error: Kunne ikke bekrefte versjonen. Prøv igjen.']);
+});
+
+test('#333: automatic checks that find nothing, fail or cannot download say nothing', async () => {
+  const app = await start();
+  await app.checkAgain();
+  await app.downloads('c'.repeat(40))(null);
+  app.registration.update = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  await app.checkAgain();
+  app.goOffline();
+  await app.checkAgain();
+  const other = await start(),
+    installed = other.downloads('c'.repeat(40));
+  await other.checkAgain();
+  await installed(null);
+  await run(3000);
+  assert.deepEqual([...app.seen, ...other.seen], []);
+});
+
+test('#333: a new version found by a press replaces the status, in the same box', async () => {
+  const app = await start(),
+    installed = app.downloads('c'.repeat(40));
+  await app.pressSettings();
+  await run(600);
+  assert.deepEqual(app.boxes(), [loading]);
+  const [box] = app.shown;
+  await installed();
+  await run(2000);
+  assert.deepEqual(app.boxes(), [news]);
+  assert.equal(app.shown[0], box);
+  assert.equal(app.button.textContent, 'Oppdater appen');
+});
+
+test('#333: a new version replaces an answer that stands, also when an automatic check finds it', async () => {
+  const app = await start();
+  await app.pressSettings();
+  await app.publish('c'.repeat(40));
+  assert.deepEqual(app.boxes(), [news]);
+});
+
+test('#333: a press that finds the version the user closed the message about, tells about it again', async () => {
+  const app = await start();
+  await app.publish('c'.repeat(40));
+  app.shown[0].close();
+  // Versjonen kan ikke bekreftes en stund, så knappen ser etter igjen.
+  await app.publish('c'.repeat(40), {answer: Promise.resolve(null)});
+  assert.equal(app.button.textContent, 'Se etter oppdatering');
+  app.found('c'.repeat(40));
+  await app.pressSettings();
+  assert.deepEqual(app.boxes(), [news]);
+});
+
+test('#333: a download the user started that fails is an error; automatic checks meanwhile do not answer', async () => {
+  const app = await start(),
+    installed = app.downloads('c'.repeat(40));
+  await app.pressSettings();
+  await run(600);
+  app.registration.update = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  await app.checkAgain();
+  assert.deepEqual(app.boxes(), [loading]);
+  await installed(null);
+  assert.deepEqual(app.boxes(), [notLoaded]);
+});
+
+test('#333: the status goes also when the downloaded version is the one in use, or cannot be confirmed', async () => {
+  for (const [options, answer] of [
+    [{}, latest],
+    [{answer: Promise.resolve(null)}, 'error: Kunne ikke bekrefte versjonen. Prøv igjen.'],
+  ]) {
+    const app = await start(),
+      installed = app.downloads(env.sha, options);
+    await app.pressSettings();
+    await run(600);
+    assert.deepEqual(app.boxes(), [loading]);
+    await installed();
+    await run(2000);
+    assert.deepEqual(app.boxes(), [answer]);
+  }
+});
+
+test('#333: Oppdater nå after a press takes over, and the press gets no answer of its own', async () => {
+  const app = await start(),
+    installed = app.downloads('c'.repeat(40));
+  await app.pressSettings();
+  await run(600);
+  await app.pressNow();
+  await run(2000);
+  assert.deepEqual(app.boxes(), []);
+  await installed(null);
+  assert.deepEqual(app.boxes(), []);
 });
