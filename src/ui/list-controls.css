@@ -9,6 +9,7 @@
  * margin on both sides, separator included, while its content lines up with the page.
  */
 .list-row {
+  position: relative;
   display: flex;
   margin-inline: -12px;
   padding-inline: 12px;
@@ -47,13 +48,24 @@
 .row-metadata:empty {
   display: none;
 }
-/* Status icons stand directly before the row menu, or in its place at the far right. */
+/*
+ * Status icons stand in the top right corner of the row, above the text and the row menu, the first one
+ * outermost. They take no room, and a tap goes to what is under them (#332).
+ */
 .row-statuses {
+  position: absolute;
+  top: 6px;
+  right: 16px;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
+  flex-direction: row-reverse;
+  gap: 5px;
   color: var(--muted);
+  opacity: 0.4;
+  pointer-events: none;
+}
+.row-statuses .icon {
+  width: 14px;
+  height: 14px;
 }
 .row-metadata {
   display: flex;
@@ -124,6 +136,48 @@
   .list-dragging > .list-row {
     transition: none;
   }
+}
+/*
+ * The tempo player (#332): directly before H04 with some room to the text, or alone at the far right, as wide
+ * as H04 so both have the same middle. The whole height of the row takes the tap; the field is what shows.
+ */
+.row-tempo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: stretch;
+  padding: 0 0 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  touch-action: manipulation;
+}
+.row-tempo:last-child {
+  width: 60px;
+  padding: 0;
+}
+/* The pulse on each beat: `--pulse` goes from 100 % on the beat to 0 %. */
+.row-tempo-field {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 6px;
+  width: 48px;
+  height: 54px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--border) var(--pulse, 0%), transparent);
+  color: color-mix(in srgb, var(--text) var(--pulse, 0%), var(--muted));
+  font: 500 14px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.row-tempo-field .icon {
+  width: 20.4px;
+  height: 20.4px;
+  color: var(--text);
+  stroke-width: 2.2;
+}
+.row-tempo-field[data-playing] .icon {
+  stroke-width: 1.95;
 }
 /* H04 at the far right, as tall as the row without setting its height. */
 .row-menu {

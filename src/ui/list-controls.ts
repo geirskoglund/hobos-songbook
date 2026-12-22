@@ -18,6 +18,8 @@ export type RowOptions = {
   choose?: () => void;
   menu?: (opener: HTMLButtonElement) => void;
   statuses?: RowStatus[];
+  /** Avspilleren for tempoet, rett foran radmenyen eller ytterst til høyre (#332). */
+  player?: HTMLButtonElement;
   /** Kilden til et treff på nettet, som et lite merke ytterst til høyre (#315). */
   source?: string;
   /** Pauser og påminnelser i setlisten: ikon foran teksten og dempet stil (#119 F09). */
@@ -78,6 +80,7 @@ export function listRow<Options extends RowOptions>(options: Options): Row<Optio
   if (options.choose)
     main.setAttribute('aria-label', [options.title, ...visible, ...names, ...(source ? [source] : [])].join(', '));
   row.append(main);
+  if (options.player) row.append(options.player);
   let more: HTMLButtonElement | undefined;
   const menu = options.menu;
   if (menu) {

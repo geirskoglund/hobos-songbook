@@ -1,7 +1,9 @@
 import {actionButton, icon} from './controls.ts';
 import {element} from './dom.ts';
 import {tempoText} from '../domain/song-details.ts';
-import {createMetronome, type ClickSound} from '../domain/metronome.ts';
+import type {ClickSound} from '../domain/metronome.ts';
+import {currentPage} from './layout.ts';
+import {tempoPlayback, type TempoPlace} from './tempo-rules.ts';
 
 /** Klikket: én kort, dempet tone som lages i appen. */
 const clickLength = 0.03,
@@ -60,67 +62,84 @@ function webAudioSound(): ClickSound & {release(): void} {
   };
 }
 
+export type TempoPlayer = ReturnType<typeof createTempoPlayer>;
+
 /**
- * Tempopillen (D11) med avspilling og puls. Avspillingen overlever at pillen tegnes på nytt, men stopper når
- * en annen sang eller et annet tempo vises og når appen havner i bakgrunnen. Siden som viser pillen, kaller
- * `stop` når den forlates.
+ * Tempoavspillingen i hele appen, med tempopillen (D11) i sangen og avspilleren på sangradene (#332). Den
+ * stopper når siden forlates og når appen havner i bakgrunnen. Reglene står i tempo-rules.ts.
  */
 export function createTempoPlayer() {
-  let button: {node: HTMLButtonElement; text: HTMLElement; field: HTMLElement; bpm: number} | undefined;
   const sound = webAudioSound();
-  const metronome = createMetronome({
+  const playback = tempoPlayback({
     sound,
-    changed: () => {
-      reflect();
-      pulse();
+    frame: run => {
+      const id = requestAnimationFrame(run);
+      return () => cancelAnimationFrame(id);
     },
   });
-  let pulseFrame = 0;
-  /** Viser pulsen i tempoteksten, bilde for bilde til den er ferdig. */
-  function pulse() {
-    cancelAnimationFrame(pulseFrame);
-    const strength = metronome.pulse();
-    if (strength) button?.text.style.setProperty('--pulse', `${strength * 100}%`);
-    else button?.text.style.removeProperty('--pulse');
-    if (strength !== undefined) pulseFrame = requestAnimationFrame(pulse);
-  }
-  function reflect() {
-    if (!button) return;
-    const playing = metronome.playing();
-    button.node.setAttribute('aria-label', `${playing ? 'Stopp tempo' : 'Spill av tempo'}, ${tempoText(button.bpm)}`);
-    button.field.toggleAttribute('data-playing', playing);
-    button.field.replaceChildren(icon(playing ? 'stopp' : 'spill'));
-  }
-  const stop = () => {
-    metronome.stop();
-    pulse();
-  };
   // I bakgrunnen kan telefonen stenge lyden uten at appen merker det: appen slipper den selv.
   const background = () => {
-    stop();
+    playback.stop();
     sound.release();
   };
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') background();
   });
   addEventListener('pagehide', background);
+  // Alle veier til en annen side ender i showPage, som melder ny layout.
+  document.addEventListener('app-layout', () => playback.page(currentPage()));
+  /** Knappen som spiller av `bpm`. Pulsen vises i `pulsing`, og play eller stopp der `mark` setter det. */
+  function button(
+    place: TempoPlace,
+    id: string,
+    bpm: number,
+    parts: {className: string; content: HTMLElement[]; pulsing: HTMLElement; mark: (playing: boolean) => void},
+  ) {
+    const node = actionButton('', () => toggle());
+    node.className = parts.className;
+    node.append(...parts.content);
+    const toggle = playback.add(place, id, bpm, {
+      playing(on) {
+        node.setAttribute('aria-label', `${on ? 'Stopp tempo' : 'Spill av tempo'}, ${tempoText(bpm)}`);
+        parts.mark(on);
+      },
+      pulse(strength) {
+        if (strength) parts.pulsing.style.setProperty('--pulse', `${strength * 100}%`);
+        else parts.pulsing.style.removeProperty('--pulse');
+      },
+    });
+    return node;
+  }
   return {
-    /** Sangvisningen viser sangen `songId` med tempoet `bpm` (0 uten tempo). */
-    shown: (songId: string | null, bpm: number) => metronome.shown(songId, bpm),
-    stop,
+    /** Siden `place` viser nå tempoene `tempo` gir; 0 for det den ikke viser. */
+    shown: playback.shown,
     /** Tempopillen (D11) for sangen `songId` med tempoet `bpm`: hele pillen er én knapp. */
-    button(songId: string, bpm: number) {
-      const node = actionButton('', () => {
-        if (metronome.playing()) metronome.stop();
-        else metronome.start(songId, bpm);
-      });
-      node.className = 'song-key tempo-pill';
+    pill(songId: string, bpm: number) {
       const text = element('span', tempoText(bpm), 'tempo-pill-text'),
         field = element('span', undefined, 'tempo-pill-field');
-      node.append(text, field);
-      button = {node, text, field, bpm};
-      reflect();
-      return node;
+      return button('reader', songId, bpm, {
+        className: 'song-key tempo-pill',
+        content: [text, field],
+        pulsing: text,
+        mark(playing) {
+          field.toggleAttribute('data-playing', playing);
+          field.replaceChildren(icon(playing ? 'stopp' : 'spill'));
+        },
+      });
+    },
+    /** Avspilleren på raden `id` i Sanger eller i setlisten. */
+    row(place: 'library' | 'setlist', id: string, bpm: number) {
+      const field = element('span', undefined, 'row-tempo-field'),
+        number = element('span', String(bpm));
+      return button(place, id, bpm, {
+        className: 'row-tempo',
+        content: [field],
+        pulsing: field,
+        mark(playing) {
+          field.toggleAttribute('data-playing', playing);
+          field.replaceChildren(icon(playing ? 'stopp' : 'spill'), number);
+        },
+      });
     },
   };
 }

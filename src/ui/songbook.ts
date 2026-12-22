@@ -26,6 +26,7 @@ import {filesPage} from './files.ts';
 import {startSongLibrary} from './song-library.ts';
 import {startSongImport} from './song-import.ts';
 import {startSongPage} from './song-page.ts';
+import {createTempoPlayer} from './tempo-player.ts';
 import {startDisplaySettings} from './display-settings.ts';
 import {drawWhatsNew} from './whats-new.ts';
 import {previewPage} from './preview.ts';
@@ -42,6 +43,7 @@ import {showUpdated} from './app-update-messages.ts';
  */
 export function startSongbook(saved: SavedConnection, messages: Messages, updated: boolean, updateNow: () => void) {
   const storage = songStorage(__APP_ENV__.namespace);
+  const tempoPlayer = createTempoPlayer();
   const library = startSongLibrary(storage, messages, {
     cachedPublication: () => cloud.cachedPublication(),
     accepted: snapshot => {
@@ -62,6 +64,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
       setlists.draw();
     },
     open: (song, from) => void songPage.open(song, from),
+    tempoPlayer,
     importing: () => importer.importing(),
     blocked: () => songPage.blocked(),
     add: action => void importer.choose(action),
@@ -87,6 +90,8 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
     select: library.select,
     songs: library.songs,
     details: library.details,
+    tempo: library.tempo,
+    tempoPlayer,
     localBooks: library.localBooks,
     bookName: id => bookManager.bookName(id),
     chooseNew: library.chooseNew,
@@ -206,7 +211,7 @@ export function startSongbook(saved: SavedConnection, messages: Messages, update
   document.addEventListener('visibilitychange', readAgain);
   window.addEventListener('focus', readAgain);
   window.addEventListener('offline', cloud.offline);
-  const songPage = startSongPage(storage, library, files, nav, messages, restart, () => void leaveSong());
+  const songPage = startSongPage(storage, library, files, nav, messages, tempoPlayer, restart, () => void leaveSong());
   // Setlistesiden før sangsiden: en sang som vises fra setlisten, åpnes over den.
   files.page(setlists.file);
   files.page(songPage.file);

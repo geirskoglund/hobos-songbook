@@ -13,6 +13,7 @@ import {setlistPage} from './setlist-page.ts';
 import {listReturn, returnToList, restoreUpdateView, viewsBehind, type UpdateView} from './update-view.ts';
 import type {FilePage, OpenFiles} from './open-files.ts';
 import type {Messages} from './messages.ts';
+import type {TempoPlayer} from './tempo-player.ts';
 import {publicationErrors} from './publication-errors.ts';
 import type {SongLibrary} from './song-library.ts';
 import type {PublicationChoice, PublicationResult, PublicationView} from '../sync/model.ts';
@@ -34,6 +35,9 @@ export function startSetlists(
     songs: () => readonly Song[];
     /** Undertekst på sangraden, som i Sanger. */
     details: (song: Song) => string[];
+    /** Tempoet som spilles av fra sangraden, som i Sanger. */
+    tempo: (song: Song) => number;
+    tempoPlayer: TempoPlayer;
     localBooks: () => readonly Songbook[];
     /** Navnet på en lokal sangbok. */
     bookName: (id: string) => string | undefined;
@@ -101,6 +105,8 @@ export function startSetlists(
   const detail = setlistPage(storage, options.library, {
     songs: options.songs,
     details: options.details,
+    tempo: options.tempo,
+    tempoPlayer: options.tempoPlayer,
     books: options.localBooks,
     open: item => void play(item),
     files: options.files,

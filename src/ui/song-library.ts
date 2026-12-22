@@ -2,7 +2,7 @@ import {byId} from './dom.ts';
 import {alphabetStrip} from './alphabet-strip.ts';
 import {listReturn, type UpdateView} from './update-view.ts';
 import {contextMenu, floatingAction, listRow, songbookFilter} from './list-controls.ts';
-import {rowStatuses, songDetails, songRowDetails} from '../domain/song-details.ts';
+import {rowStatuses, searchDetails, songDetails, songRowDetails, songTempo} from '../domain/song-details.ts';
 import {MissingSongbookError, suggestedSongbook, type Songbook} from '../domain/songbook.ts';
 import {compareSongs, importedSong} from '../domain/song.ts';
 import {songDownload} from '../domain/download.ts';
@@ -11,6 +11,8 @@ import {shortTurns} from './turns.ts';
 import {deleteDialog} from './delete-dialog.ts';
 import {confirmCopy, confirmMove} from './dialog.ts';
 import type {Messages} from './messages.ts';
+import type {TempoPlayer} from './tempo-player.ts';
+import {libraryTempo} from './tempo-rules.ts';
 import type {OpenFiles} from './open-files.ts';
 import {readLibrary, savedFilter, transfer, unreadable} from './library-rules.ts';
 import type {Song, SongPersonal} from '../core/song.ts';
@@ -43,6 +45,7 @@ export function startSongLibrary(
     /** Sangsiden er i ferd med å opprette en sang eller gå ut. */
     blocked: () => boolean;
     add: (action: 'create' | 'import') => void;
+    tempoPlayer: TempoPlayer;
     /** #196: den egne sangen ligger i Shared og Dropbox er tilkoblet. */
     published: (id: string) => boolean;
     /** Bokvalget D10 med forslaget som startverdi; `exclude` kan ikke velges. */
@@ -127,11 +130,12 @@ export function startSongLibrary(
   /** Radene i listen, slik hver av dem sist ble tegnet. */
   const drawn = new Map<string, {song: Song; shown: string; row: HTMLLIElement; main: HTMLButtonElement}>();
   /** Raden til sangen. Den tegnes bare på nytt når det den viser, er endret (#282). */
-  function rowOf(song: Song, personal: Parameters<typeof songDetails>[1]) {
+  function rowOf(song: Song, personal: Parameters<typeof searchDetails>[1]) {
     const book = songbooks.find(known => known.id === song.songbookId)?.name,
       details = songRowDetails(songDetails(song, personal), selectedBook, book),
       statuses = rowStatuses(song, options.published(song.id)),
-      shown = JSON.stringify([song.title, details, statuses]),
+      tempo = songTempo(song, personal),
+      shown = JSON.stringify([song.title, details, statuses, tempo]),
       known = drawn.get(song.id);
     if (known?.shown === shown) {
       known.song = song;
@@ -143,6 +147,7 @@ export function startSongLibrary(
       details,
       choose: () => options.open(entry.song, listReturn(main.id)),
       statuses,
+      player: tempo ? options.tempoPlayer.row('library', song.id, tempo) : undefined,
       // #200–#202, #206: en egen sang har radmeny med Last ned, Flytt til sangbok, Kopier til sangbok og
       // Slett; en importert har Last ned og Kopier til sangbok.
       menu: (opener: HTMLButtonElement) => openMenu(opener, entry.song),
@@ -165,6 +170,8 @@ export function startSongLibrary(
   /** Sangene i valgt sangbok, i listens rekkefølge. */
   const listedSongs = (songs: Song[]) =>
     songs.sort(compareSongs).filter(song => selectedBook === null || song.songbookId === selectedBook);
+  /** Tempoet som spilles av fra sangraden, også i setlisten; 0 uten tempo. */
+  const tempoOf = (song: Song) => songTempo(song, listPersonal.get(song.id));
   /** Nummeret på siste tegning; en eldre som ikke er ferdig, gir seg. */
   let drawing = 0,
     filled: Promise<void> = Promise.resolve();
@@ -174,6 +181,8 @@ export function startSongLibrary(
    * hentet mange sanger (#282).
    */
   function draw(first: readonly Song[] = []) {
+    const visible = readError ? [] : listedSongs(files.songs);
+    options.tempoPlayer.shown('library', libraryTempo(visible, tempoOf));
     if (readError) {
       drawing++;
       list.replaceChildren();
@@ -185,8 +194,7 @@ export function startSongLibrary(
     const songs = files.songs;
     const bookName = filterBooks().find(book => book.id === selectedBook)?.name ?? 'Alle';
     libraryFilter.render();
-    const visible = listedSongs(songs),
-      now = new Set(first.map(song => song.id)),
+    const now = new Set(first.map(song => song.id)),
       rows: HTMLLIElement[] = [];
     for (const song of visible) {
       const known = drawn.get(song.id);
@@ -454,6 +462,9 @@ export function startSongLibrary(
     find: (id: string) => files.songs.find(song => song.id === id),
     /** Undertekst på sangraden, som i Sanger; brukes også av setlisten (#119 F08). */
     details: (song: Song) => songDetails(song, listPersonal.get(song.id)),
+    /** Undertekst på raden i Søk, med tempoet. */
+    searchDetails: (song: Song) => searchDetails(song, listPersonal.get(song.id)),
+    tempo: tempoOf,
     /** Alle lokale sanger og sangbøker, uansett filter. */
     songs: () => files.songs as readonly Song[],
     localBooks: () => songbooks as readonly Songbook[],

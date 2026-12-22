@@ -1,0 +1,2 @@
+Statusikoner er flyttet
+Tempo kan spilles av i sanglisten og setlisten
