@@ -29,11 +29,10 @@ test('#332: the row in Sanger and in setlists shows no tempo; the player shows i
   assert.deepEqual(searchDetails(vise, undefined), ['Am', '3/4', '92 BPM']);
 });
 
-test('song row metadata follows the pills: key, capo, tuning, time, and tempo in Søk', () => {
+test('#327: the row in Søk follows the pills without the tuning: key, capo, time and tempo', () => {
   assert.deepEqual(searchDetails(song('{key: Am}\n{time: 3/4}\n{tempo: 120}'), {capo: 3, tuning: 'DADGAD'}), [
     'Am',
     'Capo 3: F#m',
-    'Stemming: DADGAD',
     '3/4',
     '120 BPM',
   ]);

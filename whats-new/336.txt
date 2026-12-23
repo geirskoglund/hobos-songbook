@@ -1,0 +1,1 @@
+Stemming vises uten ledetekst i listevisninger

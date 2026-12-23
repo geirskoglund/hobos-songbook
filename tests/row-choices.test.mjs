@@ -34,16 +34,16 @@ const inLibrary = (off = {}, book = null) => {
 };
 const inSetlist = (off = {}) => songDetails(vise, personal, {...all.setlist, ...off});
 
-test('with everything on, the rows show what they did before', () => {
-  assert.deepEqual(inLibrary(), ['Viser', 'Am', 'Capo 2: Gm', 'Stemming: DADGAD', '3/4']);
-  assert.deepEqual(inSetlist(), ['Am', 'Capo 2: Gm', 'Stemming: DADGAD', '3/4']);
+test('with everything on, the rows show every detail in order', () => {
+  assert.deepEqual(inLibrary(), ['Viser', 'Am', 'Capo 2: Gm', 'DADGAD', '3/4']);
+  assert.deepEqual(inSetlist(), ['Am', 'Capo 2: Gm', 'DADGAD', '3/4']);
 });
 
 for (const [name, without] of [
-  ['key', ['Capo 2: Gm', 'Stemming: DADGAD', '3/4']],
-  ['capo', ['Am', 'Stemming: DADGAD', '3/4']],
+  ['key', ['Capo 2: Gm', 'DADGAD', '3/4']],
+  ['capo', ['Am', 'DADGAD', '3/4']],
   ['tuning', ['Am', 'Capo 2: Gm', '3/4']],
-  ['time', ['Am', 'Capo 2: Gm', 'Stemming: DADGAD']],
+  ['time', ['Am', 'Capo 2: Gm', 'DADGAD']],
 ])
   test(`${name} off takes only that away, in Sanger and in setlists`, () => {
     assert.deepEqual(inLibrary({[name]: false}), ['Viser', ...without]);
@@ -51,7 +51,7 @@ for (const [name, without] of [
   });
 
 test('the songbook goes when its switch is off, and is never shown with one songbook chosen', () => {
-  assert.deepEqual(inLibrary({book: false, time: false}), ['Am', 'Capo 2: Gm', 'Stemming: DADGAD']);
+  assert.deepEqual(inLibrary({book: false, time: false}), ['Am', 'Capo 2: Gm', 'DADGAD']);
   assert.deepEqual(inLibrary({}, 'viser'), inSetlist());
   assert.deepEqual(inLibrary({book: false}, 'viser'), inSetlist());
 });
@@ -79,8 +79,8 @@ test('the last known key of a song missing from a setlist follows Vis toneart', 
   assert.deepEqual(lastKnownDetails('Am', {...all.setlist, key: false}), []);
 });
 
-test('Søk shows everything, whatever is chosen', () => {
-  assert.deepEqual(searchDetails(vise, personal), ['Am', 'Capo 2: Gm', 'Stemming: DADGAD', '3/4', '92 BPM']);
+test('Søk shows everything but the tuning, whatever is chosen', () => {
+  assert.deepEqual(searchDetails(vise, personal), ['Am', 'Capo 2: Gm', '3/4', '92 BPM']);
 });
 
 test('choices that are not saved are on, and the other settings are kept', () => {

@@ -55,7 +55,7 @@ async function seed(page) {
   await expect(page.locator('#add-song')).toBeEnabled();
 }
 
-const withTempo = ['Am', 'Capo 2: Gm', 'Stemming: Drop D', '3/4', '120 BPM'];
+const withTempo = ['Am', 'Capo 2: Gm', 'Drop D', '3/4', '120 BPM'];
 /** #326: i Sanger med Alle valgt står sangboknavnet først. */
 const inSanger = details => ['Standard', ...details];
 /** #332: radene i Sanger og i setlister viser tempoet i avspilleren, ikke i underteksten. */
@@ -95,10 +95,10 @@ test('#213, #332: song rows and setlist rows show the tempo in the player, and t
   await page.goto(url);
   await library.filter({hasText: 'Rask'}).locator('.row-choice').click();
   const pills = page.locator('.song-metadata > *');
-  await expect(pills).toHaveText(withTempo.map(text => text.replace('Stemming: ', '')));
+  await expect(pills).toHaveText(withTempo);
   await expect(pills.last()).toHaveClass(/(^| )song-key( |$)/);
   await editSong(page);
-  await expect(pills).toHaveText(withTempo.map(text => text.replace('Stemming: ', '')));
+  await expect(pills).toHaveText(withTempo);
   await page.locator('#back').click();
   await library.filter({hasText: 'Rolig'}).locator('.row-choice').click();
   await expect(pills).toHaveText(['G', '4/4']);
@@ -421,7 +421,7 @@ test('#223 2, 3: Tempo in Egentilpasning is disabled in own songs and in importe
 
   for (const [title, shown] of [
     ['Delt', ['D', '4/4', '120 BPM']],
-    ['Rask', withTempo.map(text => text.replace('Stemming: ', ''))],
+    ['Rask', withTempo],
     ['Rolig', ['G', '4/4']],
   ]) {
     await library.filter({hasText: title}).locator('.row-choice').click();
