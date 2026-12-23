@@ -92,7 +92,7 @@ export function songDetails(
     const key = gripKey(parsed.key, personal.capo);
     details.push(`Capo ${personal.capo}${key ? `: ${key}` : ''}`);
   }
-  if (personal?.tuning && shown.tuning) details.push(`Stemming: ${personal.tuning}`);
+  if (personal?.tuning && shown.tuning) details.push(personal.tuning);
   if (shown.time) details.push(parsed.time);
   return details;
 }
@@ -102,13 +102,13 @@ export function lastKnownDetails(key: string | null, shown: RowChoices): string[
   return key && shown.key ? [key] : [];
 }
 
-/** Underteksten på raden i Søk: som i Sanger, med tempoet sist når det er satt. */
+/** Underteksten på raden i Søk: som i Sanger, uten stemming og med tempoet sist når det er satt. */
 export function searchDetails(
   song: Pick<Song, 'id' | 'original' | 'title' | 'origin'>,
   personal: Pick<SongPersonal, 'capo' | 'tuning' | 'tempo'> | undefined,
 ): string[] {
   const tempo = songTempo(song, personal);
-  return [...songDetails(song, personal), ...(tempo ? [tempoText(tempo)] : [])];
+  return [...songDetails(song, personal, {...allShown, tuning: false}), ...(tempo ? [tempoText(tempo)] : [])];
 }
 
 /**
